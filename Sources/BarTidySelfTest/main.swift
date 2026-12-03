@@ -1,0 +1,272 @@
+import Foundation
+import CoreGraphics
+import BarTidyCore
+
+private var passed = 0
+private var failed = 0
+
+private func check(_ condition: @autoclosure () -> Bool, _ message: String) {
+    if condition() {
+        passed += 1
+        print("  [PASS] \(message)")
+    } else {
+        failed += 1
+        fputs("  [FAIL] \(message)\n", stderr)
+    }
+}
+
+let screenBounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+
+let expandedGeo = SpacerGeometry(
+    screenBounds: screenBounds,
+    toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+    hiddenSpacerFrame: CGRect(x: 1180, y: 0, width: 14, height: 24),
+    alwaysHiddenSpacerFrame: CGRect(x: 1020, y: 0, width: 14, height: 24),
+    isHiddenExpanded: true,
+    isAlwaysHiddenExpanded: true
+)
+
+let collapsedGeo = SpacerGeometry(
+    screenBounds: screenBounds,
+    toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+    hiddenSpacerFrame: CGRect(x: -8800, y: 0, width: 10_000, height: 24),
+    alwaysHiddenSpacerFrame: CGRect(x: -18_820, y: 0, width: 10_000, height: 24),
+    isHiddenExpanded: false,
+    isAlwaysHiddenExpanded: false
+)
+
+print("Running BarTidyCore self-tests...")
+
+// 1. Three-zone classification
+check(
+    SectionClassifier.classify(itemFrame: CGRect(x: 1240, y: 0, width: 24, height: 24), geometry: expandedGeo) == .shown,
+    "Shown item classified right of hiddenSpacer"
+)
+check(
+    SectionClassifier.classify(itemFrame: CGRect(x: 1100, y: 0, width: 24, height: 24), geometry: expandedGeo) == .hidden,
+    "Hidden item classified between hiddenSpacer and alwaysHiddenSpacer"
+)
+check(
+    SectionClassifier.classify(itemFrame: CGRect(x: 940, y: 0, width: 24, height: 24), geometry: expandedGeo) == .alwaysHidden,
+    "AlwaysHidden item classified left of alwaysHiddenSpacer"
+)
+
+// 2. Drop points
+if let shownDrop = SectionClassifier.dropPoint(for: .shown, geometry: expandedGeo),
+   let hiddenDrop = SectionClassifier.dropPoint(for: .hidden, geometry: expandedGeo),
+   let alwaysDrop = SectionClassifier.dropPoint(for: .alwaysHidden, geometry: expandedGeo) {
+    check(shownDrop.x > expandedGeo.hiddenSpacerFrame!.maxX, "Shown drop point is right of hiddenSpacer")
+    check(hiddenDrop.x < expandedGeo.hiddenSpacerFrame!.minX && hiddenDrop.x > expandedGeo.alwaysHiddenSpacerFrame!.maxX, "Hidden drop point lies inside Hidden zone")
+    check(alwaysDrop.x < expandedGeo.alwaysHiddenSpacerFrame!.minX, "AlwaysHidden drop point is left of alwaysHiddenSpacer")
+} else {
+    check(false, "Drop points computed")
+}
+
+// 3. Core pain point: App quits & relaunches with new WindowID trapped offscreen -> auto-rescued
+do {
+    let engine = ReconcilerEngine()
+    var prefs = BarTidyPreferences()
+    prefs.autoHealOnAppLaunch = true
+    prefs.defaultSectionForNewItems = .shown
+
+    let id = MenuBarItemIdentity(ownerKey: "com.example.chat", itemIndex: 0)
+    let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+    engine.recordMoveOutcome(
+        for: id,
+        outcome: .failedDidNotMove(before: CGRect(x: 1100, y: 0, width: 24, height: 24), after: CGRect(x: 1100, y: 0, width: 24, height: 24)),
+        at: t0
+    )
+    check(engine.currentRetryRecord(for: id) != nil, "Backoff recorded on failed move")
+
+    engine.handleAppTerminated(ownerKey: "com.example.chat")
+    check(engine.currentRetryRecord(for: id) == nil, "App termination clears stale backoff immediately")
+
+    let t1 = t0.addingTimeInterval(2.0)
+    engine.handleAppLaunched(ownerKey: "com.example.chat", at: t1)
+
+    let trapped = MenuBarItemSnapshot(
+        windowID: 2002,
+        pid: 9999,
+        bundleIdentifier: "com.example.chat",
+        ownerName: "ChatApp",
+        windowTitle: "Item-0",
+        identity: id,
+        frame: CGRect(x: -9100, y: 0, width: 24, height: 24),
+        isOffscreen: true,
+        isSystemImmovable: false,
+        currentSection: .hidden
+    )
+
+    let plan = engine.planActions(items: [trapped], preferences: prefs, geometry: collapsedGeo, now: t1.addingTimeInterval(0.5))
+    check(plan.needsTemporaryExpand, "Rescue plan requests temporary spacer expand")
+    check(plan.actions.count == 1 && plan.actions[0].destination == .shown && plan.actions[0].reason == .rescuedRelaunchedApp, "Trapped relaunched app scheduled for automatic rescue to Shown")
+}
+
+// 4. Bounded backoff (never permanently blacklists)
+do {
+    let engine = ReconcilerEngine(maxFastAttempts: 2)
+    let id = MenuBarItemIdentity(ownerKey: "com.example.vpn", itemIndex: 0)
+    let dummy = CGRect(x: 1000, y: 0, width: 22, height: 22)
+    let base = Date(timeIntervalSince1970: 1_700_000_000)
+
+    engine.recordMoveOutcome(for: id, outcome: .failedDidNotMove(before: dummy, after: dummy), at: base)
+    engine.recordMoveOutcome(for: id, outcome: .failedDidNotMove(before: dummy, after: dummy), at: base.addingTimeInterval(2))
+    engine.recordMoveOutcome(for: id, outcome: .failedDidNotMove(before: dummy, after: dummy), at: base.addingTimeInterval(5))
+
+    var prefs = BarTidyPreferences()
+    prefs.itemRules[id.persistenceKey] = .hidden
+    let snap = MenuBarItemSnapshot(
+        windowID: 3001, pid: 555, bundleIdentifier: "com.example.vpn", ownerName: "VPN", windowTitle: "",
+        identity: id, frame: CGRect(x: 1250, y: 0, width: 22, height: 22),
+        isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+    )
+
+    let duringCooldown = engine.planActions(items: [snap], preferences: prefs, geometry: expandedGeo, now: base.addingTimeInterval(10))
+    check(duringCooldown.actions.isEmpty, "Item respects backoff during cooldown")
+
+    let afterCooldown = engine.planActions(items: [snap], preferences: prefs, geometry: expandedGeo, now: base.addingTimeInterval(40))
+    check(afterCooldown.actions.count == 1, "Item becomes eligible again after 30s cooldown (never permanently blacklisted)")
+}
+
+// 5. PreferencesStore round-trip
+do {
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let url = tmp.appendingPathComponent("preferences.json")
+    defer { try? FileManager.default.removeItem(at: tmp) }
+
+    let store = PreferencesStore(fileURL: url)
+    var prefs = BarTidyPreferences()
+    prefs.expandMode = .inline
+    prefs.hoverToExpand = true
+    prefs.autoCollapseSeconds = 12
+    prefs.itemRules["com.example.app#0"] = .alwaysHidden
+
+    check(store.save(prefs), "PreferencesStore atomic save succeeded")
+    check(store.load() == prefs, "PreferencesStore load matches saved preferences")
+}
+
+// 6. Regression: touching spacers (0px gap) must NOT drop .hidden past alwaysHiddenSpacer.midX
+do {
+    let touchingGeo = SpacerGeometry(
+        screenBounds: screenBounds,
+        toggleFrame: CGRect(x: 1044, y: 0, width: 22, height: 37),
+        hiddenSpacerFrame: CGRect(x: 1024, y: 0, width: 20, height: 37),
+        alwaysHiddenSpacerFrame: CGRect(x: 1004, y: 0, width: 20, height: 37),
+        isHiddenExpanded: true,
+        isAlwaysHiddenExpanded: true
+    )
+    if let hiddenDrop = SectionClassifier.dropPoint(for: .hidden, geometry: touchingGeo) {
+        check(
+            hiddenDrop.x > touchingGeo.alwaysHiddenSpacerFrame!.midX && hiddenDrop.x <= touchingGeo.hiddenSpacerFrame!.minX,
+            "Touching spacers drop .hidden strictly between alwaysHiddenSpacer.midX and hiddenSpacer.minX"
+        )
+    } else {
+        check(false, "Touching spacers produced valid .hidden dropPoint")
+    }
+}
+
+// 7. Regression: Circuit breaker aborts mass runaway moves on transient spacer glitch
+do {
+    let engine = ReconcilerEngine(maxUnruledRescuesPerPass: 3)
+    var prefs = BarTidyPreferences()
+    prefs.autoHealOnAppLaunch = true
+    prefs.defaultSectionForNewItems = .shown
+
+    var bogusOffscreenItems: [MenuBarItemSnapshot] = []
+    for i in 0..<10 {
+        let x: CGFloat = -4200.0 - CGFloat(i) * 30.0
+        let snap = MenuBarItemSnapshot(
+            windowID: UInt32(5000 + i),
+            pid: Int32(7000 + i),
+            bundleIdentifier: "com.example.app\(i)",
+            ownerName: "App\(i)",
+            windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: "com.example.app\(i)", itemIndex: 0),
+            frame: CGRect(x: x, y: 0, width: 22, height: 37),
+            isOffscreen: true,
+            isSystemImmovable: false,
+            currentSection: .hidden
+        )
+        bogusOffscreenItems.append(snap)
+    }
+    let plan = engine.planActions(items: bogusOffscreenItems, preferences: prefs, geometry: collapsedGeo)
+    check(plan.actions.isEmpty, "Circuit breaker blocks runaway mass-rescue (>3 unruled items at once)")
+}
+
+// 8. Regression: rescueOnly background mode never touches Hidden/AlwaysHidden items (prevents flicker loops)
+do {
+    let engine = ReconcilerEngine()
+    var prefs = BarTidyPreferences()
+    prefs.alwaysHiddenEnabled = true
+    let hiddenId = MenuBarItemIdentity(ownerKey: "com.example.hiddenapp", itemIndex: 0)
+    prefs.itemRules[hiddenId.persistenceKey] = .hidden
+
+    // Even if collapsed coordinates look like alwaysHidden, background rescueOnly must produce 0 moves.
+    let collapsedHiddenSnap = MenuBarItemSnapshot(
+        windowID: 6001, pid: 8001, bundleIdentifier: "com.example.hiddenapp",
+        ownerName: "HiddenApp", windowTitle: "", identity: hiddenId,
+        frame: CGRect(x: -9000, y: 0, width: 22, height: 37),
+        isOffscreen: true, isSystemImmovable: false, currentSection: .alwaysHidden
+    )
+    let bgPlan = engine.planActions(items: [collapsedHiddenSnap], preferences: prefs, geometry: collapsedGeo, rescueOnly: true)
+    check(bgPlan.actions.isEmpty, "Background rescueOnly never disturbs Hidden/AlwaysHidden items (zero flicker)")
+}
+
+// 9. LayoutDiffPlanner minimal-diff (LCS) reordering test
+do {
+    let live: [MenuBarSection: [String]] = [
+        .shown: ["a", "b", "c", "d"],
+        .hidden: ["e", "f"],
+        .alwaysHidden: []
+    ]
+    // Only move "d" to the front of shown -> LCS is ["a","b","c"], so only 1 move needed!
+    let draft: [MenuBarSection: [String]] = [
+        .shown: ["d", "a", "b", "c"],
+        .hidden: ["e", "f"],
+        .alwaysHidden: []
+    ]
+    let steps = LayoutDiffPlanner.planMinimalMoves(liveSections: live, draftSections: draft)
+    check(steps.count == 1 && steps[0].itemKey == "d" && steps[0].beforeItemKey == "a", "LCS planner reduces single-item reorder to 1 move")
+
+    // Cross-section move: move "b" into hidden before "f"
+    let crossDraft: [MenuBarSection: [String]] = [
+        .shown: ["a", "c", "d"],
+        .hidden: ["e", "b", "f"],
+        .alwaysHidden: []
+    ]
+    let crossSteps = LayoutDiffPlanner.planMinimalMoves(liveSections: live, draftSections: crossDraft)
+    check(crossSteps.contains(where: { $0.itemKey == "b" && $0.destinationSection == .hidden }), "Cross-section diff schedules moved item cleanly")
+    check(!crossSteps.contains(where: { $0.itemKey == "a" || $0.itemKey == "c" || $0.itemKey == "d" }), "Unchanged items in original section are untouched")
+}
+
+// 10. Localization completeness across all 5 languages (zh-Hans, zh-Hant, en, ja, ko) & legacy JSON compatibility
+do {
+    var missingCount = 0
+    for key in L10nKey.allCases {
+        for lang in ResolvedLanguage.allCases {
+            let val = L10n.table[key]?[lang] ?? ""
+            if val.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                fputs("  Missing translation: \(key.rawValue) [\(lang.rawValue)]\n", stderr)
+                missingCount += 1
+            }
+        }
+    }
+    check(missingCount == 0, "All \(L10nKey.allCases.count) L10n keys have complete translations in all 5 languages")
+
+    // Verify legacy preferences.json without `language` field decodes cleanly without losing rules
+    let legacyJSON = """
+    {"version":1,"itemRules":{"com.example.app#0":"hidden"},"defaultSectionForNewItems":"shown"}
+    """.data(using: .utf8)!
+    if let decoded = try? JSONDecoder().decode(BarTidyPreferences.self, from: legacyJSON) {
+        check(decoded.language == .system && decoded.itemRules["com.example.app#0"] == .hidden, "Legacy preferences.json without language field decodes cleanly")
+    } else {
+        check(false, "Legacy preferences.json decoded cleanly")
+    }
+}
+
+// 11. CGSBridge live availability check on macOS host
+check(CGSBridge.shared.isAvailable, "CGSBridge dynamically resolved CoreGraphics private symbols")
+
+print("Summary: \(passed) passed, \(failed) failed.")
+exit(failed == 0 ? 0 : 1)

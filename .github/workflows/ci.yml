@@ -1,0 +1,36 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-and-test:
+    name: Build & Test (macOS)
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sw_vers
+          swift --version
+
+      - name: Run zero-dependency self-tests
+        run: swift run BarTidySelfTest
+
+      - name: Run XCTest suite
+        run: swift test
+
+      - name: Build release .app bundle
+        run: |
+          chmod +x scripts/build-app.sh
+          ./scripts/build-app.sh release

@@ -1,0 +1,160 @@
+import Foundation
+import CoreGraphics
+import XCTest
+@testable import BarTidyCore
+
+final class BarTidyCoreTests: XCTestCase {
+    private let screenBounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
+
+    private func makeExpandedGeometry() -> SpacerGeometry {
+        SpacerGeometry(
+            screenBounds: screenBounds,
+            toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+            hiddenSpacerFrame: CGRect(x: 1180, y: 0, width: 12, height: 24),
+            alwaysHiddenSpacerFrame: CGRect(x: 1020, y: 0, width: 12, height: 24),
+            isHiddenExpanded: true,
+            isAlwaysHiddenExpanded: true
+        )
+    }
+
+    private func makeCollapsedGeometry() -> SpacerGeometry {
+        SpacerGeometry(
+            screenBounds: screenBounds,
+            toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+            hiddenSpacerFrame: CGRect(x: -3800, y: 0, width: 5_000, height: 24),
+            alwaysHiddenSpacerFrame: CGRect(x: -8820, y: 0, width: 5_000, height: 24),
+            isHiddenExpanded: false,
+            isAlwaysHiddenExpanded: false
+        )
+    }
+
+    func testThreeZoneSectionClassificationWhenExpanded() {
+        let geo = makeExpandedGeometry()
+        XCTAssertEqual(SectionClassifier.classify(itemFrame: CGRect(x: 1240, y: 0, width: 24, height: 24), geometry: geo), .shown)
+        XCTAssertEqual(SectionClassifier.classify(itemFrame: CGRect(x: 1100, y: 0, width: 24, height: 24), geometry: geo), .hidden)
+        XCTAssertEqual(SectionClassifier.classify(itemFrame: CGRect(x: 940, y: 0, width: 24, height: 24), geometry: geo), .alwaysHidden)
+    }
+
+    func testTouchingSpacersDropPointDoesNotOvershootAlwaysHidden() throws {
+        let touchingGeo = SpacerGeometry(
+            screenBounds: screenBounds,
+            toggleFrame: CGRect(x: 1044, y: 0, width: 22, height: 37),
+            hiddenSpacerFrame: CGRect(x: 1024, y: 0, width: 20, height: 37),
+            alwaysHiddenSpacerFrame: CGRect(x: 1004, y: 0, width: 20, height: 37),
+            isHiddenExpanded: true,
+            isAlwaysHiddenExpanded: true
+        )
+        let drop = try XCTUnwrap(SectionClassifier.dropPoint(for: .hidden, geometry: touchingGeo))
+        XCTAssertGreaterThan(drop.x, touchingGeo.alwaysHiddenSpacerFrame!.midX)
+        XCTAssertLessThanOrEqual(drop.x, touchingGeo.hiddenSpacerFrame!.minX)
+    }
+
+    func testRelaunchedAppTrappedOffscreenIsRescued() {
+        let engine = ReconcilerEngine()
+        var prefs = BarTidyPreferences()
+        prefs.autoHealOnAppLaunch = true
+        prefs.defaultSectionForNewItems = .shown
+
+        let identity = MenuBarItemIdentity(ownerKey: "com.example.chat", itemIndex: 0)
+        let t0 = Date(timeIntervalSince1970: 1_700_000_000)
+
+        engine.recordMoveOutcome(
+            for: identity,
+            outcome: .failedDidNotMove(before: CGRect(x: 1100, y: 0, width: 24, height: 24), after: CGRect(x: 1100, y: 0, width: 24, height: 24)),
+            at: t0
+        )
+        XCTAssertNotNil(engine.currentRetryRecord(for: identity))
+
+        engine.handleAppTerminated(ownerKey: "com.example.chat")
+        XCTAssertNil(engine.currentRetryRecord(for: identity))
+
+        let t1 = t0.addingTimeInterval(2.0)
+        engine.handleAppLaunched(ownerKey: "com.example.chat", at: t1)
+
+        let trapped = MenuBarItemSnapshot(
+            windowID: 2002, pid: 9999, bundleIdentifier: "com.example.chat", ownerName: "ChatApp",
+            windowTitle: "Item-0", identity: identity, frame: CGRect(x: -4100, y: 0, width: 24, height: 24),
+            isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+        )
+
+        let plan = engine.planActions(items: [trapped], preferences: prefs, geometry: makeCollapsedGeometry(), now: t1.addingTimeInterval(0.5), rescueOnly: true)
+        XCTAssertTrue(plan.needsTemporaryExpand)
+        XCTAssertEqual(plan.actions.count, 1)
+        XCTAssertEqual(plan.actions[0].destination, .shown)
+        XCTAssertEqual(plan.actions[0].reason, .rescuedRelaunchedApp)
+    }
+
+    func testBackgroundRescueOnlyNeverDisturbsHiddenItems() {
+        let engine = ReconcilerEngine()
+        var prefs = BarTidyPreferences()
+        prefs.alwaysHiddenEnabled = true
+        let hiddenId = MenuBarItemIdentity(ownerKey: "com.example.hidden", itemIndex: 0)
+        prefs.itemRules[hiddenId.persistenceKey] = .hidden
+
+        let snap = MenuBarItemSnapshot(
+            windowID: 6001, pid: 8001, bundleIdentifier: "com.example.hidden", ownerName: "HiddenApp",
+            windowTitle: "", identity: hiddenId, frame: CGRect(x: -9000, y: 0, width: 22, height: 37),
+            isOffscreen: true, isSystemImmovable: false, currentSection: .alwaysHidden
+        )
+
+        let plan = engine.planActions(items: [snap], preferences: prefs, geometry: makeCollapsedGeometry(), rescueOnly: true)
+        XCTAssertTrue(plan.actions.isEmpty)
+    }
+
+    func testCircuitBreakerBlocksMassRunawayMoves() {
+        let engine = ReconcilerEngine(maxUnruledRescuesPerPass: 3)
+        var prefs = BarTidyPreferences()
+        prefs.autoHealOnAppLaunch = true
+        prefs.defaultSectionForNewItems = .shown
+
+        var items: [MenuBarItemSnapshot] = []
+        for i in 0..<10 {
+            items.append(MenuBarItemSnapshot(
+                windowID: UInt32(5000 + i), pid: Int32(7000 + i),
+                bundleIdentifier: "com.example.app\(i)", ownerName: "App\(i)", windowTitle: "",
+                identity: MenuBarItemIdentity(ownerKey: "com.example.app\(i)", itemIndex: 0),
+                frame: CGRect(x: -4200 - CGFloat(i) * 30, y: 0, width: 22, height: 37),
+                isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+            ))
+        }
+        let plan = engine.planActions(items: items, preferences: prefs, geometry: makeCollapsedGeometry(), rescueOnly: true)
+        XCTAssertTrue(plan.actions.isEmpty)
+    }
+
+    func testLayoutDiffPlannerMinimalMoves() {
+        let live: [MenuBarSection: [String]] = [.shown: ["a", "b", "c", "d"], .hidden: ["e", "f"], .alwaysHidden: []]
+        let draft: [MenuBarSection: [String]] = [.shown: ["d", "a", "b", "c"], .hidden: ["e", "f"], .alwaysHidden: []]
+        let steps = LayoutDiffPlanner.planMinimalMoves(liveSections: live, draftSections: draft)
+        XCTAssertEqual(steps.count, 1)
+        XCTAssertEqual(steps[0].itemKey, "d")
+        XCTAssertEqual(steps[0].beforeItemKey, "a")
+    }
+
+    func testAllFiveLanguagesHaveCompleteTranslations() {
+        for key in L10nKey.allCases {
+            for lang in ResolvedLanguage.allCases {
+                let value = L10n.table[key]?[lang] ?? ""
+                XCTAssertFalse(value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, "Missing \(key.rawValue) for \(lang.rawValue)")
+            }
+        }
+    }
+
+    func testPreferencesStoreRoundTripAndLegacyCompatibility() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = tmp.appendingPathComponent("preferences.json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        let store = PreferencesStore(fileURL: url)
+        var prefs = BarTidyPreferences()
+        prefs.language = .ja
+        prefs.expandMode = .popupBar
+        prefs.itemRules["com.example.app#0"] = .alwaysHidden
+        XCTAssertTrue(store.save(prefs))
+        XCTAssertEqual(store.load(), prefs)
+
+        let legacy = #"{"version":1,"itemRules":{"com.example.app#0":"hidden"}}"#.data(using: .utf8)!
+        let decoded = try JSONDecoder().decode(BarTidyPreferences.self, from: legacy)
+        XCTAssertEqual(decoded.language, .system)
+        XCTAssertEqual(decoded.itemRules["com.example.app#0"], .hidden)
+    }
+}

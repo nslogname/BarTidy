@@ -1,0 +1,515 @@
+import Foundation
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+import BarTidyCore
+
+/// Draft-mode Menu Bar Strip layout editor:
+/// - Dragging reorders items LIVE in memory with spring animations (zero menu bar flicker!).
+/// - Clicking "确定应用" commits the minimal-diff batch to the real macOS menu bar in one pass.
+public struct LayoutManagerView: View {
+    @ObservedObject var appState: AppState
+    @State private var searchText: String = ""
+    @State private var isRefreshingPreviews: Bool = false
+    @State private var hoveredItem: MenuBarItemSnapshot?
+    @State private var draggingItemKey: String?
+
+    public init(appState: AppState) {
+        self.appState = appState
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            headerBar
+
+            if !appState.permissions.screenRecordingGranted || !appState.permissions.accessibilityGranted {
+                permissionsNoticeBar
+            }
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    MenuBarStripZone(
+                        section: .shown,
+                        items: appState.draftItems(in: .shown, matching: searchText),
+                        appState: appState,
+                        hoveredItem: $hoveredItem,
+                        draggingItemKey: $draggingItemKey,
+                        showNewItemsBadge: appState.preferences.defaultSectionForNewItems == .shown
+                    )
+
+                    MenuBarStripZone(
+                        section: .hidden,
+                        items: appState.draftItems(in: .hidden, matching: searchText),
+                        appState: appState,
+                        hoveredItem: $hoveredItem,
+                        draggingItemKey: $draggingItemKey,
+                        showNewItemsBadge: appState.preferences.defaultSectionForNewItems == .hidden
+                    )
+
+                    if appState.preferences.alwaysHiddenEnabled {
+                        MenuBarStripZone(
+                            section: .alwaysHidden,
+                            items: appState.draftItems(in: .alwaysHidden, matching: searchText),
+                            appState: appState,
+                            hoveredItem: $hoveredItem,
+                            draggingItemKey: $draggingItemKey,
+                            showNewItemsBadge: appState.preferences.defaultSectionForNewItems == .alwaysHidden
+                        )
+                    }
+                }
+                .padding(.bottom, 8)
+            }
+
+            footerInspectorBar
+        }
+        .padding(18)
+        .onAppear {
+            refreshOnForeground()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            refreshOnForeground()
+        }
+    }
+
+    private func refreshOnForeground() {
+        let prevSR = appState.permissions.screenRecordingGranted
+        appState.refreshPermissions()
+        if appState.permissions.screenRecordingGranted && (!prevSR || appState.itemIcons.values.allSatisfy { !$0.isLiveMenuBarCapture }) {
+            Task {
+                isRefreshingPreviews = true
+                await appState.refreshWithPreviews()
+                isRefreshingPreviews = false
+            }
+        } else {
+            appState.refreshItemsOnly()
+        }
+    }
+
+    private var headerBar: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(appState.t(.layoutHeaderTitle))
+                    .font(.headline)
+                Text(appState.t(.layoutHeaderSubtitle))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            HStack(spacing: 6) {
+                Image(systemName: "magnifyingglass")
+                    .foregroundStyle(.secondary)
+                TextField(appState.t(.filterPlaceholder), text: $searchText)
+                    .textFieldStyle(.plain)
+                    .frame(width: 96)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(Color(nsColor: .controlBackgroundColor)))
+
+            Button {
+                guard !isRefreshingPreviews else { return }
+                isRefreshingPreviews = true
+                Task {
+                    appState.refreshPermissions()
+                    await appState.refreshWithPreviews()
+                    isRefreshingPreviews = false
+                }
+            } label: {
+                Label(
+                    isRefreshingPreviews ? appState.t(.capturingIcons) : appState.t(.refreshIcons),
+                    systemImage: "arrow.clockwise"
+                )
+            }
+            .disabled(isRefreshingPreviews || appState.isReconciling)
+
+            Button {
+                Task { await appState.rescueAllIconsNow() }
+            } label: {
+                Label(appState.t(.rescueNow), systemImage: "lifepreserver")
+            }
+            .disabled(appState.isReconciling)
+        }
+    }
+
+    private var permissionsNoticeBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "lock.shield")
+                .foregroundStyle(.orange)
+                .font(.title3)
+
+            VStack(alignment: .leading, spacing: 2) {
+                if !appState.permissions.screenRecordingGranted {
+                    Text(appState.t(.permBannerScreenRecording))
+                        .font(.caption.weight(.medium))
+                }
+                if !appState.permissions.accessibilityGranted {
+                    Text(appState.t(.permBannerAccessibility))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+
+            Spacer()
+
+            if !appState.permissions.screenRecordingGranted {
+                Button(appState.t(.btnGrantScreenRecording)) {
+                    PermissionManager.requestScreenRecording()
+                    PermissionManager.openScreenRecordingSettings()
+                }
+                .controlSize(.small)
+            }
+            if !appState.permissions.accessibilityGranted {
+                Button(appState.t(.btnGrantAccessibility)) {
+                    PermissionManager.requestAccessibility()
+                    PermissionManager.openAccessibilitySettings()
+                }
+                .controlSize(.small)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.orange.opacity(0.11))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.28), lineWidth: 1))
+        )
+    }
+
+    private var footerInspectorBar: some View {
+        HStack(spacing: 10) {
+            if let progress = appState.applyProgressText {
+                ProgressView()
+                    .controlSize(.small)
+                Text(progress)
+                    .font(.caption.weight(.medium))
+            } else if let hovered = hoveredItem {
+                Image(systemName: "info.circle")
+                    .foregroundStyle(.secondary)
+                Text(hovered.displayName)
+                    .font(.caption.weight(.semibold))
+                if let bundle = hovered.bundleIdentifier {
+                    Text("· \(bundle)")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                if hovered.isSystemImmovable {
+                    Text(appState.t(.footerSystemFixed))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+            } else if appState.hasPendingDraftChanges {
+                Image(systemName: "pencil.circle.fill")
+                    .foregroundStyle(Color.accentColor)
+                Text(appState.t(.footerDraftPending))
+                    .font(.caption)
+                    .foregroundStyle(.primary)
+            } else {
+                Image(systemName: "hand.draw")
+                    .foregroundStyle(.tertiary)
+                Text(appState.t(.footerDefaultHint))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+            Spacer()
+
+            if appState.hasPendingDraftChanges {
+                Button(appState.t(.buttonRevert)) {
+                    withAnimation(.spring(response: 0.25, dampingFraction: 0.85)) {
+                        appState.discardDraftChanges()
+                    }
+                }
+                .controlSize(.regular)
+                .disabled(appState.isReconciling)
+
+                Button(appState.t(.buttonApply)) {
+                    Task { await appState.applyDraftChanges() }
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.regular)
+                .disabled(appState.isReconciling)
+            } else {
+                Text(appState.tf(.footerTotalCountFormat, appState.items.count))
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+        }
+        .frame(height: 32)
+        .padding(.horizontal, 4)
+    }
+}
+
+/// Simulated menu bar strip with live spring-animated drag reordering via DropDelegate.
+private struct MenuBarStripZone: View {
+    let section: MenuBarSection
+    let items: [MenuBarItemSnapshot]
+    @ObservedObject var appState: AppState
+    @Binding var hoveredItem: MenuBarItemSnapshot?
+    @Binding var draggingItemKey: String?
+    let showNewItemsBadge: Bool
+
+    @State private var isStripHoveringDrop = false
+
+    private var stripBackground: Color {
+        Color(nsColor: NSColor(calibratedRed: 0.19, green: 0.34, blue: 0.40, alpha: 0.92))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack(spacing: 6) {
+                Text(section.localizedTitle(lang: appState.preferences.language))
+                    .font(.system(size: 14, weight: .semibold))
+                Text("(\(items.count))")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                if showNewItemsBadge {
+                    Text(appState.t(.newAppsBadge))
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(Capsule().fill(Color.purple.opacity(0.85)))
+                }
+                Spacer()
+                Text(section.localizedSubtitle(lang: appState.preferences.language))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 4) {
+                    if items.isEmpty {
+                        Text(appState.t(.dropHerePlaceholder))
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.6))
+                            .padding(.horizontal, 14)
+                    } else {
+                        ForEach(items) { item in
+                            MenuBarStripIconTile(
+                                item: item,
+                                section: section,
+                                language: appState.preferences.language,
+                                icon: appState.itemIcons[item.identity.persistenceKey],
+                                isDragging: draggingItemKey == item.identity.persistenceKey,
+                                alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
+                                onHoverChanged: { inside in
+                                    if inside {
+                                        hoveredItem = item
+                                    } else if hoveredItem?.id == item.id {
+                                        hoveredItem = nil
+                                    }
+                                },
+                                onMoveTo: { dest in
+                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+                                        appState.moveDraftItem(key: item.identity.persistenceKey, toSection: dest, beforeKey: nil)
+                                    }
+                                },
+                                onNudge: { dir in
+                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                                        appState.nudgeDraftItem(item, in: section, direction: dir)
+                                    }
+                                }
+                            )
+                            .onDrag {
+                                guard !item.isSystemImmovable else { return NSItemProvider() }
+                                draggingItemKey = item.identity.persistenceKey
+                                return NSItemProvider(object: item.identity.persistenceKey as NSString)
+                            }
+                            .onDrop(
+                                of: [UTType.text],
+                                delegate: LiveItemReorderDelegate(
+                                    targetItem: item,
+                                    targetSection: section,
+                                    appState: appState,
+                                    draggingItemKey: $draggingItemKey
+                                )
+                            )
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 46)
+                .animation(.spring(response: 0.22, dampingFraction: 0.84), value: items.map(\.id))
+            }
+            .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+            .background(
+                RoundedRectangle(cornerRadius: 10)
+                    .fill(stripBackground)
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 10)
+                            .stroke(isStripHoveringDrop ? Color.cyan : Color.white.opacity(0.14), lineWidth: isStripHoveringDrop ? 2 : 1)
+                    )
+            )
+            .onDrop(
+                of: [UTType.text],
+                delegate: StripContainerDropDelegate(
+                    targetSection: section,
+                    appState: appState,
+                    draggingItemKey: $draggingItemKey,
+                    isHovering: $isStripHoveringDrop
+                )
+            )
+        }
+    }
+}
+
+/// Live spring-animated reorder delegate: moves the dragged icon smoothly as soon as pointer enters another icon!
+@MainActor
+private struct LiveItemReorderDelegate: DropDelegate {
+    let targetItem: MenuBarItemSnapshot
+    let targetSection: MenuBarSection
+    let appState: AppState
+    @Binding var draggingItemKey: String?
+
+    func dropEntered(info: DropInfo) {
+        guard let draggedKey = draggingItemKey,
+              draggedKey != targetItem.identity.persistenceKey else {
+            return
+        }
+        // Don't reorder to the right of immovable system items (Clock/Control Center).
+        let currentList = appState.draftOrder[targetSection] ?? []
+        let targetKey = targetItem.identity.persistenceKey
+
+        withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+            if let fromIdx = currentList.firstIndex(of: draggedKey),
+               let toIdx = currentList.firstIndex(of: targetKey) {
+                // Same section live swap/slide
+                if targetItem.isSystemImmovable && fromIdx < toIdx {
+                    return
+                }
+                var updated = currentList
+                updated.remove(at: fromIdx)
+                updated.insert(draggedKey, at: toIdx)
+                appState.draftOrder[targetSection] = updated
+                appState.hasPendingDraftChanges = true
+            } else {
+                // Cross-section live entry: place directly before the hovered icon
+                appState.moveDraftItem(key: draggedKey, toSection: targetSection, beforeKey: targetKey)
+            }
+        }
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        draggingItemKey = nil
+        return true
+    }
+}
+
+/// Handles dropping onto empty space inside a strip container.
+@MainActor
+private struct StripContainerDropDelegate: DropDelegate {
+    let targetSection: MenuBarSection
+    let appState: AppState
+    @Binding var draggingItemKey: String?
+    @Binding var isHovering: Bool
+
+    func dropEntered(info: DropInfo) {
+        isHovering = true
+        guard let draggedKey = draggingItemKey else { return }
+        let currentList = appState.draftOrder[targetSection] ?? []
+        if !currentList.contains(draggedKey) {
+            withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                appState.moveDraftItem(key: draggedKey, toSection: targetSection, beforeKey: nil)
+            }
+        }
+    }
+
+    func dropExited(info: DropInfo) {
+        isHovering = false
+    }
+
+    func dropUpdated(info: DropInfo) -> DropProposal? {
+        DropProposal(operation: .move)
+    }
+
+    func performDrop(info: DropInfo) -> Bool {
+        isHovering = false
+        draggingItemKey = nil
+        return true
+    }
+}
+
+private struct MenuBarStripIconTile: View {
+    let item: MenuBarItemSnapshot
+    let section: MenuBarSection
+    let language: AppLanguage
+    let icon: CapturedMenuItemIcon?
+    let isDragging: Bool
+    let alwaysHiddenEnabled: Bool
+    let onHoverChanged: (Bool) -> Void
+    let onMoveTo: (MenuBarSection) -> Void
+    let onNudge: (Int) -> Void
+
+    @State private var isHovered = false
+
+    private var displayWidth: CGFloat {
+        guard let icon else { return 24 }
+        if icon.isLiveMenuBarCapture {
+            let ratio = icon.logicalSize.width / max(icon.logicalSize.height, 1)
+            let h: CGFloat = 30
+            return max(20, min(220, h * ratio))
+        }
+        return 24
+    }
+
+    private var displayHeight: CGFloat {
+        guard let icon else { return 22 }
+        return icon.isLiveMenuBarCapture ? 30 : 22
+    }
+
+    var body: some View {
+        Group {
+            if let icon {
+                Image(nsImage: icon.image)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: displayWidth, height: displayHeight)
+                    .foregroundStyle(.white)
+            } else {
+                Image(systemName: "app.dashed")
+                    .resizable()
+                    .aspectRatio(contentMode: .fit)
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(.white.opacity(0.85))
+            }
+        }
+        .padding(.horizontal, 4)
+        .padding(.vertical, 4)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(isHovered ? Color.white.opacity(0.24) : Color.clear)
+        )
+        .opacity(isDragging ? 0.35 : (item.isSystemImmovable ? 0.78 : 1.0))
+        .scaleEffect(isDragging ? 0.92 : 1.0)
+        .onHover { inside in
+            isHovered = inside
+            onHoverChanged(inside)
+        }
+        .help("\(item.displayName)\(item.isSystemImmovable ? L10n.text(.tooltipSystemFixed, lang: language) : L10n.text(.tooltipDraggable, lang: language))")
+        .contextMenu {
+            Text(item.displayName)
+            Divider()
+            if item.isSystemImmovable {
+                Text(L10n.text(.menuSystemFixed, lang: language))
+            } else {
+                Button(L10n.text(.menuNudgeLeft, lang: language)) { onNudge(-1) }
+                Button(L10n.text(.menuNudgeRight, lang: language)) { onNudge(1) }
+                Divider()
+                Button(L10n.text(.menuMoveToShown, lang: language)) { onMoveTo(.shown) }
+                Button(L10n.text(.menuMoveToHidden, lang: language)) { onMoveTo(.hidden) }
+                if alwaysHiddenEnabled {
+                    Button(L10n.text(.menuMoveToAlwaysHidden, lang: language)) { onMoveTo(.alwaysHidden) }
+                }
+            }
+        }
+    }
+}

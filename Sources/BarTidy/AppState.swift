@@ -1,0 +1,749 @@
+import Foundation
+import AppKit
+import SwiftUI
+import ServiceManagement
+import BarTidyCore
+
+@MainActor
+public final class AppState: ObservableObject {
+    @Published public var preferences: BarTidyPreferences {
+        didSet {
+            guard !isLoadingPreferences else { return }
+            preferencesStore.save(preferences)
+            statusBar.configureAlwaysHiddenSpacer(enabled: preferences.alwaysHiddenEnabled)
+            statusBar.updateHoverTracking(enabled: preferences.hoverToExpand)
+            if oldValue.language != preferences.language {
+                statusBar.updateTooltip(language: preferences.language)
+                onLanguageChanged?(preferences.language)
+                refreshItemsOnly()
+            }
+        }
+    }
+
+    @Published public var items: [MenuBarItemSnapshot] = []
+    @Published public var itemIcons: [String: CapturedMenuItemIcon] = [:]
+    @Published public var permissions: PermissionManager.Status = PermissionManager.currentStatus()
+    @Published public var isHiddenExpanded: Bool = false
+    @Published public var isAlwaysHiddenExpanded: Bool = false
+    @Published public var isPopupBarVisible: Bool = false
+    @Published public var isReconciling: Bool = false
+    @Published public var applyProgressText: String? = nil
+    @Published public var draftOrder: [MenuBarSection: [String]] = [.shown: [], .hidden: [], .alwaysHidden: []]
+    @Published public var hasPendingDraftChanges: Bool = false
+    @Published public var launchAtLogin: Bool = false
+    @Published public var diagnosticLogs: [DiagnosticEvent] = []
+
+    public let statusBar = StatusBarController()
+    public let watchdog = WatchdogCoordinator()
+    public var onLanguageChanged: ((AppLanguage) -> Void)?
+
+    public func t(_ key: L10nKey) -> String {
+        L10n.text(key, lang: preferences.language)
+    }
+
+    public func tf(_ key: L10nKey, _ args: CVarArg...) -> String {
+        String(format: L10n.text(key, lang: preferences.language), arguments: args)
+    }
+
+    private let preferencesStore = PreferencesStore()
+    private let scanner = MenuBarScanner()
+    private let reconciler = ReconcilerEngine()
+    private let mover = IconMover()
+    private let clickForwarder = ClickForwarder()
+    private let captureEngine = IconCaptureEngine()
+
+    private var isLoadingPreferences = false
+    private var autoCollapseTask: Task<Void, Never>?
+    private var popupPanel: PopupBarPanel?
+    private var lastToggleDate: Date = .distantPast
+
+    public init() {
+        self.isLoadingPreferences = true
+        self.preferences = preferencesStore.load()
+        self.isLoadingPreferences = false
+        self.launchAtLogin = (SMAppService.mainApp.status == .enabled)
+    }
+
+    public func bootstrap(onOpenSettings: @escaping () -> Void) {
+        statusBar.setup(
+            alwaysHiddenEnabled: preferences.alwaysHiddenEnabled,
+            hoverEnabled: preferences.hoverToExpand,
+            language: preferences.language
+        )
+
+        statusBar.onToggleClick = { [weak self] includeAlwaysHidden in
+            Task { @MainActor [weak self] in
+                await self?.handleToggleAction(includeAlwaysHidden: includeAlwaysHidden)
+            }
+        }
+
+        statusBar.onHoverEnter = { [weak self] in
+            Task { @MainActor [weak self] in
+                guard let self, !self.isHiddenExpanded, !self.isPopupBarVisible else { return }
+                await self.handleToggleAction(includeAlwaysHidden: false)
+            }
+        }
+
+        statusBar.onRightClickMenu = { [weak self] button in
+            self?.presentContextMenu(from: button, onOpenSettings: onOpenSettings)
+        }
+
+        watchdog.onAppLaunched = { [weak self] ownerKey, displayName in
+            guard let self else { return }
+            self.reconciler.handleAppLaunched(ownerKey: ownerKey)
+            self.log(.info, "检测到应用启动：\(displayName)（已重置重试计数）")
+        }
+
+        watchdog.onAppTerminated = { [weak self] ownerKey, displayName in
+            guard let self else { return }
+            self.reconciler.handleAppTerminated(ownerKey: ownerKey)
+            self.log(.info, "检测到应用退出：\(displayName)（已清理旧窗口记录）")
+            self.refreshItemsOnly()
+        }
+
+        watchdog.onEnvironmentChanged = { [weak self] reason in
+            Task { @MainActor [weak self] in
+                await self?.reconcileAndRefresh(trigger: reason, quietIfClean: true, rescueOnly: true)
+            }
+        }
+
+        watchdog.onPeriodicTick = { [weak self] in
+            Task { @MainActor [weak self] in
+                // Passive tick only — never touches spacers or cursor.
+                self?.refreshPermissions()
+            }
+        }
+
+        watchdog.start()
+
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            await self.reconcileAndRefresh(trigger: "启动对齐", quietIfClean: true, forceCapturePreviews: true, rescueOnly: false)
+        }
+    }
+
+    public func shutdown() {
+        autoCollapseTask?.cancel()
+        watchdog.stop()
+        popupPanel?.hidePanel()
+        statusBar.resetAllSpacersForTermination()
+    }
+
+    public func refreshPermissions() {
+        permissions = PermissionManager.currentStatus()
+    }
+
+    public func setLaunchAtLogin(_ enabled: Bool) {
+        do {
+            if enabled {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        } catch {
+            log(.warning, "开机自启设置失败（仅 .app 包支持）：\(error.localizedDescription)")
+            launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        }
+    }
+
+    // MARK: - Live Physical Ordering (WYSIWYG Baseline)
+
+    public func orderedItems(in section: MenuBarSection, matching query: String = "") -> [MenuBarItemSnapshot] {
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let matching = items.filter { item in
+            let liveSection: MenuBarSection = (item.currentSection == .alwaysHidden && !preferences.alwaysHiddenEnabled) ? .hidden : item.currentSection
+            guard liveSection == section else { return false }
+            if q.isEmpty { return true }
+            return item.displayName.lowercased().contains(q)
+                || item.ownerName.lowercased().contains(q)
+                || (item.bundleIdentifier?.lowercased().contains(q) ?? false)
+        }
+        return matching.sorted { lhs, rhs in
+            if lhs.frame.minX != rhs.frame.minX {
+                return lhs.frame.minX < rhs.frame.minX
+            }
+            return lhs.windowID < rhs.windowID
+        }
+    }
+
+    // MARK: - Draft Edit Mode (Zero-Flicker Local Reordering + Confirm to Apply)
+
+    public func draftItems(in section: MenuBarSection, matching query: String = "") -> [MenuBarItemSnapshot] {
+        let byKey = Dictionary(uniqueKeysWithValues: items.map { ($0.identity.persistenceKey, $0) })
+        let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let keys = draftOrder[section] ?? []
+        return keys.compactMap { byKey[$0] }.filter { item in
+            if q.isEmpty { return true }
+            return item.displayName.lowercased().contains(q)
+                || item.ownerName.lowercased().contains(q)
+                || (item.bundleIdentifier?.lowercased().contains(q) ?? false)
+        }
+    }
+
+    public func syncDraftFromLive(force: Bool = false) {
+        if hasPendingDraftChanges && !force {
+            let liveKeys = Set(items.map { $0.identity.persistenceKey })
+            var updated = draftOrder
+            for sec in MenuBarSection.allCases {
+                updated[sec] = (updated[sec] ?? []).filter { liveKeys.contains($0) }
+            }
+            let existing = Set(updated.values.flatMap { $0 })
+            for item in items where !existing.contains(item.identity.persistenceKey) {
+                let sec: MenuBarSection = (item.currentSection == .alwaysHidden && !preferences.alwaysHiddenEnabled) ? .hidden : item.currentSection
+                updated[sec, default: []].append(item.identity.persistenceKey)
+            }
+            draftOrder = updated
+            recomputeDraftDirtyFlag()
+            return
+        }
+
+        draftOrder = liveSectionOrderMap()
+        hasPendingDraftChanges = false
+    }
+
+    private func liveSectionOrderMap() -> [MenuBarSection: [String]] {
+        var map: [MenuBarSection: [String]] = [.shown: [], .hidden: [], .alwaysHidden: []]
+        for sec in MenuBarSection.allCases {
+            map[sec] = orderedItems(in: sec).map { $0.identity.persistenceKey }
+        }
+        return map
+    }
+
+    public func moveDraftItem(key: String, toSection destination: MenuBarSection, beforeKey: String? = nil) {
+        guard let item = items.first(where: { $0.identity.persistenceKey == key }),
+              !item.isSystemImmovable else {
+            return
+        }
+        let targetSec: MenuBarSection = (destination == .alwaysHidden && !preferences.alwaysHiddenEnabled) ? .hidden : destination
+
+        var updated = draftOrder
+        for sec in MenuBarSection.allCases {
+            updated[sec]?.removeAll { $0 == key }
+        }
+        var list = updated[targetSec] ?? []
+        if let beforeKey, let idx = list.firstIndex(of: beforeKey) {
+            list.insert(key, at: idx)
+        } else if targetSec == .shown,
+                  let firstImmovableIdx = list.firstIndex(where: { k in
+                      items.first(where: { $0.identity.persistenceKey == k })?.isSystemImmovable == true
+                  }) {
+            list.insert(key, at: firstImmovableIdx)
+        } else {
+            list.append(key)
+        }
+        updated[targetSec] = list
+        draftOrder = updated
+        recomputeDraftDirtyFlag()
+    }
+
+    public func nudgeDraftItem(_ item: MenuBarItemSnapshot, in section: MenuBarSection, direction: Int) {
+        guard !item.isSystemImmovable else { return }
+        var list = draftOrder[section] ?? []
+        let key = item.identity.persistenceKey
+        guard let idx = list.firstIndex(of: key) else { return }
+        let targetIdx = idx + direction
+        guard targetIdx >= 0, targetIdx < list.count else { return }
+        if let targetItem = items.first(where: { $0.identity.persistenceKey == list[targetIdx] }),
+           targetItem.isSystemImmovable {
+            return
+        }
+        list.remove(at: idx)
+        list.insert(key, at: targetIdx)
+        draftOrder[section] = list
+        recomputeDraftDirtyFlag()
+    }
+
+    public func discardDraftChanges() {
+        syncDraftFromLive(force: true)
+    }
+
+    private func recomputeDraftDirtyFlag() {
+        let live = liveSectionOrderMap()
+        hasPendingDraftChanges = (live != draftOrder)
+    }
+
+    /// Commits the user's edited draft layout to the real macOS menu bar in a single minimal-diff batch.
+    public func applyDraftChanges() async {
+        guard !isReconciling else { return }
+        refreshPermissions()
+
+        // 1. Persist desired rules & order.
+        var updatedPrefs = preferences
+        for sec in MenuBarSection.allCases {
+            let keys = draftOrder[sec] ?? []
+            updatedPrefs.sectionOrder[sec.rawValue] = keys
+            for key in keys {
+                if let item = items.first(where: { $0.identity.persistenceKey == key }), !item.isSystemImmovable {
+                    updatedPrefs.itemRules[key] = sec
+                }
+            }
+        }
+        preferences = updatedPrefs
+        reconciler.resetAllBackoffs()
+
+        guard permissions.accessibilityGranted else {
+            log(.warning, "布局规则已保存，但尚未授予「辅助功能」权限，无法同步移动顶部菜单栏图标")
+            return
+        }
+
+        let immovableKeys = Set(items.filter { $0.isSystemImmovable }.map { $0.identity.persistenceKey })
+        let liveMap = liveSectionOrderMap()
+        let steps = LayoutDiffPlanner.planMinimalMoves(
+            liveSections: liveMap,
+            draftSections: draftOrder,
+            immovableKeys: immovableKeys
+        )
+
+        guard !steps.isEmpty else {
+            hasPendingDraftChanges = false
+            log(.info, "菜单栏已与目标布局一致，无需移动")
+            return
+        }
+
+        isReconciling = true
+        defer {
+            isReconciling = false
+            applyProgressText = nil
+        }
+
+        let prevHidden = isHiddenExpanded
+        let prevAlways = isAlwaysHiddenExpanded
+
+        applyProgressText = t(.progressPreparing)
+        statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: 250_000_000)
+
+        let moverRef = self.mover
+        for (idx, step) in steps.enumerated() {
+            applyProgressText = tf(.progressApplyingFormat, idx + 1, steps.count)
+
+            let geometry = statusBar.currentGeometry()
+            guard SectionClassifier.isGeometryConsistent(geometry) else {
+                log(.warning, "隔板几何异常，提前结束本次应用")
+                break
+            }
+
+            let liveItems = scanCurrentItems()
+            guard let liveItem = liveItems.first(where: { $0.identity.persistenceKey == step.itemKey }) else {
+                continue
+            }
+
+            let targetPoint: CGPoint?
+            if let beforeKey = step.beforeItemKey,
+               let neighbor = liveItems.first(where: { $0.identity.persistenceKey == beforeKey }),
+               !neighbor.isOffscreen {
+                if liveItem.currentSection == step.destinationSection,
+                   liveItem.frame.maxX <= neighbor.frame.minX + 4,
+                   neighbor.frame.minX - liveItem.frame.maxX <= 10 {
+                    continue
+                }
+                targetPoint = CGPoint(x: max(geometry.screenBounds.minX + 16, neighbor.frame.minX - 4), y: neighbor.frame.midY)
+            } else {
+                if liveItem.currentSection == step.destinationSection && !liveItem.isOffscreen {
+                    continue
+                }
+                targetPoint = SectionClassifier.dropPoint(for: step.destinationSection, geometry: geometry)
+            }
+
+            guard let dropPt = targetPoint else { continue }
+            let bounds = geometry.screenBounds
+            let outcome = await Task.detached(priority: .userInitiated) {
+                moverRef.move(item: liveItem, to: dropPt, screenBounds: bounds)
+            }.value
+
+            reconciler.recordMoveOutcome(for: liveItem.identity, outcome: outcome)
+            if case .moved = outcome {
+                log(.info, "已应用：\(liveItem.displayName) → \(step.destinationSection.displayTitle)")
+            } else {
+                log(.warning, "移动 \(liveItem.displayName) 未完全生效：\(outcome)")
+            }
+
+            try? await Task.sleep(nanoseconds: 85_000_000)
+        }
+
+        if permissions.screenRecordingGranted {
+            let expandedNow = scanCurrentItems()
+            let captured = await captureEngine.captureIcons(for: expandedNow)
+            for (k, v) in captured { itemIcons[k] = v }
+        }
+
+        statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+
+        self.items = scanCurrentItems()
+        syncDraftFromLive(force: true)
+        log(.healed, "布局应用完成（共处理 \(steps.count) 步调整）")
+    }
+
+    // MARK: - Rock-Solid Expand / Collapse & Zero-Flicker Popup Bar
+
+    public func handleToggleAction(includeAlwaysHidden: Bool) async {
+        let now = Date()
+        guard now.timeIntervalSince(lastToggleDate) >= 0.12 else { return }
+        lastToggleDate = now
+
+        if includeAlwaysHidden || preferences.expandMode == .inline {
+            if isPopupBarVisible {
+                hidePopupBar()
+            }
+
+            if includeAlwaysHidden && preferences.alwaysHiddenEnabled {
+                let targetState = !isAlwaysHiddenExpanded
+                setExpansionState(hidden: targetState, alwaysHidden: targetState)
+            } else {
+                let targetState = !isHiddenExpanded
+                setExpansionState(hidden: targetState, alwaysHidden: false)
+            }
+
+            if isHiddenExpanded || isAlwaysHiddenExpanded {
+                scheduleAutoCollapseIfNeeded()
+            } else {
+                autoCollapseTask?.cancel()
+            }
+            return
+        }
+
+        if isPopupBarVisible {
+            hidePopupBar()
+        } else {
+            showPopupBarInstant()
+        }
+    }
+
+    public func showPopupBarInstant() {
+        if items.isEmpty {
+            refreshItemsOnly()
+        }
+        if popupPanel == nil {
+            popupPanel = PopupBarPanel(appState: self)
+        }
+        isPopupBarVisible = true
+        popupPanel?.show(anchoredTo: statusBar.toggleScreenFrameAppKit())
+
+        if permissions.screenRecordingGranted {
+            let currentHidden = orderedItems(in: .hidden)
+            Task { @MainActor [weak self] in
+                guard let self else { return }
+                let captured = await self.captureEngine.captureIcons(for: currentHidden)
+                for (k, v) in captured {
+                    self.itemIcons[k] = v
+                }
+            }
+        }
+    }
+
+    public func hidePopupBar() {
+        popupPanel?.hidePanel()
+        isPopupBarVisible = false
+    }
+
+    public func collapseAll() {
+        autoCollapseTask?.cancel()
+        hidePopupBar()
+        setExpansionState(hidden: false, alwaysHidden: false)
+    }
+
+    public func expandAllInline() {
+        hidePopupBar()
+        setExpansionState(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
+        scheduleAutoCollapseIfNeeded()
+    }
+
+    // MARK: - Click Forwarding from Popup Bar
+
+    public func forwardPopupClick(to item: MenuBarItemSnapshot, clickType: ForwardedClickType = .leftClick) async {
+        refreshPermissions()
+        guard permissions.accessibilityGranted else {
+            log(.warning, "点击转发需要“辅助功能”权限，请先在设置中授权")
+            PermissionManager.requestAccessibility()
+            return
+        }
+
+        hidePopupBar()
+
+        let needAlways = (item.currentSection == .alwaysHidden)
+        statusBar.setExpanded(hidden: true, alwaysHidden: needAlways)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: 150_000_000)
+
+        let freshItems = scanCurrentItems()
+        self.items = freshItems
+        let target = freshItems.first(where: { $0.identity == item.identity }) ?? item
+        let geometry = statusBar.currentGeometry()
+
+        let forwarderRef = self.clickForwarder
+        let bounds = geometry.screenBounds
+        let ok = await Task.detached(priority: .userInitiated) {
+            forwarderRef.forwardClick(to: target, clickType: clickType, screenBounds: bounds)
+        }.value
+
+        if ok {
+            log(.info, "已转发点击至 \(target.displayName)")
+        } else {
+            log(.warning, "无法转发点击至 \(target.displayName)（图标可能不在屏幕可视范围内）")
+        }
+
+        if preferences.collapseAfterPopupClick {
+            scheduleAutoCollapseIfNeeded(customDelay: 5.0)
+        }
+    }
+
+    // MARK: - Rescue & Refresh
+
+    public func rescueAllIconsNow() async {
+        log(.healed, "执行一键自愈：重置退避记录并全面扫描菜单栏")
+        reconciler.resetAllBackoffs()
+        captureEngine.clearCache()
+        await reconcileAndRefresh(trigger: "用户手动自愈", forceCapturePreviews: true, rescueOnly: false)
+    }
+
+    public func refreshWithPreviews() async {
+        guard !isReconciling else { return }
+        let prevHidden = isHiddenExpanded
+        let prevAlways = isAlwaysHiddenExpanded
+
+        statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
+        try? await Task.sleep(nanoseconds: 180_000_000)
+
+        let scanned = scanCurrentItems()
+        self.items = scanned
+        let captured = await captureEngine.captureIcons(for: scanned)
+        for (k, v) in captured {
+            itemIcons[k] = v
+        }
+
+        statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: 120_000_000)
+        self.items = scanCurrentItems()
+        syncDraftFromLive(force: false)
+    }
+
+    public func refreshItemsOnly() {
+        self.items = scanCurrentItems()
+        for item in items where itemIcons[item.identity.persistenceKey] == nil {
+            itemIcons[item.identity.persistenceKey] = captureEngine.fallbackIcon(for: item)
+        }
+        syncDraftFromLive(force: false)
+    }
+
+    // MARK: - Self-Healing Reconciler Loop
+
+    public func reconcileAndRefresh(
+        trigger: String,
+        quietIfClean: Bool = false,
+        forceCapturePreviews: Bool = false,
+        rescueOnly: Bool = false
+    ) async {
+        guard !isReconciling else { return }
+        isReconciling = true
+        defer { isReconciling = false }
+
+        refreshPermissions()
+        let initialGeometry = statusBar.currentGeometry()
+        let initialItems = scanCurrentItems()
+        self.items = initialItems
+
+        for item in initialItems where itemIcons[item.identity.persistenceKey] == nil {
+            itemIcons[item.identity.persistenceKey] = captureEngine.fallbackIcon(for: item)
+        }
+
+        let plan = reconciler.planActions(
+            items: initialItems,
+            preferences: preferences,
+            geometry: initialGeometry,
+            rescueOnly: rescueOnly
+        )
+
+        if plan.actions.isEmpty {
+            if forceCapturePreviews {
+                isReconciling = false
+                await refreshWithPreviews()
+            } else {
+                syncDraftFromLive(force: false)
+                if !quietIfClean {
+                    log(.info, "[\(trigger)] 扫描完成：共 \(initialItems.count) 个图标，全部处于预期分区")
+                }
+            }
+            return
+        }
+
+        guard permissions.accessibilityGranted else {
+            syncDraftFromLive(force: false)
+            if !quietIfClean {
+                log(.warning, "[\(trigger)] 检测到 \(plan.actions.count) 个错位/被隐藏图标，但尚未授予“辅助功能”权限")
+            }
+            return
+        }
+
+        let prevHidden = isHiddenExpanded
+        let prevAlways = isAlwaysHiddenExpanded
+
+        if plan.needsTemporaryExpand {
+            statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
+            try? await Task.sleep(nanoseconds: 240_000_000)
+        }
+
+        let expandedGeometry = statusBar.currentGeometry()
+        guard SectionClassifier.isGeometryConsistent(expandedGeometry) else {
+            if plan.needsTemporaryExpand {
+                statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+                syncExpansionPublishedState()
+            }
+            return
+        }
+
+        let expandedItems = scanCurrentItems()
+        let byIdentity = Dictionary(uniqueKeysWithValues: expandedItems.map { ($0.identity, $0) })
+        let moverRef = self.mover
+
+        for action in plan.actions {
+            guard let liveItem = byIdentity[action.item.identity] else { continue }
+            guard let dropPoint = SectionClassifier.dropPoint(for: action.destination, geometry: expandedGeometry) else {
+                continue
+            }
+
+            let bounds = expandedGeometry.screenBounds
+            let outcome = await Task.detached(priority: .userInitiated) {
+                moverRef.move(item: liveItem, to: dropPoint, screenBounds: bounds)
+            }.value
+            reconciler.recordMoveOutcome(for: liveItem.identity, outcome: outcome)
+
+            switch outcome {
+            case .moved:
+                let tag: DiagnosticEvent.Level = (action.reason == .rescuedRelaunchedApp) ? .healed : .info
+                let verb = (action.reason == .rescuedRelaunchedApp) ? "自动捞回" : "已归位"
+                log(tag, "[\(trigger)] \(verb) \(liveItem.displayName) → \(action.destination.displayTitle)")
+            case .skippedUserInteracting:
+                log(.info, "[\(trigger)] 检测到用户正在操作鼠标，稍后重试归位 \(liveItem.displayName)")
+            case .failedDidNotMove:
+                log(.warning, "[\(trigger)] \(liveItem.displayName) 未响应 ⌘+拖拽，已加入退避重试队列")
+            default:
+                log(.warning, "[\(trigger)] 移动 \(liveItem.displayName) 返回状态：\(outcome)")
+            }
+        }
+
+        if forceCapturePreviews && permissions.screenRecordingGranted {
+            let captured = await captureEngine.captureIcons(for: scanCurrentItems())
+            for (k, v) in captured { itemIcons[k] = v }
+        }
+
+        if plan.needsTemporaryExpand {
+            statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+            syncExpansionPublishedState()
+            try? await Task.sleep(nanoseconds: 180_000_000)
+        }
+
+        self.items = scanCurrentItems()
+        syncDraftFromLive(force: false)
+    }
+
+    // MARK: - Helpers
+
+    private func scanCurrentItems() -> [MenuBarItemSnapshot] {
+        let geometry = statusBar.currentGeometry()
+        return scanner.scan(
+            geometry: geometry,
+            language: preferences.language,
+            ownWindowIDs: statusBar.ownWindowIDs()
+        )
+    }
+
+    private func setExpansionState(hidden: Bool, alwaysHidden: Bool) {
+        statusBar.setExpanded(hidden: hidden, alwaysHidden: alwaysHidden)
+        syncExpansionPublishedState()
+    }
+
+    private func syncExpansionPublishedState() {
+        isHiddenExpanded = statusBar.isHiddenExpanded
+        isAlwaysHiddenExpanded = statusBar.isAlwaysHiddenExpanded
+    }
+
+    private func scheduleAutoCollapseIfNeeded(customDelay: Double? = nil) {
+        autoCollapseTask?.cancel()
+        let seconds = customDelay ?? preferences.autoCollapseSeconds
+        guard seconds > 0, (isHiddenExpanded || isAlwaysHiddenExpanded) else { return }
+
+        autoCollapseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            while !Task.isCancelled {
+                guard let self, (self.isHiddenExpanded || self.isAlwaysHiddenExpanded) else { return }
+                if let cursor = CursorGuard.currentCursorLocation(), cursor.y <= 48 {
+                    try? await Task.sleep(nanoseconds: 2_000_000_000)
+                    continue
+                }
+                self.setExpansionState(hidden: false, alwaysHidden: false)
+                return
+            }
+        }
+    }
+
+    public func log(_ level: DiagnosticEvent.Level, _ message: String) {
+        diagnosticLogs.insert(DiagnosticEvent(level: level, message: message), at: 0)
+        if diagnosticLogs.count > 80 {
+            diagnosticLogs.removeLast(diagnosticLogs.count - 80)
+        }
+    }
+
+    private func presentContextMenu(from button: NSStatusBarButton, onOpenSettings: @escaping () -> Void) {
+        let menu = NSMenu()
+
+        let rescueItem = NSMenuItem(
+            title: t(.ctxRescue),
+            action: #selector(ContextMenuProxy.rescueNow),
+            keyEquivalent: "r"
+        )
+        let settingsItem = NSMenuItem(
+            title: t(.ctxOpenSettings),
+            action: #selector(ContextMenuProxy.openSettings),
+            keyEquivalent: ","
+        )
+        let quitItem = NSMenuItem(
+            title: t(.ctxQuit),
+            action: #selector(ContextMenuProxy.quitApp),
+            keyEquivalent: "q"
+        )
+
+        let proxy = ContextMenuProxy(appState: self, onOpenSettings: onOpenSettings)
+        for item in [rescueItem, settingsItem, quitItem] {
+            item.target = proxy
+        }
+        objc_setAssociatedObject(menu, "BarTidyMenuProxy", proxy, .OBJC_ASSOCIATION_RETAIN)
+
+        menu.addItem(rescueItem)
+        menu.addItem(settingsItem)
+        menu.addItem(.separator())
+        menu.addItem(quitItem)
+
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+}
+
+@MainActor
+private final class ContextMenuProxy: NSObject {
+    weak var appState: AppState?
+    let onOpenSettings: () -> Void
+
+    init(appState: AppState, onOpenSettings: @escaping () -> Void) {
+        self.appState = appState
+        self.onOpenSettings = onOpenSettings
+    }
+
+    @objc func rescueNow() {
+        guard let state = appState else { return }
+        Task { @MainActor in
+            await state.rescueAllIconsNow()
+        }
+    }
+
+    @objc func openSettings() {
+        onOpenSettings()
+    }
+
+    @objc func quitApp() {
+        NSApp.terminate(nil)
+    }
+}

@@ -1,0 +1,275 @@
+import Foundation
+import SwiftUI
+import BarTidyCore
+
+public struct SettingsRootView: View {
+    @ObservedObject var appState: AppState
+    @State private var selectedTab: Tab = .layout
+
+    public enum Tab: String, CaseIterable, Identifiable {
+        case layout
+        case general
+        case diagnostics
+
+        public var id: String { rawValue }
+
+        var icon: String {
+            switch self {
+            case .layout: return "square.grid.2x2"
+            case .general: return "slider.horizontal.3"
+            case .diagnostics: return "stethoscope"
+            }
+        }
+
+        func title(lang: AppLanguage) -> String {
+            switch self {
+            case .layout: return L10n.text(.tabLayout, lang: lang)
+            case .general: return L10n.text(.tabGeneral, lang: lang)
+            case .diagnostics: return L10n.text(.tabDiagnostics, lang: lang)
+            }
+        }
+    }
+
+    public init(appState: AppState) {
+        self.appState = appState
+    }
+
+    public var body: some View {
+        VStack(spacing: 0) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("BarTidy")
+                        .font(.title3.weight(.bold))
+                    Text(appState.t(.appSubtitle))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Spacer()
+                Picker("", selection: $selectedTab) {
+                    ForEach(Tab.allCases) { tab in
+                        Label(tab.title(lang: appState.preferences.language), systemImage: tab.icon).tag(tab)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 360)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 12)
+            .background(Color(nsColor: .windowBackgroundColor))
+
+            Divider()
+
+            Group {
+                switch selectedTab {
+                case .layout:
+                    LayoutManagerView(appState: appState)
+                case .general:
+                    GeneralPreferencesView(appState: appState)
+                case .diagnostics:
+                    DiagnosticsView(appState: appState)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(minWidth: 740, minHeight: 520)
+    }
+}
+
+private struct GeneralPreferencesView: View {
+    @ObservedObject var appState: AppState
+
+    var body: some View {
+        let lang = appState.preferences.language
+        Form {
+            Section(appState.t(.sectionDisplayHeading)) {
+                Picker(appState.t(.labelLanguage), selection: $appState.preferences.language) {
+                    Text(appState.t(.languageSystem)).tag(AppLanguage.system)
+                    Divider()
+                    Text("简体中文").tag(AppLanguage.zhHans)
+                    Text("繁體中文").tag(AppLanguage.zhHant)
+                    Text("English").tag(AppLanguage.en)
+                    Text("日本語").tag(AppLanguage.ja)
+                    Text("한국어").tag(AppLanguage.ko)
+                }
+
+                Picker(appState.t(.labelExpandMode), selection: $appState.preferences.expandMode) {
+                    ForEach(ExpandPresentationMode.allCases) { mode in
+                        Text(mode.localizedTitle(lang: lang)).tag(mode)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+
+                Toggle(appState.t(.toggleAlwaysHidden), isOn: $appState.preferences.alwaysHiddenEnabled)
+                Toggle(appState.t(.toggleHoverExpand), isOn: $appState.preferences.hoverToExpand)
+
+                if appState.preferences.expandMode == .popupBar {
+                    Toggle(appState.t(.togglePopupAutoCollapse), isOn: $appState.preferences.collapseAfterPopupClick)
+                } else {
+                    HStack {
+                        Text(appState.t(.labelAutoCollapseDelay))
+                        Spacer()
+                        Slider(value: $appState.preferences.autoCollapseSeconds, in: 0...30, step: 1)
+                            .frame(width: 180)
+                        Text(
+                            appState.preferences.autoCollapseSeconds == 0
+                                ? appState.t(.autoCollapseOff)
+                                : appState.tf(.secondsFormat, Int(appState.preferences.autoCollapseSeconds))
+                        )
+                        .monospacedDigit()
+                        .frame(width: 54, alignment: .trailing)
+                    }
+                }
+            }
+
+            Section(appState.t(.sectionHealingHeading)) {
+                Toggle(appState.t(.toggleAutoHeal), isOn: $appState.preferences.autoHealOnAppLaunch)
+
+                Picker(appState.t(.labelDefaultNewItemSection), selection: $appState.preferences.defaultSectionForNewItems) {
+                    Text(appState.t(.defaultShownRecommended)).tag(MenuBarSection.shown)
+                    Text(appState.t(.defaultHiddenOption)).tag(MenuBarSection.hidden)
+                }
+            }
+
+            Section(appState.t(.sectionSystemHeading)) {
+                Toggle(appState.t(.toggleLaunchAtLogin), isOn: Binding(
+                    get: { appState.launchAtLogin },
+                    set: { appState.setLaunchAtLogin($0) }
+                ))
+            }
+        }
+        .formStyle(.grouped)
+        .padding(8)
+    }
+}
+
+private struct DiagnosticsView: View {
+    @ObservedObject var appState: AppState
+
+    private let timeFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.dateFormat = "HH:mm:ss"
+        return df
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                PermissionCard(
+                    title: appState.t(.permAccessibilityTitle),
+                    detail: appState.t(.permAccessibilityDetail),
+                    grantedLabel: appState.t(.permGranted),
+                    notGrantedLabel: appState.t(.permNotGranted),
+                    buttonTitle: appState.t(.btnOpenSystemSettings),
+                    granted: appState.permissions.accessibilityGranted,
+                    onRequest: {
+                        PermissionManager.requestAccessibility()
+                        PermissionManager.openAccessibilitySettings()
+                    }
+                )
+
+                PermissionCard(
+                    title: appState.t(.permScreenRecordingTitle),
+                    detail: appState.t(.permScreenRecordingDetail),
+                    grantedLabel: appState.t(.permGranted),
+                    notGrantedLabel: appState.t(.permNotGranted),
+                    buttonTitle: appState.t(.btnOpenSystemSettings),
+                    granted: appState.permissions.screenRecordingGranted,
+                    onRequest: {
+                        PermissionManager.requestScreenRecording()
+                        PermissionManager.openScreenRecordingSettings()
+                    }
+                )
+            }
+
+            HStack {
+                Text(appState.t(.logsHeading))
+                    .font(.headline)
+                Spacer()
+                Button(appState.t(.btnRefreshPermissions)) {
+                    appState.refreshPermissions()
+                }
+                Button(appState.t(.btnRunSelfHeal)) {
+                    Task { await appState.rescueAllIconsNow() }
+                }
+                .buttonStyle(.borderedProminent)
+            }
+
+            List(appState.diagnosticLogs) { entry in
+                HStack(alignment: .top, spacing: 8) {
+                    Text(timeFormatter.string(from: entry.timestamp))
+                        .font(.system(.caption, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                    levelTag(entry.level)
+                    Text(entry.message)
+                        .font(.system(size: 12))
+                        .textSelection(.enabled)
+                }
+                .padding(.vertical, 2)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .padding(16)
+        .onAppear {
+            appState.refreshPermissions()
+        }
+    }
+
+    private func levelTag(_ level: DiagnosticEvent.Level) -> some View {
+        let (label, color): (String, Color) = {
+            switch level {
+            case .info: return ("INFO", .secondary)
+            case .healed: return ("HEALED", .green)
+            case .warning: return ("WARN", .orange)
+            case .error: return ("ERR", .red)
+            }
+        }()
+        return Text(label)
+            .font(.system(size: 10, weight: .bold, design: .monospaced))
+            .padding(.horizontal, 6)
+            .padding(.vertical, 1)
+            .background(Capsule().fill(color.opacity(0.15)))
+            .foregroundStyle(color)
+    }
+}
+
+private struct PermissionCard: View {
+    let title: String
+    let detail: String
+    let grantedLabel: String
+    let notGrantedLabel: String
+    let buttonTitle: String
+    let granted: Bool
+    let onRequest: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Image(systemName: granted ? "checkmark.shield.fill" : "exclamationmark.shield.fill")
+                    .foregroundStyle(granted ? .green : .orange)
+                    .font(.title3)
+                Text(title)
+                    .font(.subheadline.weight(.semibold))
+                Spacer()
+                Text(granted ? grantedLabel : notGrantedLabel)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(granted ? .green : .orange)
+            }
+            Text(detail)
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 2)
+            if !granted {
+                Button(buttonTitle, action: onRequest)
+                    .controlSize(.small)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color(nsColor: .controlBackgroundColor))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+        )
+    }
+}
