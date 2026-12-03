@@ -120,7 +120,20 @@ flowchart LR
 
 ## 安装方式
 
-### 方式一：直接下载 DMG 安装包（推荐）
+### 方式一：Homebrew 一键安装（推荐）
+
+```bash
+brew install --cask --no-quarantine 3499623985/tap/bartidy
+```
+
+后续升级或卸载：
+
+```bash
+brew upgrade --cask bartidy
+brew uninstall --cask bartidy
+```
+
+### 方式二：直接下载 DMG 安装包
 
 1. 前往 [**GitHub Releases**](https://github.com/3499623985/BarTidy/releases/latest) 下载最新的 `BarTidy-*-macos-universal.dmg`（同时支持 Apple Silicon 与 Intel Mac）。
 2. 双击打开 `.dmg`，将 **BarTidy.app** 拖入 **Applications（应用程序）**。
@@ -129,7 +142,7 @@ flowchart LR
    xattr -cr /Applications/BarTidy.app
    ```
 
-### 方式二：从源码编译
+### 方式三：从源码编译
 
 仅需 **macOS 14.0+** 与 **Apple Command Line Tools**（无需安装完整 Xcode）：
 
@@ -181,7 +194,7 @@ macOS 系统限制了 `时钟` 和 `控制中心` 不能通过 `⌘+拖拽` 移�
 - [ ] 全局快捷键一键展开/折叠或快速搜索菜单栏图标
 - [ ] 可自定义菜单栏图标间距（`NSStatusItemSpacing`）
 - [ ] 多显示器独立配置预设
-- [ ] Homebrew Cask 一键安装支持
+- [x] Homebrew Cask 一键安装支持（`brew install --cask 3499623985/tap/bartidy`）
 
 ---
 

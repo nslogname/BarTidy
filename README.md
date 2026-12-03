@@ -120,7 +120,20 @@ All **97 UI localization keys × 5 languages (485 strings)** are verified for 10
 
 ## Installation
 
-### Option 1: Download Installer DMG (Recommended)
+### Option 1: Install via Homebrew Cask (Recommended)
+
+```bash
+brew install --cask --no-quarantine 3499623985/tap/bartidy
+```
+
+To upgrade or uninstall later:
+
+```bash
+brew upgrade --cask bartidy
+brew uninstall --cask bartidy
+```
+
+### Option 2: Download Installer DMG
 
 1. Download `BarTidy-*-macos-universal.dmg` (**Apple Silicon + Intel**) from [**GitHub Releases**](https://github.com/3499623985/BarTidy/releases/latest).
 2. Double-click the `.dmg` and drag **BarTidy.app** into **Applications**.
@@ -130,7 +143,7 @@ All **97 UI localization keys × 5 languages (485 strings)** are verified for 10
      xattr -cr /Applications/BarTidy.app
      ```
 
-### Option 2: Build from Source
+### Option 3: Build from Source
 
 Requires **macOS 14.0+** and **Apple Command Line Tools** (full Xcode is not required):
 
@@ -209,7 +222,7 @@ BarTidy resets every sentinel spacer to `0pt` inside `applicationWillTerminate`,
 - [ ] Global keyboard shortcut to toggle Hidden items or open Quick Search
 - [ ] Configurable menu bar icon spacing (`NSStatusItemSpacing`)
 - [ ] Per-display profiles for multi-monitor setups
-- [ ] Optional Homebrew Cask tap
+- [x] Homebrew Cask tap (`brew install --cask 3499623985/tap/bartidy`)
 
 ---
 

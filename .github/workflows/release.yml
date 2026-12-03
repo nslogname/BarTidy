@@ -107,3 +107,30 @@ jobs:
               --title "BarTidy ${TAG}" \
               --notes-file /tmp/release-notes.md
           fi
+
+      - name: Update Homebrew Tap (optional, requires HOMEBREW_TAP_TOKEN secret)
+        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          SHA="$(awk '{print $1}' dist/SHA256SUMS.txt)"
+          TAP_DIR="$(mktemp -d)"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/3499623985/homebrew-tap.git" "$TAP_DIR"
+          cd "$TAP_DIR"
+          python3 - "$VERSION" "$SHA" <<'PY'
+          import re, sys
+          ver, sha = sys.argv[1], sys.argv[2]
+          path = "Casks/bartidy.rb"
+          txt = open(path).read()
+          txt = re.sub(r'version "[^"]+"', f'version "{ver}"', txt, count=1)
+          txt = re.sub(r'sha256 "[^"]+"', f'sha256 "{sha}"', txt, count=1)
+          open(path, "w").write(txt)
+          PY
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Casks/bartidy.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "chore: bump bartidy to v${VERSION}"
+            git push origin main
+          fi
