@@ -109,11 +109,14 @@ jobs:
           fi
 
       - name: Update Homebrew Tap (optional, requires HOMEBREW_TAP_TOKEN secret)
-        if: ${{ secrets.HOMEBREW_TAP_TOKEN != '' }}
         env:
           TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           VERSION: ${{ steps.meta.outputs.version }}
         run: |
+          if [[ -z "${TAP_TOKEN:-}" ]]; then
+            echo "HOMEBREW_TAP_TOKEN secret is not set; skipping Homebrew Tap update."
+            exit 0
+          fi
           SHA="$(awk '{print $1}' dist/SHA256SUMS.txt)"
           TAP_DIR="$(mktemp -d)"
           git clone "https://x-access-token:${TAP_TOKEN}@github.com/nslogname/homebrew-tap.git" "$TAP_DIR"
