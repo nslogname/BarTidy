@@ -213,6 +213,17 @@ BarTidy resets every sentinel spacer to `0pt` inside `applicationWillTerminate`,
 
 ---
 
+## Acknowledgements & Inspiration
+
+BarTidy's interaction design and core architectural ideas — including the three-zone layout (**Shown / Hidden / Always Hidden**), the solid/hollow three-dot (`•••` / `○○○`) toggle indicator, the secondary floating bar, and the simulated menu bar drag-and-drop editor — are heavily inspired by [**Bartender**](https://www.macbartender.com/).
+
+Huge respect and thanks to the **Bartender** creators and team for pioneering such an iconic macOS menu bar experience.
+
+- **Independent Open-Source Implementation**: BarTidy is written from scratch in pure Swift as a minimal, open-source project focused strictly on the three core needs (showing, folding, and hiding items) plus a self-healing Watchdog for relaunched apps. It contains no proprietary code, assets, or trademarks from Bartender and is not affiliated with or endorsed by Bartender or Surtees Studios.
+- If you want a full-featured commercial menu bar suite (triggers, custom menu bar styling, widgets, presets, and more), please support the original **Bartender**.
+
+---
+
 ## Contributing & License
 
 Pull requests, bug reports, and feature ideas are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [SECURITY.md](SECURITY.md).

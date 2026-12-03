@@ -185,6 +185,17 @@ macOS 系统限制了 `时钟` 和 `控制中心` 不能通过 `⌘+拖拽` 移�
 
 ---
 
+## 致谢与灵感来源
+
+BarTidy 的核心交互形态与设计思路——包括「始终显示 / 折叠隐藏 / 始终隐藏」三区模型、实心/空心三点（`•••` / `○○○`）切换图标、二级悬浮条，以及仿真菜单栏拖拽布局管理——均深度借鉴并受启发于优秀的 macOS 菜单栏工具 [**Bartender**](https://www.macbartender.com/)。
+
+在此向 **Bartender** 的作者与团队致以诚挚的敬意与感谢，感谢他们为 macOS 菜单栏管理树立了极具标杆意义的交互范式。
+
+- **独立开源实现声明**：BarTidy 是在开源精神下使用纯 Swift 从零独立编写的轻量实现，聚焦于「展示 / 折叠 / 隐藏」三大核心能力及应用重启防丢图标自愈机制；本项目不包含任何 Bartender 的闭源源码、资源或商标，亦与 Bartender / Surtees Studios 无任何隶属或官方关联。
+- 如果你需要更丰富的商业级特性（如触发器、菜单栏样式美化、小组件、多套预设等），非常推荐支持正版 **Bartender**。
+
+---
+
 ## 参与贡献与许可
 
 欢迎提交 Issue 或 Pull Request！详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[CHANGELOG.md](CHANGELOG.md) 与 [SECURITY.md](SECURITY.md)。
