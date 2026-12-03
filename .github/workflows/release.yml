@@ -116,7 +116,7 @@ jobs:
         run: |
           SHA="$(awk '{print $1}' dist/SHA256SUMS.txt)"
           TAP_DIR="$(mktemp -d)"
-          git clone "https://x-access-token:${TAP_TOKEN}@github.com/3499623985/homebrew-tap.git" "$TAP_DIR"
+          git clone "https://x-access-token:${TAP_TOKEN}@github.com/nslogname/homebrew-tap.git" "$TAP_DIR"
           cd "$TAP_DIR"
           python3 - "$VERSION" "$SHA" <<'PY'
           import re, sys

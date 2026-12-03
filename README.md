@@ -8,10 +8,10 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![macOS](https://img.shields.io/badge/macOS-14.0%2B-007AFF?style=flat-square&logo=apple)](https://github.com/3499623985/BarTidy/releases)
+[![macOS](https://img.shields.io/badge/macOS-14.0%2B-007AFF?style=flat-square&logo=apple)](https://github.com/nslogname/BarTidy/releases)
 [![Swift](https://img.shields.io/badge/Swift-5.9%20%2F%206-F05138?style=flat-square&logo=swift)](https://swift.org)
-[![CI](https://github.com/3499623985/BarTidy/actions/workflows/ci.yml/badge.svg)](https://github.com/3499623985/BarTidy/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/3499623985/BarTidy?style=flat-square)](https://github.com/3499623985/BarTidy/releases/latest)
+[![CI](https://github.com/nslogname/BarTidy/actions/workflows/ci.yml/badge.svg)](https://github.com/nslogname/BarTidy/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/nslogname/BarTidy?style=flat-square)](https://github.com/nslogname/BarTidy/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
 </div>
@@ -123,7 +123,7 @@ All **97 UI localization keys × 5 languages (485 strings)** are verified for 10
 ### Option 1: Install via Homebrew Cask (Recommended)
 
 ```bash
-brew install --cask --no-quarantine 3499623985/tap/bartidy
+brew install --cask --no-quarantine nslogname/tap/bartidy
 ```
 
 To upgrade or uninstall later:
@@ -135,7 +135,7 @@ brew uninstall --cask bartidy
 
 ### Option 2: Download Installer DMG
 
-1. Download `BarTidy-*-macos-universal.dmg` (**Apple Silicon + Intel**) from [**GitHub Releases**](https://github.com/3499623985/BarTidy/releases/latest).
+1. Download `BarTidy-*-macos-universal.dmg` (**Apple Silicon + Intel**) from [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest).
 2. Double-click the `.dmg` and drag **BarTidy.app** into **Applications**.
 3. Launch **BarTidy**.
    - *First-launch Gatekeeper note*: Community builds are ad-hoc signed rather than notarized with a paid Apple Developer ID. If macOS says the developer cannot be verified, right-click **BarTidy.app → Open**, or run once in Terminal:
@@ -148,7 +148,7 @@ brew uninstall --cask bartidy
 Requires **macOS 14.0+** and **Apple Command Line Tools** (full Xcode is not required):
 
 ```bash
-git clone https://github.com/3499623985/BarTidy.git
+git clone https://github.com/nslogname/BarTidy.git
 cd BarTidy
 
 # Run zero-dependency self-tests (23 checks, works with Command Line Tools only)
@@ -222,7 +222,7 @@ BarTidy resets every sentinel spacer to `0pt` inside `applicationWillTerminate`,
 - [ ] Global keyboard shortcut to toggle Hidden items or open Quick Search
 - [ ] Configurable menu bar icon spacing (`NSStatusItemSpacing`)
 - [ ] Per-display profiles for multi-monitor setups
-- [x] Homebrew Cask tap (`brew install --cask 3499623985/tap/bartidy`)
+- [x] Homebrew Cask tap (`brew install --cask nslogname/tap/bartidy`)
 
 ---
 

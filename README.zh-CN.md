@@ -8,10 +8,10 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
-[![macOS](https://img.shields.io/badge/macOS-14.0%2B-007AFF?style=flat-square&logo=apple)](https://github.com/3499623985/BarTidy/releases)
+[![macOS](https://img.shields.io/badge/macOS-14.0%2B-007AFF?style=flat-square&logo=apple)](https://github.com/nslogname/BarTidy/releases)
 [![Swift](https://img.shields.io/badge/Swift-5.9%20%2F%206-F05138?style=flat-square&logo=swift)](https://swift.org)
-[![CI](https://github.com/3499623985/BarTidy/actions/workflows/ci.yml/badge.svg)](https://github.com/3499623985/BarTidy/actions/workflows/ci.yml)
-[![Release](https://img.shields.io/github/v/release/3499623985/BarTidy?style=flat-square)](https://github.com/3499623985/BarTidy/releases/latest)
+[![CI](https://github.com/nslogname/BarTidy/actions/workflows/ci.yml/badge.svg)](https://github.com/nslogname/BarTidy/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/nslogname/BarTidy?style=flat-square)](https://github.com/nslogname/BarTidy/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg?style=flat-square)](LICENSE)
 
 </div>
@@ -123,7 +123,7 @@ flowchart LR
 ### 方式一：Homebrew 一键安装（推荐）
 
 ```bash
-brew install --cask --no-quarantine 3499623985/tap/bartidy
+brew install --cask --no-quarantine nslogname/tap/bartidy
 ```
 
 后续升级或卸载：
@@ -135,7 +135,7 @@ brew uninstall --cask bartidy
 
 ### 方式二：直接下载 DMG 安装包
 
-1. 前往 [**GitHub Releases**](https://github.com/3499623985/BarTidy/releases/latest) 下载最新的 `BarTidy-*-macos-universal.dmg`（同时支持 Apple Silicon 与 Intel Mac）。
+1. 前往 [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest) 下载最新的 `BarTidy-*-macos-universal.dmg`（同时支持 Apple Silicon 与 Intel Mac）。
 2. 双击打开 `.dmg`，将 **BarTidy.app** 拖入 **Applications（应用程序）**。
 3. 首次启动提示说明：开源社区版本默认使用 ad-hoc 签名（未经付费 Apple Developer ID 公证），首次打开若提示“无法验证开发者”，右键点击 **BarTidy.app → 打开**，或在终端执行一次：
    ```bash
@@ -147,7 +147,7 @@ brew uninstall --cask bartidy
 仅需 **macOS 14.0+** 与 **Apple Command Line Tools**（无需安装完整 Xcode）：
 
 ```bash
-git clone https://github.com/3499623985/BarTidy.git
+git clone https://github.com/nslogname/BarTidy.git
 cd BarTidy
 
 # 运行零依赖核心自测（23 项检查，纯 Command Line Tools 即可跑）
@@ -194,7 +194,7 @@ macOS 系统限制了 `时钟` 和 `控制中心` 不能通过 `⌘+拖拽` 移�
 - [ ] 全局快捷键一键展开/折叠或快速搜索菜单栏图标
 - [ ] 可自定义菜单栏图标间距（`NSStatusItemSpacing`）
 - [ ] 多显示器独立配置预设
-- [x] Homebrew Cask 一键安装支持（`brew install --cask 3499623985/tap/bartidy`）
+- [x] Homebrew Cask 一键安装支持（`brew install --cask nslogname/tap/bartidy`）
 
 ---
 
