@@ -2,6 +2,19 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.0] - 2026-12-04
+
+### Added
+- **Built-in Update Checker (`UpdateChecker`)**: Pure-Swift GitHub Releases API check with semantic version comparison, direct `.dmg` download link, release notes preview, and one-click `brew upgrade --cask bartidy` copy.
+- **Update UI across 5 languages**: Added Settings → Software Updates section (current version, manual check, optional non-intrusive auto-check on launch), header update badge, and menu bar right-click **"Check for Updates…"** item.
+- **Local trusted install helper (`scripts/install-local.sh`)**: Automates building and installing with a locally trusted code-signing identity to preserve macOS TCC permissions across local rebuilds.
+
+### Fixed
+- **Crash after sleep/wake or app relaunch (`SIGTRAP`)**: Replaced `Dictionary(uniqueKeysWithValues:)` calls in `MenuBarScanner`, `AppState`, and `IconCaptureEngine` with safe key deduplication and valid-PID filtering (`pid > 0`), preventing assertion crashes when `NSWorkspace.shared.runningApplications` transiently reports duplicate PIDs.
+
+### Changed
+- Shortened the right-click context menu Settings item to concise Apple-standard labels (`设置…` / `設定…` / `Settings…` / `設定…` / `설정…`).
+
 ## [0.1.0] - 2026-12-03
 
 ### Added
