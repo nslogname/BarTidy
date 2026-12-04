@@ -155,6 +155,37 @@ final class BarTidyCoreTests: XCTestCase {
         let legacy = #"{"version":1,"itemRules":{"com.example.app#0":"hidden"}}"#.data(using: .utf8)!
         let decoded = try JSONDecoder().decode(BarTidyPreferences.self, from: legacy)
         XCTAssertEqual(decoded.language, .system)
+        XCTAssertTrue(decoded.autoCheckForUpdates)
         XCTAssertEqual(decoded.itemRules["com.example.app#0"], .hidden)
+    }
+
+    func testUpdateCheckerSemVerAndPayloadParsing() throws {
+        XCTAssertGreaterThan(SemVer("v0.1.1")!, SemVer("0.1.0")!)
+        XCTAssertGreaterThan(SemVer("0.2.0")!, SemVer("0.1.9")!)
+        XCTAssertGreaterThan(SemVer("1.0.0")!, SemVer("1.0.0-beta.1")!)
+        XCTAssertNil(SemVer("invalid"))
+
+        let payload = """
+        {
+          "tag_name": "v0.2.0",
+          "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.0",
+          "body": "Built-in update checker.",
+          "assets": [
+            {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"}
+          ]
+        }
+        """.data(using: .utf8)!
+
+        let release = try UpdateChecker.parseRelease(data: payload)
+        XCTAssertEqual(release.version, SemVer("0.2.0"))
+        XCTAssertEqual(release.dmgDownloadURL?.lastPathComponent, "BarTidy-0.2.0-macos-universal.dmg")
+        XCTAssertEqual(
+            UpdateChecker.evaluate(currentVersion: "0.1.0", release: release),
+            .updateAvailable(current: SemVer("0.1.0")!, release: release)
+        )
+        XCTAssertEqual(
+            UpdateChecker.evaluate(currentVersion: "0.2.0", release: release),
+            .upToDate(current: SemVer("0.2.0")!, latest: SemVer("0.2.0")!)
+        )
     }
 }

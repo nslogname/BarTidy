@@ -136,6 +136,25 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case sectionSystemHeading
     case toggleLaunchAtLogin
 
+    // Updates
+    case sectionUpdatesHeading
+    case toggleAutoCheckUpdates
+    case labelCurrentVersion
+    case btnCheckForUpdates
+    case updateChecking
+    case updateUpToDateFormat
+    case updateAvailableFormat
+    case updateFailedFormat
+    case btnDownloadDMG
+    case btnViewReleaseNotes
+    case btnCopyBrewUpgrade
+    case btnCopied
+    case btnLater
+    case btnOK
+    case ctxCheckForUpdates
+    case ctxUpdateAvailableFormat
+    case updateAlertVersionDetailFormat
+
     // Diagnostics & permissions
     case permAccessibilityTitle
     case permAccessibilityDetail
@@ -826,6 +845,127 @@ public enum L10n {
         ],
         .sysGenericControlItemFormat: [
             .zhHans: "系统控制项 #%d", .zhHant: "系統控制項 #%d", .en: "System Control #%d", .ja: "システム項目 #%d", .ko: "시스템 항목 #%d"
+        ],
+
+        // Updates
+        .sectionUpdatesHeading: [
+            .zhHans: "软件更新",
+            .zhHant: "軟體更新",
+            .en: "Software Updates",
+            .ja: "ソフトウェアアップデート",
+            .ko: "소프트웨어 업데이트"
+        ],
+        .toggleAutoCheckUpdates: [
+            .zhHans: "启动时自动检查更新",
+            .zhHant: "啟動時自動檢查更新",
+            .en: "Automatically check for updates on launch",
+            .ja: "起動時に自動でアップデートを確認",
+            .ko: "실행 시 자동으로 업데이트 확인"
+        ],
+        .labelCurrentVersion: [
+            .zhHans: "当前版本",
+            .zhHant: "目前版本",
+            .en: "Current Version",
+            .ja: "現在のバージョン",
+            .ko: "현재 버전"
+        ],
+        .btnCheckForUpdates: [
+            .zhHans: "检查更新",
+            .zhHant: "檢查更新",
+            .en: "Check for Updates",
+            .ja: "アップデートを確認",
+            .ko: "업데이트 확인"
+        ],
+        .updateChecking: [
+            .zhHans: "正在检查更新…",
+            .zhHant: "正在檢查更新…",
+            .en: "Checking for updates…",
+            .ja: "アップデートを確認中…",
+            .ko: "업데이트 확인 중…"
+        ],
+        .updateUpToDateFormat: [
+            .zhHans: "已是最新版本（v%@）",
+            .zhHant: "已是最新版本（v%@）",
+            .en: "You're up to date (v%@)",
+            .ja: "最新バージョンです（v%@）",
+            .ko: "최신 버전입니다 (v%@)"
+        ],
+        .updateAvailableFormat: [
+            .zhHans: "发现新版本 v%@",
+            .zhHant: "發現新版本 v%@",
+            .en: "Update available: v%@",
+            .ja: "新しいバージョン v%@ があります",
+            .ko: "새 버전 v%@ 사용 가능"
+        ],
+        .updateFailedFormat: [
+            .zhHans: "检查更新失败：%@",
+            .zhHant: "檢查更新失敗：%@",
+            .en: "Update check failed: %@",
+            .ja: "アップデートの確認に失敗しました：%@",
+            .ko: "업데이트 확인 실패: %@"
+        ],
+        .btnDownloadDMG: [
+            .zhHans: "下载 DMG",
+            .zhHant: "下載 DMG",
+            .en: "Download DMG",
+            .ja: "DMG をダウンロード",
+            .ko: "DMG 다운로드"
+        ],
+        .btnViewReleaseNotes: [
+            .zhHans: "查看发布页",
+            .zhHant: "檢視發佈頁",
+            .en: "View Release",
+            .ja: "リリースページを開く",
+            .ko: "릴리스 보기"
+        ],
+        .btnCopyBrewUpgrade: [
+            .zhHans: "复制 brew 升级命令",
+            .zhHant: "複製 brew 升級指令",
+            .en: "Copy brew upgrade",
+            .ja: "brew 更新コマンドをコピー",
+            .ko: "brew 업그레이드 복사"
+        ],
+        .btnCopied: [
+            .zhHans: "已复制",
+            .zhHant: "已複製",
+            .en: "Copied",
+            .ja: "コピー済み",
+            .ko: "복사됨"
+        ],
+        .btnLater: [
+            .zhHans: "稍后",
+            .zhHant: "稍後",
+            .en: "Later",
+            .ja: "後で",
+            .ko: "나중에"
+        ],
+        .btnOK: [
+            .zhHans: "好",
+            .zhHant: "好",
+            .en: "OK",
+            .ja: "OK",
+            .ko: "확인"
+        ],
+        .ctxCheckForUpdates: [
+            .zhHans: "检查更新…",
+            .zhHant: "檢查更新…",
+            .en: "Check for Updates…",
+            .ja: "アップデートを確認…",
+            .ko: "업데이트 확인…"
+        ],
+        .ctxUpdateAvailableFormat: [
+            .zhHans: "发现新版本 v%@…",
+            .zhHant: "發現新版本 v%@…",
+            .en: "Update Available (v%@)…",
+            .ja: "新しいバージョン v%@…",
+            .ko: "새 버전 v%@…"
+        ],
+        .updateAlertVersionDetailFormat: [
+            .zhHans: "当前版本：v%@ → 最新版本：v%@",
+            .zhHant: "目前版本：v%@ → 最新版本：v%@",
+            .en: "Current: v%@ → Latest: v%@",
+            .ja: "現在：v%@ → 最新：v%@",
+            .ko: "현재: v%@ → 최신: v%@"
         ]
     ]
 }

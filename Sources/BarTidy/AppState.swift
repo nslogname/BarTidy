@@ -32,6 +32,24 @@ public final class AppState: ObservableObject {
     @Published public var hasPendingDraftChanges: Bool = false
     @Published public var launchAtLogin: Bool = false
     @Published public var diagnosticLogs: [DiagnosticEvent] = []
+    @Published public var updateState: UpdateUIState = .idle
+    @Published public var copiedBrewCommand: Bool = false
+
+    public enum UpdateUIState: Equatable {
+        case idle
+        case checking
+        case upToDate(latest: String)
+        case available(ReleaseInfo)
+        case error(String)
+    }
+
+    public var currentVersionString: String {
+        UpdateChecker.currentAppVersion
+    }
+
+    public var releasesPageURL: URL {
+        updateChecker.releasesPageURL
+    }
 
     public let statusBar = StatusBarController()
     public let watchdog = WatchdogCoordinator()
@@ -51,6 +69,7 @@ public final class AppState: ObservableObject {
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
+    private let updateChecker = UpdateChecker()
 
     private var isLoadingPreferences = false
     private var autoCollapseTask: Task<Void, Never>?
@@ -120,6 +139,13 @@ public final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: 600_000_000)
             await self.reconcileAndRefresh(trigger: "启动对齐", quietIfClean: true, forceCapturePreviews: true, rescueOnly: false)
         }
+
+        if preferences.autoCheckForUpdates {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(nanoseconds: 5_000_000_000)
+                await self?.checkForUpdates(interactive: false)
+            }
+        }
     }
 
     public func shutdown() {
@@ -144,6 +170,93 @@ public final class AppState: ObservableObject {
         } catch {
             log(.warning, "开机自启设置失败（仅 .app 包支持）：\(error.localizedDescription)")
             launchAtLogin = (SMAppService.mainApp.status == .enabled)
+        }
+    }
+
+    // MARK: - Software Updates
+
+    public func checkForUpdates(interactive: Bool) async {
+        if case .checking = updateState { return }
+        updateState = .checking
+        let checker = self.updateChecker
+        let current = currentVersionString
+        let result = await checker.checkLatest(currentVersion: current)
+
+        switch result {
+        case .upToDate(_, let latest):
+            updateState = .upToDate(latest: latest.description)
+            log(.info, "检查更新：已是最新版本 v\(latest.description)")
+            if interactive {
+                presentUpdateAlert(result: result)
+            }
+        case .updateAvailable(_, let release):
+            updateState = .available(release)
+            log(.info, "发现新版本：v\(release.version.description)（当前 v\(current)）")
+            if interactive {
+                presentUpdateAlert(result: result)
+            }
+        case .failed(let message):
+            updateState = .error(message)
+            log(.warning, "检查更新失败：\(message)")
+            if interactive {
+                presentUpdateAlert(result: result)
+            }
+        }
+    }
+
+    public func copyBrewUpgradeCommand() {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(UpdateChecker.homebrewUpgradeCommand, forType: .string)
+        copiedBrewCommand = true
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            self?.copiedBrewCommand = false
+        }
+    }
+
+    public func openURL(_ url: URL) {
+        NSWorkspace.shared.open(url)
+    }
+
+    private func presentUpdateAlert(result: UpdateCheckResult) {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+
+        switch result {
+        case .updateAvailable(let current, let release):
+            alert.messageText = tf(.updateAvailableFormat, release.version.description)
+            var detail = tf(.updateAlertVersionDetailFormat, current.description, release.version.description)
+            if !release.releaseNotes.isEmpty {
+                let snippet = String(release.releaseNotes.prefix(360))
+                detail += "\n\n\(snippet)"
+            }
+            alert.informativeText = detail
+            let primaryTitle = release.dmgDownloadURL != nil ? t(.btnDownloadDMG) : t(.btnViewReleaseNotes)
+            alert.addButton(withTitle: primaryTitle)
+            alert.addButton(withTitle: t(.btnCopyBrewUpgrade))
+            alert.addButton(withTitle: t(.btnLater))
+
+            let response = alert.runModal()
+            if response == .alertFirstButtonReturn {
+                openURL(release.dmgDownloadURL ?? release.releaseURL)
+            } else if response == .alertSecondButtonReturn {
+                copyBrewUpgradeCommand()
+            }
+
+        case .upToDate(_, let latest):
+            alert.messageText = tf(.updateUpToDateFormat, latest.description)
+            alert.addButton(withTitle: t(.btnOK))
+            alert.runModal()
+
+        case .failed(let message):
+            alert.alertStyle = .warning
+            alert.messageText = tf(.updateFailedFormat, message)
+            alert.addButton(withTitle: t(.btnViewReleaseNotes))
+            alert.addButton(withTitle: t(.btnOK))
+            if alert.runModal() == .alertFirstButtonReturn {
+                openURL(releasesPageURL)
+            }
         }
     }
 
@@ -701,6 +814,17 @@ public final class AppState: ObservableObject {
             action: #selector(ContextMenuProxy.openSettings),
             keyEquivalent: ","
         )
+        let updateTitle: String = {
+            if case .available(let release) = updateState {
+                return tf(.ctxUpdateAvailableFormat, release.version.description)
+            }
+            return t(.ctxCheckForUpdates)
+        }()
+        let updateItem = NSMenuItem(
+            title: updateTitle,
+            action: #selector(ContextMenuProxy.checkUpdates),
+            keyEquivalent: "u"
+        )
         let quitItem = NSMenuItem(
             title: t(.ctxQuit),
             action: #selector(ContextMenuProxy.quitApp),
@@ -708,13 +832,14 @@ public final class AppState: ObservableObject {
         )
 
         let proxy = ContextMenuProxy(appState: self, onOpenSettings: onOpenSettings)
-        for item in [rescueItem, settingsItem, quitItem] {
+        for item in [rescueItem, settingsItem, updateItem, quitItem] {
             item.target = proxy
         }
         objc_setAssociatedObject(menu, "BarTidyMenuProxy", proxy, .OBJC_ASSOCIATION_RETAIN)
 
         menu.addItem(rescueItem)
         menu.addItem(settingsItem)
+        menu.addItem(updateItem)
         menu.addItem(.separator())
         menu.addItem(quitItem)
 
@@ -741,6 +866,13 @@ private final class ContextMenuProxy: NSObject {
 
     @objc func openSettings() {
         onOpenSettings()
+    }
+
+    @objc func checkUpdates() {
+        guard let state = appState else { return }
+        Task { @MainActor in
+            await state.checkForUpdates(interactive: true)
+        }
     }
 
     @objc func quitApp() {

@@ -265,7 +265,44 @@ do {
     }
 }
 
-// 11. CGSBridge live availability check on macOS host
+// 11. UpdateChecker SemVer & GitHub Releases JSON parsing tests
+do {
+    check(SemVer("v0.1.1")! > SemVer("0.1.0")!, "SemVer detects patch bump (v0.1.1 > 0.1.0)")
+    check(SemVer("0.2.0")! > SemVer("0.1.9")!, "SemVer detects minor bump (0.2.0 > 0.1.9)")
+    check(SemVer("1.0.0")! > SemVer("1.0.0-beta.1")!, "SemVer ranks stable release higher than prerelease")
+    check(SemVer("not-a-version") == nil, "SemVer rejects invalid version strings")
+
+    let sampleJSON = """
+    {
+      "tag_name": "v0.2.0",
+      "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.0",
+      "body": "Added built-in update checker.",
+      "published_at": "2026-12-04T02:00:00Z",
+      "assets": [
+        {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"},
+        {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"}
+      ]
+    }
+    """.data(using: .utf8)!
+    if let release = try? UpdateChecker.parseRelease(data: sampleJSON) {
+        check(release.version == SemVer("0.2.0"), "UpdateChecker parses tag_name into SemVer")
+        check(release.dmgDownloadURL?.lastPathComponent == "BarTidy-0.2.0-macos-universal.dmg", "UpdateChecker locates .dmg asset URL")
+        if case .updateAvailable(_, let rel) = UpdateChecker.evaluate(currentVersion: "0.1.0", release: release) {
+            check(rel.tagName == "v0.2.0", "UpdateChecker reports updateAvailable when remote > local")
+        } else {
+            check(false, "UpdateChecker reports updateAvailable when remote > local")
+        }
+        if case .upToDate = UpdateChecker.evaluate(currentVersion: "0.2.0", release: release) {
+            check(true, "UpdateChecker reports upToDate when remote == local")
+        } else {
+            check(false, "UpdateChecker reports upToDate when remote == local")
+        }
+    } else {
+        check(false, "UpdateChecker parsed valid GitHub release JSON")
+    }
+}
+
+// 12. CGSBridge live availability check on macOS host
 check(CGSBridge.shared.isAvailable, "CGSBridge dynamically resolved CoreGraphics private symbols")
 
 print("Summary: \(passed) passed, \(failed) failed.")

@@ -38,8 +38,29 @@ public struct SettingsRootView: View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("BarTidy")
-                        .font(.title3.weight(.bold))
+                    HStack(spacing: 6) {
+                        Text("BarTidy")
+                            .font(.title3.weight(.bold))
+                        Text("v\(appState.currentVersionString)")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 1)
+                            .background(Capsule().fill(Color.secondary.opacity(0.14)))
+                        if case .available(let release) = appState.updateState {
+                            Button {
+                                selectedTab = .general
+                            } label: {
+                                Label("v\(release.version.description)", systemImage: "arrow.up.circle.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .padding(.horizontal, 7)
+                                    .padding(.vertical, 2)
+                                    .background(Capsule().fill(Color.accentColor.opacity(0.16)))
+                                    .foregroundStyle(Color.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
                     Text(appState.t(.appSubtitle))
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -136,9 +157,97 @@ private struct GeneralPreferencesView: View {
                     set: { appState.setLaunchAtLogin($0) }
                 ))
             }
+
+            Section(appState.t(.sectionUpdatesHeading)) {
+                Toggle(appState.t(.toggleAutoCheckUpdates), isOn: $appState.preferences.autoCheckForUpdates)
+
+                HStack {
+                    Text(appState.t(.labelCurrentVersion))
+                    Spacer()
+                    Text("v\(appState.currentVersionString)")
+                        .font(.body.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Button {
+                        Task { await appState.checkForUpdates(interactive: false) }
+                    } label: {
+                        if case .checking = appState.updateState {
+                            HStack(spacing: 6) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                Text(appState.t(.updateChecking))
+                            }
+                        } else {
+                            Text(appState.t(.btnCheckForUpdates))
+                        }
+                    }
+                    .disabled(appState.updateState == .checking)
+                }
+
+                updateStatusView
+            }
         }
         .formStyle(.grouped)
         .padding(8)
+    }
+
+    @ViewBuilder
+    private var updateStatusView: some View {
+        switch appState.updateState {
+        case .idle, .checking:
+            EmptyView()
+
+        case .upToDate(let latest):
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+                Text(appState.tf(.updateUpToDateFormat, latest))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+
+        case .available(let release):
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text(appState.tf(.updateAvailableFormat, release.version.description))
+                        .font(.subheadline.weight(.semibold))
+                }
+                HStack(spacing: 8) {
+                    if let dmgURL = release.dmgDownloadURL {
+                        Button(appState.t(.btnDownloadDMG)) {
+                            appState.openURL(dmgURL)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                    }
+                    Button(appState.t(.btnViewReleaseNotes)) {
+                        appState.openURL(release.releaseURL)
+                    }
+                    .controlSize(.small)
+                    Button(appState.copiedBrewCommand ? appState.t(.btnCopied) : appState.t(.btnCopyBrewUpgrade)) {
+                        appState.copyBrewUpgradeCommand()
+                    }
+                    .controlSize(.small)
+                }
+            }
+            .padding(.vertical, 4)
+
+        case .error(let message):
+            HStack(spacing: 8) {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(appState.tf(.updateFailedFormat, message))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(2)
+                Spacer()
+                Button(appState.t(.btnViewReleaseNotes)) {
+                    appState.openURL(appState.releasesPageURL)
+                }
+                .controlSize(.small)
+            }
+        }
     }
 }
 
