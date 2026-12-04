@@ -2,6 +2,12 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.2] - 2026-12-04
+
+### Changed
+- **Redesigned Update Window (`UpdateWindow`)**: Replaced the plain `NSAlert` update dialog with a native macOS SwiftUI window featuring a transparent titlebar, version transition pills (`current → latest`), publication date, an inline `brew upgrade --cask bartidy` copy bar with live feedback, and unified compact cards for up-to-date and error states.
+- **Markdown Release Notes Rendering (`ReleaseNotesParser`)**: Added a zero-dependency Markdown block parser and inline formatter so GitHub release notes render cleanly with headings, lists, bold/inline code, and scrollable copyable code blocks instead of raw truncated Markdown text.
+
 ## [0.2.1] - 2026-12-04
 
 ### Changed
