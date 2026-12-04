@@ -148,12 +148,16 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case btnDownloadDMG
     case btnViewReleaseNotes
     case btnCopyBrewUpgrade
+    case btnCopy
     case btnCopied
     case btnLater
     case btnOK
     case ctxCheckForUpdates
     case ctxUpdateAvailableFormat
     case updateAlertVersionDetailFormat
+    case updateNotesHeading
+    case updateUpToDateHeading
+    case updateFailedHeading
 
     // Diagnostics & permissions
     case permAccessibilityTitle
@@ -925,6 +929,13 @@ public enum L10n {
             .ja: "brew 更新コマンドをコピー",
             .ko: "brew 업그레이드 복사"
         ],
+        .btnCopy: [
+            .zhHans: "复制",
+            .zhHant: "複製",
+            .en: "Copy",
+            .ja: "コピー",
+            .ko: "복사"
+        ],
         .btnCopied: [
             .zhHans: "已复制",
             .zhHant: "已複製",
@@ -966,6 +977,27 @@ public enum L10n {
             .en: "Current: v%@ → Latest: v%@",
             .ja: "現在：v%@ → 最新：v%@",
             .ko: "현재: v%@ → 최신: v%@"
+        ],
+        .updateNotesHeading: [
+            .zhHans: "更新说明",
+            .zhHant: "更新說明",
+            .en: "Release Notes",
+            .ja: "リリースノート",
+            .ko: "릴리스 노트"
+        ],
+        .updateUpToDateHeading: [
+            .zhHans: "已是最新版本",
+            .zhHant: "已是最新版本",
+            .en: "You're Up to Date",
+            .ja: "最新バージョンです",
+            .ko: "최신 버전입니다"
+        ],
+        .updateFailedHeading: [
+            .zhHans: "检查更新失败",
+            .zhHant: "檢查更新失敗",
+            .en: "Update Check Failed",
+            .ja: "アップデートの確認に失敗",
+            .ko: "업데이트 확인 실패"
         ]
     ]
 }

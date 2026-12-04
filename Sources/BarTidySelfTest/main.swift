@@ -350,6 +350,29 @@ do {
     } else {
         check(false, "UpdateChecker parsed valid GitHub release JSON")
     }
+
+    let sampleNotes = """
+    ## BarTidy v0.2.1
+
+    ### Installation
+    1. Download `BarTidy.dmg`
+       ```bash
+       xattr -cr /Applications/BarTidy.app
+       ```
+    - Done
+    """
+    let parsedBlocks = ReleaseNotesParser.parse(sampleNotes)
+    check(
+        parsedBlocks == [
+            .heading(level: 2, text: "BarTidy v0.2.1"),
+            .heading(level: 3, text: "Installation"),
+            .numberedItem(number: 1, text: "Download `BarTidy.dmg`"),
+            .codeBlock(language: "bash", code: "xattr -cr /Applications/BarTidy.app"),
+            .bulletItem(text: "Done")
+        ],
+        "ReleaseNotesParser parses headings, lists, and dedented code blocks"
+    )
+    check(ReleaseNotesParser.formatPublishedDate("2026-12-04T06:00:00Z") == "2026-12-04", "ReleaseNotesParser formats ISO-8601 published_at date")
 }
 
 // 12. CGSBridge live availability check on macOS host

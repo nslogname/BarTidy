@@ -233,4 +233,35 @@ final class BarTidyCoreTests: XCTestCase {
             .upToDate(current: SemVer("0.2.0")!, latest: SemVer("0.2.0")!)
         )
     }
+
+    func testReleaseNotesParserHandlesGitHubReleaseMarkdown() {
+        let markdown = """
+        ## BarTidy v0.2.1
+
+        Universal macOS build (**Apple Silicon + Intel**, macOS 14.0+).
+
+        ### Installation
+        1. Download `BarTidy-0.2.1-macos-universal.dmg` below.
+        2. Open the DMG and drag **BarTidy.app** into **Applications**.
+           ```bash
+           xattr -cr /Applications/BarTidy.app
+           ```
+        - Bonus bullet item
+        """
+
+        let blocks = ReleaseNotesParser.parse(markdown)
+        XCTAssertEqual(blocks, [
+            .heading(level: 2, text: "BarTidy v0.2.1"),
+            .paragraph(text: "Universal macOS build (**Apple Silicon + Intel**, macOS 14.0+)."),
+            .heading(level: 3, text: "Installation"),
+            .numberedItem(number: 1, text: "Download `BarTidy-0.2.1-macos-universal.dmg` below."),
+            .numberedItem(number: 2, text: "Open the DMG and drag **BarTidy.app** into **Applications**."),
+            .codeBlock(language: "bash", code: "xattr -cr /Applications/BarTidy.app"),
+            .bulletItem(text: "Bonus bullet item")
+        ])
+
+        XCTAssertEqual(ReleaseNotesParser.formatPublishedDate("2026-12-04T06:00:00Z"), "2026-12-04")
+        XCTAssertNil(ReleaseNotesParser.formatPublishedDate("not-a-date"))
+        XCTAssertNil(ReleaseNotesParser.formatPublishedDate(nil))
+    }
 }

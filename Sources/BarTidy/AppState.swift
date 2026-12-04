@@ -70,6 +70,7 @@ public final class AppState: ObservableObject {
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
     private let updateChecker = UpdateChecker()
+    private let updateWindowController = UpdateWindowController()
 
     private var isLoadingPreferences = false
     private var autoCollapseTask: Task<Void, Never>?
@@ -152,6 +153,7 @@ public final class AppState: ObservableObject {
         autoCollapseTask?.cancel()
         watchdog.stop()
         popupPanel?.hidePanel()
+        updateWindowController.close()
         statusBar.resetAllSpacersForTermination()
     }
 
@@ -219,45 +221,7 @@ public final class AppState: ObservableObject {
     }
 
     private func presentUpdateAlert(result: UpdateCheckResult) {
-        NSApp.activate(ignoringOtherApps: true)
-        let alert = NSAlert()
-        alert.alertStyle = .informational
-
-        switch result {
-        case .updateAvailable(let current, let release):
-            alert.messageText = tf(.updateAvailableFormat, release.version.description)
-            var detail = tf(.updateAlertVersionDetailFormat, current.description, release.version.description)
-            if !release.releaseNotes.isEmpty {
-                let snippet = String(release.releaseNotes.prefix(360))
-                detail += "\n\n\(snippet)"
-            }
-            alert.informativeText = detail
-            let primaryTitle = release.dmgDownloadURL != nil ? t(.btnDownloadDMG) : t(.btnViewReleaseNotes)
-            alert.addButton(withTitle: primaryTitle)
-            alert.addButton(withTitle: t(.btnCopyBrewUpgrade))
-            alert.addButton(withTitle: t(.btnLater))
-
-            let response = alert.runModal()
-            if response == .alertFirstButtonReturn {
-                openURL(release.dmgDownloadURL ?? release.releaseURL)
-            } else if response == .alertSecondButtonReturn {
-                copyBrewUpgradeCommand()
-            }
-
-        case .upToDate(_, let latest):
-            alert.messageText = tf(.updateUpToDateFormat, latest.description)
-            alert.addButton(withTitle: t(.btnOK))
-            alert.runModal()
-
-        case .failed(let message):
-            alert.alertStyle = .warning
-            alert.messageText = tf(.updateFailedFormat, message)
-            alert.addButton(withTitle: t(.btnViewReleaseNotes))
-            alert.addButton(withTitle: t(.btnOK))
-            if alert.runModal() == .alertFirstButtonReturn {
-                openURL(releasesPageURL)
-            }
-        }
+        updateWindowController.present(result: result, appState: self)
     }
 
     // MARK: - Live Physical Ordering (WYSIWYG Baseline)
