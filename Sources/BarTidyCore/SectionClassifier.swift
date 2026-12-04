@@ -101,4 +101,52 @@ public enum SectionClassifier {
             return CGPoint(x: max(geometry.screenBounds.minX + 12, hiddenSpacer.minX - 28), y: y)
         }
     }
+
+    /// Computes a safe drop point to place a movable item at the rightmost movable slot
+    /// of its *current* section (used for intra-section moves where `beforeItemKey == nil`).
+    /// Returns `nil` if the item is already the rightmost movable item in `section`.
+    public static func intraSectionRightmostDropPoint(
+        for section: MenuBarSection,
+        movingWindowID: CGWindowID,
+        liveItems: [MenuBarItemSnapshot],
+        geometry: SpacerGeometry
+    ) -> CGPoint? {
+        let movableInSection = liveItems.filter {
+            $0.currentSection == section && !$0.isSystemImmovable && !$0.isOffscreen
+        }
+        guard let rightmost = movableInSection.max(by: { $0.frame.maxX < $1.frame.maxX }) else {
+            return dropPoint(for: section, geometry: geometry)
+        }
+        if rightmost.windowID == movingWindowID {
+            return nil
+        }
+
+        let y = rightmost.frame.midY
+        switch section {
+        case .shown:
+            let desiredX = rightmost.frame.maxX + 4.0
+            let leftmostImmovable = liveItems
+                .filter { $0.currentSection == .shown && $0.isSystemImmovable && !$0.isOffscreen }
+                .min(by: { $0.frame.minX < $1.frame.minX })
+            if let immovable = leftmostImmovable {
+                let cappedX = min(desiredX, immovable.frame.minX - 2.0)
+                return CGPoint(x: max(rightmost.frame.midX + 2.0, cappedX), y: y)
+            }
+            return CGPoint(x: min(geometry.screenBounds.maxX - 12.0, desiredX), y: y)
+
+        case .hidden:
+            if let hiddenSpacer = geometry.hiddenSpacerFrame {
+                let cappedX = min(rightmost.frame.maxX + 4.0, hiddenSpacer.minX - 2.0)
+                return CGPoint(x: max(rightmost.frame.midX + 2.0, cappedX), y: y)
+            }
+            return CGPoint(x: rightmost.frame.maxX + 4.0, y: y)
+
+        case .alwaysHidden:
+            if let alwaysSpacer = geometry.alwaysHiddenSpacerFrame {
+                let cappedX = min(rightmost.frame.maxX + 4.0, alwaysSpacer.minX - 2.0)
+                return CGPoint(x: max(rightmost.frame.midX + 2.0, cappedX), y: y)
+            }
+            return CGPoint(x: rightmost.frame.maxX + 4.0, y: y)
+        }
+    }
 }

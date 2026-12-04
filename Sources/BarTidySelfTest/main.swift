@@ -166,6 +166,56 @@ do {
     }
 }
 
+// 6b. Intra-section rightmost drop point lands right of rightmost movable item and stays left of Clock / spacer
+do {
+    let shownLeft = MenuBarItemSnapshot(
+        windowID: 101, pid: 10, bundleIdentifier: "com.example.a", ownerName: "A", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "com.example.a"),
+        frame: CGRect(x: 1210, y: 0, width: 24, height: 24),
+        isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+    )
+    let shownRight = MenuBarItemSnapshot(
+        windowID: 102, pid: 11, bundleIdentifier: "com.example.b", ownerName: "B", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "com.example.b"),
+        frame: CGRect(x: 1240, y: 0, width: 24, height: 24),
+        isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+    )
+    let clock = MenuBarItemSnapshot(
+        windowID: 103, pid: 12, bundleIdentifier: "com.apple.controlcenter", ownerName: "Clock", windowTitle: "Clock",
+        identity: MenuBarItemIdentity(ownerKey: "com.apple.controlcenter", hintTitle: "Clock"),
+        frame: CGRect(x: 1270, y: 0, width: 80, height: 24),
+        isOffscreen: false, isSystemImmovable: true, currentSection: .shown
+    )
+    let hiddenLeft = MenuBarItemSnapshot(
+        windowID: 201, pid: 20, bundleIdentifier: "com.example.c", ownerName: "C", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "com.example.c"),
+        frame: CGRect(x: 1060, y: 0, width: 24, height: 24),
+        isOffscreen: false, isSystemImmovable: false, currentSection: .hidden
+    )
+    let hiddenRight = MenuBarItemSnapshot(
+        windowID: 202, pid: 21, bundleIdentifier: "com.example.d", ownerName: "D", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "com.example.d"),
+        frame: CGRect(x: 1152, y: 0, width: 24, height: 24),
+        isOffscreen: false, isSystemImmovable: false, currentSection: .hidden
+    )
+    let all = [shownLeft, shownRight, clock, hiddenLeft, hiddenRight]
+
+    check(
+        SectionClassifier.intraSectionRightmostDropPoint(for: .shown, movingWindowID: 102, liveItems: all, geometry: expandedGeo) == nil,
+        "Already-rightmost movable item in Shown returns nil (skip move)"
+    )
+    if let pt = SectionClassifier.intraSectionRightmostDropPoint(for: .shown, movingWindowID: 101, liveItems: all, geometry: expandedGeo) {
+        check(pt.x > shownRight.frame.midX && pt.x < clock.frame.minX, "Shown rightmost drop lands between rightmost movable item and Clock")
+    } else {
+        check(false, "Shown rightmost drop produced valid point")
+    }
+    if let pt = SectionClassifier.intraSectionRightmostDropPoint(for: .hidden, movingWindowID: 201, liveItems: all, geometry: expandedGeo) {
+        check(pt.x > hiddenRight.frame.midX && pt.x <= expandedGeo.hiddenSpacerFrame!.minX - 2.0, "Hidden rightmost drop lands right of rightmost hidden item and left of hiddenSpacer")
+    } else {
+        check(false, "Hidden rightmost drop produced valid point")
+    }
+}
+
 // 7. Regression: Circuit breaker aborts mass runaway moves on transient spacer glitch
 do {
     let engine = ReconcilerEngine(maxUnruledRescuesPerPass: 3)

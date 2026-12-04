@@ -401,6 +401,12 @@ public final class AppState: ObservableObject {
         }
 
         let immovableKeys = Set(items.filter { $0.isSystemImmovable }.map { $0.identity.persistenceKey })
+        // Lock each planned persistenceKey to its concrete CGWindowID before moving,
+        // so multi-instance apps (e.g. dual QQ #0/#1) never swap identities mid-batch when re-scanned.
+        let plannedWindowIDByKey: [String: CGWindowID] = Dictionary(
+            items.map { ($0.identity.persistenceKey, $0.windowID) },
+            uniquingKeysWith: { first, _ in first }
+        )
         let liveMap = liveSectionOrderMap()
         let steps = LayoutDiffPlanner.planMinimalMoves(
             liveSections: liveMap,
@@ -428,6 +434,14 @@ public final class AppState: ObservableObject {
         syncExpansionPublishedState()
         try? await Task.sleep(nanoseconds: 250_000_000)
 
+        func resolveLiveItem(forKey key: String, in liveItems: [MenuBarItemSnapshot]) -> MenuBarItemSnapshot? {
+            if let wid = plannedWindowIDByKey[key],
+               let byWindow = liveItems.first(where: { $0.windowID == wid }) {
+                return byWindow
+            }
+            return liveItems.first(where: { $0.identity.persistenceKey == key })
+        }
+
         let moverRef = self.mover
         for (idx, step) in steps.enumerated() {
             applyProgressText = tf(.progressApplyingFormat, idx + 1, steps.count)
@@ -439,13 +453,13 @@ public final class AppState: ObservableObject {
             }
 
             let liveItems = scanCurrentItems()
-            guard let liveItem = liveItems.first(where: { $0.identity.persistenceKey == step.itemKey }) else {
+            guard let liveItem = resolveLiveItem(forKey: step.itemKey, in: liveItems) else {
                 continue
             }
 
             let targetPoint: CGPoint?
             if let beforeKey = step.beforeItemKey,
-               let neighbor = liveItems.first(where: { $0.identity.persistenceKey == beforeKey }),
+               let neighbor = resolveLiveItem(forKey: beforeKey, in: liveItems),
                !neighbor.isOffscreen {
                 if liveItem.currentSection == step.destinationSection,
                    liveItem.frame.maxX <= neighbor.frame.minX + 4,
@@ -453,10 +467,16 @@ public final class AppState: ObservableObject {
                     continue
                 }
                 targetPoint = CGPoint(x: max(geometry.screenBounds.minX + 16, neighbor.frame.minX - 4), y: neighbor.frame.midY)
+            } else if liveItem.currentSection == step.destinationSection && !liveItem.isOffscreen {
+                // Intra-section move to the rightmost movable slot of this section (nil if already rightmost).
+                targetPoint = SectionClassifier.intraSectionRightmostDropPoint(
+                    for: step.destinationSection,
+                    movingWindowID: liveItem.windowID,
+                    liveItems: liveItems,
+                    geometry: geometry
+                )
             } else {
-                if liveItem.currentSection == step.destinationSection && !liveItem.isOffscreen {
-                    continue
-                }
+                // Cross-section move into destinationSection: use full touching-spacer-safe anchor geometry.
                 targetPoint = SectionClassifier.dropPoint(for: step.destinationSection, geometry: geometry)
             }
 
