@@ -2,6 +2,15 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.1] - 2026-12-04
+
+### Changed
+- **Redesigned App Icon**: Updated the macOS application icon to a Swiss minimalist stacked-bar design.
+
+### Fixed
+- **Multi-instance icon reordering (e.g. dual QQ)**: Locked each planned `persistenceKey` to its concrete `CGWindowID` during `applyDraftChanges()`, preventing multi-instance apps from swapping `#0` / `#1` identities mid-batch and bouncing back to their original positions.
+- **Intra-section rightmost drop point**: Added `SectionClassifier.intraSectionRightmostDropPoint` so dragging an item to the rightmost movable slot of Shown, Hidden, or Always Hidden lands accurately (staying left of system-pinned items like Clock and sentinel spacers) while preserving touching-spacer safety for cross-section moves.
+
 ## [0.2.0] - 2026-12-04
 
 ### Added
