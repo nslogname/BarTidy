@@ -170,7 +170,7 @@ public final class AppState: ObservableObject {
     // MARK: - Draft Edit Mode (Zero-Flicker Local Reordering + Confirm to Apply)
 
     public func draftItems(in section: MenuBarSection, matching query: String = "") -> [MenuBarItemSnapshot] {
-        let byKey = Dictionary(uniqueKeysWithValues: items.map { ($0.identity.persistenceKey, $0) })
+        let byKey = Dictionary(items.map { ($0.identity.persistenceKey, $0) }, uniquingKeysWith: { first, _ in first })
         let q = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let keys = draftOrder[section] ?? []
         return keys.compactMap { byKey[$0] }.filter { item in
@@ -597,7 +597,7 @@ public final class AppState: ObservableObject {
         }
 
         let expandedItems = scanCurrentItems()
-        let byIdentity = Dictionary(uniqueKeysWithValues: expandedItems.map { ($0.identity, $0) })
+        let byIdentity = Dictionary(expandedItems.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
         let moverRef = self.mover
 
         for action in plan.actions {

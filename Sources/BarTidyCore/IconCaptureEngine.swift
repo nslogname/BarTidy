@@ -81,7 +81,10 @@ public final class IconCaptureEngine {
         var scWindowsByID: [CGWindowID: SCWindow] = [:]
 
         if let shareable = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) {
-            scWindowsByID = Dictionary(uniqueKeysWithValues: shareable.windows.map { ($0.windowID, $0) })
+            scWindowsByID = Dictionary(
+                shareable.windows.map { ($0.windowID, $0) },
+                uniquingKeysWith: { first, _ in first }
+            )
         }
 
         for item in items {

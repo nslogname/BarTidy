@@ -57,8 +57,16 @@ public final class MenuBarScanner {
             return []
         }
 
+        // NSWorkspace.shared.runningApplications can transiently contain duplicate PIDs
+        // (especially pid == -1 for terminating/placeholder apps during sleep/wake or relaunch).
+        // Filter invalid PIDs and deduplicate safely instead of using uniqueKeysWithValues.
         let runningAppsByPID: [pid_t: NSRunningApplication] = Dictionary(
-            uniqueKeysWithValues: NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0) }
+            NSWorkspace.shared.runningApplications.compactMap { app in
+                app.processIdentifier > 0 ? (app.processIdentifier, app) : nil
+            },
+            uniquingKeysWith: { existing, candidate in
+                existing.isTerminated && !candidate.isTerminated ? candidate : existing
+            }
         )
 
         struct RawItem {
