@@ -722,11 +722,11 @@ public enum L10n {
             .ko: "자동 복구"
         ],
         .ctxOpenSettings: [
-            .zhHans: "打开 BarTidy 布局与设置…",
-            .zhHant: "開啟 BarTidy 佈局與設定…",
-            .en: "Open BarTidy Settings…",
-            .ja: "BarTidy の設定を開く…",
-            .ko: "BarTidy 설정 열기…"
+            .zhHans: "设置…",
+            .zhHant: "設定…",
+            .en: "Settings…",
+            .ja: "設定…",
+            .ko: "설정…"
         ],
         .ctxQuit: [
             .zhHans: "退出 BarTidy",
