@@ -13,6 +13,9 @@ public final class StatusBarController: NSObject {
     public static let collapsedSpacerLength: CGFloat = 5_000
     public static let expandedSpacerLength: CGFloat = 6
     public static let movingAnchorSpacerLength: CGFloat = 12
+    /// Toggle content width: the ~17pt dot row keeps ~2.4pt per side, matching system items like Wi-Fi.
+    /// macOS adds the system status item spacing on top of this, just as for every other item.
+    public static let toggleLength: CGFloat = 22
 
     private let statusBar = NSStatusBar.system
     private var toggleItem: NSStatusItem!
@@ -34,7 +37,7 @@ public final class StatusBarController: NSObject {
     }
 
     public func setup(alwaysHiddenEnabled: Bool, hoverEnabled: Bool, language: AppLanguage = .system) {
-        let toggle = statusBar.statusItem(withLength: 24)
+        let toggle = statusBar.statusItem(withLength: Self.toggleLength)
         toggle.autosaveName = "BarTidy.Toggle"
         if let button = toggle.button {
             button.target = self

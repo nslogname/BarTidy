@@ -7,6 +7,9 @@ All notable changes to **BarTidy** will be documented in this file.
 ### Added
 - **Menu bar spacing check (`MenuBarSpacing`)**: Settings → General → System Integration now detects leftover `NSStatusItemSpacing` / `NSStatusItemSelectionPadding` overrides (usually written by other menu bar tools, causing cramped or uneven icons) and offers a one-click **Restore System Default Spacing** button. BarTidy never writes custom spacing values.
 
+### Changed
+- **Tighter `•••` toggle**: The toggle status item is now 22pt wide (was 24pt), giving the same ~2.5pt side padding as system items like Wi-Fi.
+
 ### Fixed
 - **Item dropped at the end of a zone landed second-to-last**: Cross-section drop points now stay within 2pt of the spacer edge, so an item moved to the end of Hidden / Always Hidden (or the start of Shown) lands in place on the first apply instead of crossing the flush neighbor's midpoint. Cross-section moves also get a follow-up placement step that is skipped when the item already sits in place.
 - **Manually hidden items pulled back to Shown on launch**: The first reconcile pass after BarTidy starts now records existing windows as a baseline instead of treating every item as a newly spawned window.
