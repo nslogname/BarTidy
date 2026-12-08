@@ -192,8 +192,6 @@ macOS 系统限制了 `时钟` 和 `控制中心` 不能通过 `⌘+拖拽` 移�
 ## 后续计划（Roadmap）
 
 - [ ] 全局快捷键一键展开/折叠或快速搜索菜单栏图标
-- [ ] 可自定义菜单栏图标间距（`NSStatusItemSpacing`）
-- [ ] 多显示器独立配置预设
 - [x] Homebrew Cask 一键安装支持（`brew install --cask nslogname/tap/bartidy`）
 
 ---

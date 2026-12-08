@@ -220,8 +220,6 @@ BarTidy resets every sentinel spacer to `0pt` inside `applicationWillTerminate`,
 ## Roadmap
 
 - [ ] Global keyboard shortcut to toggle Hidden items or open Quick Search
-- [ ] Configurable menu bar icon spacing (`NSStatusItemSpacing`)
-- [ ] Per-display profiles for multi-monitor setups
 - [x] Homebrew Cask tap (`brew install --cask nslogname/tap/bartidy`)
 
 ---
