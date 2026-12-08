@@ -2,6 +2,23 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.3] - 2026-12-08
+
+### Added
+- **Menu bar spacing check (`MenuBarSpacing`)**: Settings → General → System Integration now detects leftover `NSStatusItemSpacing` / `NSStatusItemSelectionPadding` overrides (usually written by other menu bar tools, causing cramped or uneven icons) and offers a one-click **Restore System Default Spacing** button. BarTidy never writes custom spacing values.
+
+### Fixed
+- **Item dropped at the end of a zone landed second-to-last**: Cross-section drop points now stay within 2pt of the spacer edge, so an item moved to the end of Hidden / Always Hidden (or the start of Shown) lands in place on the first apply instead of crossing the flush neighbor's midpoint. Cross-section moves also get a follow-up placement step that is skipped when the item already sits in place.
+- **Manually hidden items pulled back to Shown on launch**: The first reconcile pass after BarTidy starts now records existing windows as a baseline instead of treating every item as a newly spawned window.
+- **Preferences lost on decode failure**: An unreadable `preferences.json` is moved to `preferences.json.bak` (and logged) before defaults are used, so the next save can no longer overwrite the user's rules.
+- **Index-key rules ignored during full alignment**: Rules saved under `owner#index` are now enforced as explicit rules after the item gains a hint title, matching the existing fallback in `desiredSection`.
+- **Duplicate identities for multi-instance apps**: Items of the same app sharing a window title fall back to index keys, and Popup Bar click forwarding targets the exact window first.
+- **Toggle undone mid-operation**: Expand/collapse clicks are ignored while a reconcile, layout apply, or preview refresh is restoring its own expansion state.
+- Reconcile moves re-read spacer geometry before each drag, an interrupted layout apply is logged as incomplete, and auto-collapse detects the menu bar on whichever display the cursor is on.
+
+### Removed
+- Dropped "configurable icon spacing" and "per-display profiles" from the roadmap.
+
 ## [0.2.2] - 2026-12-04
 
 ### Changed
