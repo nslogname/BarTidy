@@ -1,8 +1,13 @@
 import Foundation
+import os
 
 /// Atomic JSON persistence for BarTidyPreferences under ~/Library/Application Support/BarTidy/preferences.json.
 public final class PreferencesStore {
+    private static let logger = Logger(subsystem: "BarTidy", category: "PreferencesStore")
+
     public let fileURL: URL
+    /// Where an undecodable preferences file is moved so the next save cannot destroy the user's rules.
+    public var corruptBackupURL: URL { fileURL.appendingPathExtension("bak") }
     private let encoder: JSONEncoder
     private let decoder: JSONDecoder
 
@@ -30,6 +35,8 @@ public final class PreferencesStore {
             let data = try Data(contentsOf: fileURL)
             return try decoder.decode(BarTidyPreferences.self, from: data)
         } catch {
+            Self.logger.error("Failed to load preferences: \(error.localizedDescription, privacy: .public)")
+            backUpCorruptFile()
             return BarTidyPreferences()
         }
     }
@@ -44,6 +51,20 @@ public final class PreferencesStore {
             return true
         } catch {
             return false
+        }
+    }
+
+    /// Moves the unreadable file aside so the defaults written by the next `save` never destroy the original.
+    private func backUpCorruptFile() {
+        let fm = FileManager.default
+        do {
+            if fm.fileExists(atPath: corruptBackupURL.path) {
+                try fm.removeItem(at: corruptBackupURL)
+            }
+            try fm.moveItem(at: fileURL, to: corruptBackupURL)
+            Self.logger.notice("Backed up unreadable preferences to \(self.corruptBackupURL.path, privacy: .public)")
+        } catch {
+            Self.logger.error("Failed to back up unreadable preferences: \(error.localizedDescription, privacy: .public)")
         }
     }
 }

@@ -100,10 +100,8 @@ public enum LayoutDiffPlanner {
                     continue
                 }
                 let rightNeighbor = (idx + 1 < desired.count) ? desired[idx + 1] : nil
-                // Avoid duplicate step if pass 1 already placed it at the end and no rightNeighbor exists
-                if alreadyMoved.contains(key) && rightNeighbor == nil {
-                    continue
-                }
+                // Items moved in pass 1 always get a follow-up placement: the Shown anchor is the *left* end of Shown,
+                // and for Hidden / AlwaysHidden the executor skips the drag when the item already sits rightmost.
                 steps.append(LayoutMoveStep(
                     itemKey: key,
                     destinationSection: section,

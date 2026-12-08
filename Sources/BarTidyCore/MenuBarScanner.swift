@@ -178,11 +178,17 @@ public final class MenuBarScanner {
                 }
                 return lhs.windowID < rhs.windowID
             }
+            // Multi-instance apps can expose the same window title twice; a shared hint would collapse
+            // both items onto one persistenceKey, so fall back to the index key for duplicated titles.
+            var titleCounts: [String: Int] = [:]
+            for item in ordered {
+                titleCounts[item.title, default: 0] += 1
+            }
             for (idx, item) in ordered.enumerated() {
                 let identity = MenuBarItemIdentity(
                     ownerKey: ownerKey,
                     itemIndex: idx,
-                    hintTitle: item.title
+                    hintTitle: (titleCounts[item.title] ?? 0) > 1 ? nil : item.title
                 )
                 let section = SectionClassifier.classify(itemFrame: item.frame, geometry: geometry)
 

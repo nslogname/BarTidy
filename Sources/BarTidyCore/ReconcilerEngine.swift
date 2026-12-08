@@ -48,7 +48,9 @@ public final class ReconcilerEngine {
     private var knownWindowIDsByOwner: [String: Set<CGWindowID>] = [:]
     private var recentlyRelaunchedOwners: [String: Date] = [:]
     private var retryRecords: [String: RetryRecord] = [:]
-    private var terminatedOwners: Set<String> = []
+    /// False until the first consistent pass records the windows that already existed when BarTidy started.
+    /// Those windows are the user's existing layout, not newly spawned items, so they must not count as brand new.
+    private var hasEstablishedBaseline = false
 
     /// Maximum consecutive auto-retries before pausing for a longer cooldown (never permanent).
     public let maxFastAttempts: Int
@@ -70,7 +72,6 @@ public final class ReconcilerEngine {
 
     /// Call when `NSWorkspace.didTerminateApplicationNotification` fires.
     public func handleAppTerminated(ownerKey: String) {
-        terminatedOwners.insert(ownerKey)
         knownWindowIDsByOwner.removeValue(forKey: ownerKey)
         clearBackoff(forOwner: ownerKey)
     }
@@ -78,7 +79,6 @@ public final class ReconcilerEngine {
     /// Call when `NSWorkspace.didLaunchApplicationNotification` fires.
     public func handleAppLaunched(ownerKey: String, at now: Date = Date()) {
         recentlyRelaunchedOwners[ownerKey] = now
-        terminatedOwners.remove(ownerKey)
         clearBackoff(forOwner: ownerKey)
     }
 
@@ -144,7 +144,7 @@ public final class ReconcilerEngine {
         for item in items {
             let ownerKey = item.identity.ownerKey
             let previousIDs = knownWindowIDsByOwner[ownerKey] ?? []
-            let isBrandNewWindow = !previousIDs.contains(item.windowID)
+            let isBrandNewWindow = hasEstablishedBaseline && !previousIDs.contains(item.windowID)
             knownWindowIDsByOwner[ownerKey, default: []].insert(item.windowID)
 
             guard !item.isSystemImmovable else { continue }
@@ -153,7 +153,7 @@ public final class ReconcilerEngine {
                 continue
             }
 
-            let explicitRule = preferences.itemRules[item.identity.persistenceKey]
+            let explicitRule = preferences.explicitRule(for: item.identity)
             let desired = preferences.desiredSection(for: item.identity)
             let isRelaunched = recentlyRelaunchedOwners[ownerKey] != nil
 
@@ -198,6 +198,7 @@ public final class ReconcilerEngine {
                 }
             }
         }
+        hasEstablishedBaseline = true
 
         // Circuit breaker 2: if a sudden wave of unruled items all appear offscreen simultaneously,
         // assume a transient spacer/display glitch and abort to prevent hijacking the user's cursor.

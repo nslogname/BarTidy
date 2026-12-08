@@ -4,8 +4,8 @@ import CoreGraphics
 /// Pure geometric classifier for determining which section a status item currently inhabits
 /// and calculating safe Cmd+Drag drop coordinates for moving items across sentinel spacers.
 public enum SectionClassifier {
-    /// Width threshold above which a sentinel spacer is considered actively blocking/pushing items offscreen.
-    public static let collapsedSpacerWidthThreshold: CGFloat = 400.0
+    /// Distance (pt) from a spacer edge used for cross-section drops; must stay below half the narrowest item width.
+    private static let spacerEdgeInset: CGFloat = 2.0
 
     /// Determine whether an item's frame lies outside the visible horizontal range of the display.
     public static func isOffscreen(frame: CGRect, screenBounds: CGRect) -> Bool {
@@ -70,21 +70,20 @@ public enum SectionClassifier {
         }
         let y = menuBarMidY ?? hiddenSpacer.midY
 
+        // Items sit flush against the spacers, so the drop must stay within `spacerEdgeInset` of the spacer edge:
+        // any deeper and it crosses the flush neighbor's midX, landing one slot too far (e.g. second-to-last).
         switch destination {
         case .shown:
-            // Drop cleanly to the right of hiddenSpacer (leftmost edge of Shown zone).
-            return CGPoint(x: hiddenSpacer.maxX + 18, y: y)
+            // Leftmost slot of Shown: right of hiddenSpacer.midX, left of the first Shown item's midX.
+            return CGPoint(x: hiddenSpacer.maxX + spacerEdgeInset, y: y)
 
         case .hidden:
             if let alwaysSpacer = geometry.alwaysHiddenSpacerFrame,
                alwaysSpacer.minX < hiddenSpacer.minX {
                 let gap = hiddenSpacer.minX - alwaysSpacer.maxX
-                if gap >= 26 {
-                    // Plenty of room between spacers: land 20pt inside hidden zone so macOS decisively crosses hiddenSpacer.
-                    return CGPoint(x: hiddenSpacer.minX - 20, y: y)
-                }
                 if gap >= 8 {
-                    return CGPoint(x: alwaysSpacer.maxX + gap / 2.0, y: y)
+                    // Rightmost slot of Hidden: right of the last Hidden item's midX, left of hiddenSpacer.midX.
+                    return CGPoint(x: hiddenSpacer.minX - spacerEdgeInset, y: y)
                 }
                 // Spacers are touching: never jump past alwaysSpacer.midX.
                 let safeMin = alwaysSpacer.midX + 4.0
@@ -92,11 +91,12 @@ public enum SectionClassifier {
                 let x = safeMax >= safeMin ? (safeMin + safeMax) / 2.0 : alwaysSpacer.maxX
                 return CGPoint(x: x, y: y)
             }
-            return CGPoint(x: max(geometry.screenBounds.minX + 16, hiddenSpacer.minX - 20), y: y)
+            return CGPoint(x: max(geometry.screenBounds.minX + 16, hiddenSpacer.minX - spacerEdgeInset), y: y)
 
         case .alwaysHidden:
             if let alwaysSpacer = geometry.alwaysHiddenSpacerFrame {
-                return CGPoint(x: max(geometry.screenBounds.minX + 12, alwaysSpacer.minX - 22), y: y)
+                // Rightmost slot of AlwaysHidden: right of the last AlwaysHidden item's midX, left of alwaysHiddenSpacer.midX.
+                return CGPoint(x: max(geometry.screenBounds.minX + 12, alwaysSpacer.minX - spacerEdgeInset), y: y)
             }
             return CGPoint(x: max(geometry.screenBounds.minX + 12, hiddenSpacer.minX - 28), y: y)
         }

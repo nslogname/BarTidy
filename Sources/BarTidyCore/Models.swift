@@ -217,15 +217,16 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     }
 
     public func desiredSection(for identity: MenuBarItemIdentity) -> MenuBarSection {
+        explicitRule(for: identity) ?? defaultSectionForNewItems
+    }
+
+    /// The user's saved rule for `identity`, or nil when the item has never been assigned a section.
+    public func explicitRule(for identity: MenuBarItemIdentity) -> MenuBarSection? {
         if let exact = itemRules[identity.persistenceKey] {
             return exact
         }
-        // Fallback: match by ownerKey#0 if hintTitle changed between app versions.
-        let fallbackKey = "\(identity.ownerKey)#\(identity.itemIndex)"
-        if let byIndex = itemRules[fallbackKey] {
-            return byIndex
-        }
-        return defaultSectionForNewItems
+        // Fallback: match by ownerKey#index if hintTitle changed between app versions.
+        return itemRules["\(identity.ownerKey)#\(identity.itemIndex)"]
     }
 }
 

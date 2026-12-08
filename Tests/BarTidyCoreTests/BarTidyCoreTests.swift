@@ -162,8 +162,35 @@ final class BarTidyCoreTests: XCTestCase {
                 isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
             ))
         }
+        // Establish the startup baseline first so the 10 items count as newly created windows.
+        _ = engine.planActions(items: [], preferences: prefs, geometry: makeCollapsedGeometry(), rescueOnly: true)
         let plan = engine.planActions(items: items, preferences: prefs, geometry: makeCollapsedGeometry(), rescueOnly: true)
         XCTAssertTrue(plan.actions.isEmpty)
+    }
+
+    func testStartupBaselineDoesNotRescueUnruledHiddenItems() {
+        let engine = ReconcilerEngine()
+        var prefs = BarTidyPreferences()
+        prefs.autoHealOnAppLaunch = true
+        prefs.defaultSectionForNewItems = .shown
+
+        let manuallyHidden = MenuBarItemSnapshot(
+            windowID: 7101, pid: 9101, bundleIdentifier: "com.example.manual", ownerName: "Manual", windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: "com.example.manual"),
+            frame: CGRect(x: -4100, y: 0, width: 22, height: 24),
+            isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+        )
+        let startupPlan = engine.planActions(items: [manuallyHidden], preferences: prefs, geometry: makeCollapsedGeometry())
+        XCTAssertTrue(startupPlan.actions.isEmpty)
+
+        let newcomer = MenuBarItemSnapshot(
+            windowID: 7102, pid: 9102, bundleIdentifier: "com.example.newcomer", ownerName: "Newcomer", windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: "com.example.newcomer"),
+            frame: CGRect(x: -4130, y: 0, width: 22, height: 24),
+            isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+        )
+        let laterPlan = engine.planActions(items: [manuallyHidden, newcomer], preferences: prefs, geometry: makeCollapsedGeometry(), rescueOnly: true)
+        XCTAssertEqual(laterPlan.actions.map { $0.item.windowID }, [7102])
     }
 
     func testLayoutDiffPlannerMinimalMoves() {
@@ -173,6 +200,61 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(steps.count, 1)
         XCTAssertEqual(steps[0].itemKey, "d")
         XCTAssertEqual(steps[0].beforeItemKey, "a")
+    }
+
+    func testIndexKeyFallbackRuleIsEnforcedAsExplicitRule() {
+        let engine = ReconcilerEngine()
+        var prefs = BarTidyPreferences()
+        prefs.itemRules["com.example.hinted#0"] = .hidden
+        let hinted = MenuBarItemSnapshot(
+            windowID: 7201, pid: 9201, bundleIdentifier: "com.example.hinted", ownerName: "Hinted", windowTitle: "Status",
+            identity: MenuBarItemIdentity(ownerKey: "com.example.hinted", itemIndex: 0, hintTitle: "Status"),
+            frame: CGRect(x: 1240, y: 0, width: 22, height: 24),
+            isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+        )
+        let plan = engine.planActions(items: [hinted], preferences: prefs, geometry: makeExpandedGeometry())
+        XCTAssertEqual(plan.actions.count, 1)
+        XCTAssertEqual(plan.actions.first?.destination, .hidden)
+        XCTAssertEqual(plan.actions.first?.reason, .enforcingUserRule)
+    }
+
+    func testCrossSectionMoveToShownEndSchedulesRightmostPlacement() {
+        let live: [MenuBarSection: [String]] = [.shown: ["a", "b"], .hidden: ["c", "e"], .alwaysHidden: []]
+        let toShownEnd: [MenuBarSection: [String]] = [.shown: ["a", "b", "c"], .hidden: ["e"], .alwaysHidden: []]
+        let steps = LayoutDiffPlanner.planMinimalMoves(liveSections: live, draftSections: toShownEnd)
+        XCTAssertEqual(steps.filter { $0.itemKey == "c" }.count, 2)
+        XCTAssertEqual(steps.last, LayoutMoveStep(itemKey: "c", destinationSection: .shown, beforeItemKey: nil))
+
+        let liveB: [MenuBarSection: [String]] = [.shown: ["a", "b"], .hidden: ["e"], .alwaysHidden: []]
+        let toHiddenEnd: [MenuBarSection: [String]] = [.shown: ["a"], .hidden: ["e", "b"], .alwaysHidden: []]
+        XCTAssertEqual(
+            LayoutDiffPlanner.planMinimalMoves(liveSections: liveB, draftSections: toHiddenEnd),
+            [
+                LayoutMoveStep(itemKey: "b", destinationSection: .hidden, beforeItemKey: nil),
+                LayoutMoveStep(itemKey: "b", destinationSection: .hidden, beforeItemKey: nil)
+            ]
+        )
+    }
+
+    func testCrossSectionDropPointsLandAtZoneEdgeNotPastFlushNeighbor() throws {
+        let geo = makeExpandedGeometry()
+        let hiddenSpacer = try XCTUnwrap(geo.hiddenSpacerFrame)
+        let alwaysSpacer = try XCTUnwrap(geo.alwaysHiddenSpacerFrame)
+        let lastHidden = CGRect(x: hiddenSpacer.minX - 22, y: 0, width: 22, height: 24)
+        let firstShown = CGRect(x: hiddenSpacer.maxX, y: 0, width: 22, height: 24)
+        let lastAlwaysHidden = CGRect(x: alwaysSpacer.minX - 22, y: 0, width: 22, height: 24)
+
+        let hiddenDrop = try XCTUnwrap(SectionClassifier.dropPoint(for: .hidden, geometry: geo))
+        XCTAssertGreaterThan(hiddenDrop.x, lastHidden.midX)
+        XCTAssertLessThan(hiddenDrop.x, hiddenSpacer.midX)
+
+        let alwaysDrop = try XCTUnwrap(SectionClassifier.dropPoint(for: .alwaysHidden, geometry: geo))
+        XCTAssertGreaterThan(alwaysDrop.x, lastAlwaysHidden.midX)
+        XCTAssertLessThan(alwaysDrop.x, alwaysSpacer.midX)
+
+        let shownDrop = try XCTUnwrap(SectionClassifier.dropPoint(for: .shown, geometry: geo))
+        XCTAssertGreaterThan(shownDrop.x, hiddenSpacer.midX)
+        XCTAssertLessThan(shownDrop.x, firstShown.midX)
     }
 
     func testAllFiveLanguagesHaveCompleteTranslations() {
@@ -202,6 +284,39 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(decoded.language, .system)
         XCTAssertTrue(decoded.autoCheckForUpdates)
         XCTAssertEqual(decoded.itemRules["com.example.app#0"], .hidden)
+    }
+
+    func testMenuBarSpacingOverridesAreDetectedAndRestored() {
+        // Throwaway preferences domain so the test never touches the real global domain.
+        let domain = "com.bartidy.xctest.spacing" as CFString
+        defer {
+            let byHost = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/ByHost")
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: byHost.path)) ?? [] where name.hasPrefix("\(domain as String).") {
+                try? FileManager.default.removeItem(at: byHost.appendingPathComponent(name))
+            }
+        }
+        CFPreferencesSetValue(MenuBarSpacing.spacingKey as CFString, 0 as CFNumber, domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        CFPreferencesSetValue(MenuBarSpacing.selectionPaddingKey as CFString, "8" as CFString, domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+        _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesCurrentHost)
+
+        let detected = MenuBarSpacing.currentOverrides(applicationID: domain)
+        XCTAssertEqual(detected, MenuBarSpacingOverrides(spacing: 0, selectionPadding: 8))
+        XCTAssertTrue(detected.isCustomized)
+        XCTAssertTrue(MenuBarSpacing.restoreSystemDefaults(applicationID: domain))
+        XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
+    }
+
+    func testCorruptPreferencesAreBackedUpInsteadOfOverwritten() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let url = tmp.appendingPathComponent("preferences.json")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+
+        let corrupt = Data(#"{"itemRules":{"com.example.app#0":"futureSection"}}"#.utf8)
+        try corrupt.write(to: url)
+        let store = PreferencesStore(fileURL: url)
+        XCTAssertEqual(store.load(), BarTidyPreferences())
+        XCTAssertEqual(try Data(contentsOf: store.corruptBackupURL), corrupt)
     }
 
     func testUpdateCheckerSemVerAndPayloadParsing() throws {

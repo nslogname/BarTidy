@@ -34,6 +34,9 @@ public final class AppState: ObservableObject {
     @Published public var diagnosticLogs: [DiagnosticEvent] = []
     @Published public var updateState: UpdateUIState = .idle
     @Published public var copiedBrewCommand: Bool = false
+    @Published public var menuBarSpacing: MenuBarSpacingOverrides = MenuBarSpacing.currentOverrides()
+    /// True after a successful restore in this session; the change only fully applies after logging out and back in.
+    @Published public var menuBarSpacingRestored: Bool = false
 
     public enum UpdateUIState: Equatable {
         case idle
@@ -62,6 +65,9 @@ public final class AppState: ObservableObject {
     public func tf(_ key: L10nKey, _ args: CVarArg...) -> String {
         String(format: L10n.text(key, lang: preferences.language), arguments: args)
     }
+
+    /// Height (pt) below a display's top edge where the cursor still counts as "on the menu bar" for auto-collapse.
+    private static let menuBarHoverBand: CGFloat = 48
 
     private let preferencesStore = PreferencesStore()
     private let scanner = MenuBarScanner()
@@ -159,6 +165,20 @@ public final class AppState: ObservableObject {
 
     public func refreshPermissions() {
         permissions = PermissionManager.currentStatus()
+    }
+
+    public func refreshMenuBarSpacing() {
+        menuBarSpacing = MenuBarSpacing.currentOverrides()
+    }
+
+    public func restoreMenuBarSpacingDefaults() {
+        if MenuBarSpacing.restoreSystemDefaults() {
+            menuBarSpacingRestored = true
+            log(.info, "已恢复系统默认菜单栏图标间距（注销并重新登录后对所有图标生效）")
+        } else {
+            log(.warning, "恢复系统默认菜单栏图标间距失败")
+        }
+        refreshMenuBarSpacing()
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
@@ -407,12 +427,14 @@ public final class AppState: ObservableObject {
         }
 
         let moverRef = self.mover
+        var completedAllSteps = true
         for (idx, step) in steps.enumerated() {
             applyProgressText = tf(.progressApplyingFormat, idx + 1, steps.count)
 
             let geometry = statusBar.currentGeometry()
             guard SectionClassifier.isGeometryConsistent(geometry) else {
                 log(.warning, "隔板几何异常，提前结束本次应用")
+                completedAllSteps = false
                 break
             }
 
@@ -472,12 +494,19 @@ public final class AppState: ObservableObject {
 
         self.items = scanCurrentItems()
         syncDraftFromLive(force: true)
-        log(.healed, "布局应用完成（共处理 \(steps.count) 步调整）")
+        if completedAllSteps {
+            log(.healed, "布局应用完成（共处理 \(steps.count) 步调整）")
+        } else {
+            log(.warning, "布局应用未完成（共 \(steps.count) 步，已中途停止），可再次点击应用重试")
+        }
     }
 
     // MARK: - Rock-Solid Expand / Collapse & Zero-Flicker Popup Bar
 
     public func handleToggleAction(includeAlwaysHidden: Bool) async {
+        // Reconcile / apply / preview refresh restore their own saved expansion state when they finish,
+        // which would silently undo a toggle made mid-operation.
+        guard !isReconciling else { return }
         let now = Date()
         guard now.timeIntervalSince(lastToggleDate) >= 0.12 else { return }
         lastToggleDate = now
@@ -568,7 +597,10 @@ public final class AppState: ObservableObject {
 
         let freshItems = scanCurrentItems()
         self.items = freshItems
-        let target = freshItems.first(where: { $0.identity == item.identity }) ?? item
+        // Prefer the exact window so multi-instance apps never receive a click meant for a sibling instance.
+        let target = freshItems.first(where: { $0.windowID == item.windowID })
+            ?? freshItems.first(where: { $0.identity == item.identity })
+            ?? item
         let geometry = statusBar.currentGeometry()
 
         let forwarderRef = self.clickForwarder
@@ -599,6 +631,14 @@ public final class AppState: ObservableObject {
 
     public func refreshWithPreviews() async {
         guard !isReconciling else { return }
+        isReconciling = true
+        defer { isReconciling = false }
+        await performPreviewRefresh()
+    }
+
+    /// Temporarily expands all zones to capture previews, then restores the previous expansion state.
+    /// Callers must hold `isReconciling` so toggles cannot interleave with the restore.
+    private func performPreviewRefresh() async {
         let prevHidden = isHiddenExpanded
         let prevAlways = isAlwaysHiddenExpanded
 
@@ -657,8 +697,7 @@ public final class AppState: ObservableObject {
 
         if plan.actions.isEmpty {
             if forceCapturePreviews {
-                isReconciling = false
-                await refreshWithPreviews()
+                await performPreviewRefresh()
             } else {
                 syncDraftFromLive(force: false)
                 if !quietIfClean {
@@ -699,11 +738,17 @@ public final class AppState: ObservableObject {
 
         for action in plan.actions {
             guard let liveItem = byIdentity[action.item.identity] else { continue }
-            guard let dropPoint = SectionClassifier.dropPoint(for: action.destination, geometry: expandedGeometry) else {
+            // Every completed move shifts the spacers, so re-read their frames before computing the next drop point.
+            let geometry = statusBar.currentGeometry()
+            guard SectionClassifier.isGeometryConsistent(geometry) else {
+                log(.warning, "[\(trigger)] 隔板几何异常，提前结束本次归位")
+                break
+            }
+            guard let dropPoint = SectionClassifier.dropPoint(for: action.destination, geometry: geometry) else {
                 continue
             }
 
-            let bounds = expandedGeometry.screenBounds
+            let bounds = geometry.screenBounds
             let outcome = await Task.detached(priority: .userInitiated) {
                 moverRef.move(item: liveItem, to: dropPoint, screenBounds: bounds)
             }.value
@@ -768,7 +813,7 @@ public final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             while !Task.isCancelled {
                 guard let self, (self.isHiddenExpanded || self.isAlwaysHiddenExpanded) else { return }
-                if let cursor = CursorGuard.currentCursorLocation(), cursor.y <= 48 {
+                if Self.isCursorNearMenuBar() {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     continue
                 }
@@ -776,6 +821,15 @@ public final class AppState: ObservableObject {
                 return
             }
         }
+    }
+
+    /// True when the cursor is within the top band of whichever display it is on (any display can host a menu bar).
+    private static func isCursorNearMenuBar() -> Bool {
+        let mouse = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) }) else {
+            return false
+        }
+        return mouse.y >= screen.frame.maxY - menuBarHoverBand
     }
 
     public func log(_ level: DiagnosticEvent.Level, _ message: String) {

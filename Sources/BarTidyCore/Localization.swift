@@ -135,6 +135,11 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case defaultHiddenOption
     case sectionSystemHeading
     case toggleLaunchAtLogin
+    case spacingCustomizedTitle
+    case spacingCustomizedDetailFormat
+    case spacingValueDefault
+    case btnRestoreSpacingDefaults
+    case spacingRestoredNotice
 
     // Updates
     case sectionUpdatesHeading
@@ -636,6 +641,41 @@ public enum L10n {
             .en: "Launch BarTidy at login",
             .ja: "ログイン時に BarTidy を自動起動",
             .ko: "macOS 로그인 시 BarTidy 자동 실행"
+        ],
+        .spacingCustomizedTitle: [
+            .zhHans: "菜单栏图标间距已被修改",
+            .zhHant: "選單列圖示間距已被修改",
+            .en: "Menu bar icon spacing has been modified",
+            .ja: "メニューバーのアイコン間隔が変更されています",
+            .ko: "메뉴 막대 아이콘 간격이 변경되어 있습니다"
+        ],
+        .spacingCustomizedDetailFormat: [
+            .zhHans: "当前间距 %@、内边距 %@（通常由其他菜单栏工具写入），可能导致图标挤在一起或间距不均。",
+            .zhHant: "目前間距 %@、內距 %@（通常由其他選單列工具寫入），可能導致圖示擠在一起或間距不均。",
+            .en: "Current spacing %@, padding %@ (usually set by another menu bar tool). Icons may look cramped or unevenly spaced.",
+            .ja: "現在の間隔 %@、余白 %@（通常は他のメニューバーツールが設定）。アイコンが詰まったり間隔が不揃いになることがあります。",
+            .ko: "현재 간격 %@, 여백 %@ (보통 다른 메뉴 막대 도구가 설정함). 아이콘이 붙어 보이거나 간격이 고르지 않을 수 있습니다."
+        ],
+        .spacingValueDefault: [
+            .zhHans: "默认",
+            .zhHant: "預設",
+            .en: "default",
+            .ja: "既定",
+            .ko: "기본값"
+        ],
+        .btnRestoreSpacingDefaults: [
+            .zhHans: "恢复系统默认间距",
+            .zhHant: "恢復系統預設間距",
+            .en: "Restore System Default Spacing",
+            .ja: "システム既定の間隔に戻す",
+            .ko: "시스템 기본 간격으로 복원"
+        ],
+        .spacingRestoredNotice: [
+            .zhHans: "已恢复系统默认间距，注销并重新登录后对所有图标生效。",
+            .zhHant: "已恢復系統預設間距，登出並重新登入後對所有圖示生效。",
+            .en: "System default spacing restored. Log out and back in for it to apply to all icons.",
+            .ja: "既定の間隔に戻しました。すべてのアイコンに反映するには、ログアウトして再ログインしてください。",
+            .ko: "시스템 기본 간격으로 복원했습니다. 모든 아이콘에 적용하려면 로그아웃 후 다시 로그인하세요."
         ],
 
         // Diagnostics & permissions

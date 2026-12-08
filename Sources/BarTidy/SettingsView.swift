@@ -156,6 +156,8 @@ private struct GeneralPreferencesView: View {
                     get: { appState.launchAtLogin },
                     set: { appState.setLaunchAtLogin($0) }
                 ))
+
+                menuBarSpacingView
             }
 
             Section(appState.t(.sectionUpdatesHeading)) {
@@ -188,6 +190,34 @@ private struct GeneralPreferencesView: View {
         }
         .formStyle(.grouped)
         .padding(8)
+        .onAppear { appState.refreshMenuBarSpacing() }
+    }
+
+    /// Only visible when another tool left custom menu bar spacing behind (or right after restoring it).
+    @ViewBuilder
+    private var menuBarSpacingView: some View {
+        let spacing = appState.menuBarSpacing
+        if spacing.isCustomized {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(appState.t(.spacingCustomizedTitle), systemImage: "exclamationmark.triangle.fill")
+                    .foregroundStyle(.orange)
+                Text(appState.tf(
+                    .spacingCustomizedDetailFormat,
+                    spacing.spacing.map(String.init) ?? appState.t(.spacingValueDefault),
+                    spacing.selectionPadding.map(String.init) ?? appState.t(.spacingValueDefault)
+                ))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                Button(appState.t(.btnRestoreSpacingDefaults)) {
+                    appState.restoreMenuBarSpacingDefaults()
+                }
+            }
+        } else if appState.menuBarSpacingRestored {
+            Label(appState.t(.spacingRestoredNotice), systemImage: "checkmark.circle.fill")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+        }
     }
 
     @ViewBuilder
