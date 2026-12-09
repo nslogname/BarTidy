@@ -233,6 +233,8 @@ Huge respect and thanks to the **Bartender** creators and team for pioneering su
 - **Independent Open-Source Implementation**: BarTidy is written from scratch in pure Swift as a minimal, open-source project focused strictly on the three core needs (showing, folding, and hiding items) plus a self-healing Watchdog for relaunched apps. It contains no proprietary code, assets, or trademarks from Bartender and is not affiliated with or endorsed by Bartender or Surtees Studios.
 - If you want a full-featured commercial menu bar suite (triggers, custom menu bar styling, widgets, presets, and more), please support the original **Bartender**.
 
+Thanks to the [**LINUX DO**](https://linux.do) community for the feedback, suggestions, and support.
+
 ---
 
 ## Contributing & License
