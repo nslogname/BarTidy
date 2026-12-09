@@ -197,7 +197,7 @@ BarTidy
 
 ## Permissions & Privacy
 
-BarTidy makes **zero network requests**, collects **zero telemetry**, and operates **100% locally**:
+BarTidy collects **zero telemetry** and runs entirely on your Mac. Its only network activity is an update check against GitHub Releases (`api.github.com`), run on launch by default and disabled via **Automatically check for updates on launch** in Settings:
 
 - **Accessibility** *(required for moving & click forwarding)*: Used strictly to perform `⌘+Drag` layout syncing, forward Popup Bar clicks, and rescue offscreen relaunched app icons.
 - **Screen Recording** *(optional)*: Used strictly via `ScreenCaptureKit` to capture crisp 1:1 previews of menu bar icons. Without it, BarTidy gracefully falls back to application icons and SF Symbols.
