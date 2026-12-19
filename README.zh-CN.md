@@ -155,10 +155,7 @@ brew uninstall --cask bartidy
 1. 从 [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest) 下载 `BarTidy-*-macos-universal.dmg`（同时支持 **Apple 芯片和 Intel**）。
 2. 打开 DMG，把 **BarTidy.app** 拖进 **应用程序**。
 3. 启动 **BarTidy**。
-   - *Gatekeeper 提示：* 社区版使用 ad-hoc 签名，没有经过付费开发者账号的公证。如果 macOS 拒绝打开，请右键 **BarTidy.app → 打开**，或在终端运行：
-     ```bash
-     xattr -cr /Applications/BarTidy.app
-     ```
+   - 发布的 DMG 使用 Developer ID 证书签名，并经过 Apple 公证，无需额外操作即可打开。
 
 ### 方式三：从源码编译
 
@@ -184,7 +181,7 @@ swift test
 ./scripts/install-local.sh
 ```
 
-> **开发者提示（重新编译后保留辅助功能授权）：** macOS 把 ad-hoc 签名应用的辅助功能授权绑定到二进制文件的哈希值上，所以每次重新编译都会失效。可以在「钥匙串访问」里创建一个名为 `BarTidy Local Dev` 的自签名代码签名证书。`scripts/build-app.sh` 检测到它后会用它签名，授权因此得以保留。
+> **开发者提示（重新编译后保留辅助功能授权）：** macOS 把辅助功能授权绑定到应用的代码签名上。`scripts/build-app.sh` 检测到已安装的 `Developer ID Application` 证书时会优先用它签名；没有的话，会用你在「钥匙串访问」里创建的自签名证书 `BarTidy Local Dev` 签名。这样授权在重新编译后仍然保留。ad-hoc 签名（`-`）每次构建都会变，授权会失效。
 
 ---
 

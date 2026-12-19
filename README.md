@@ -155,10 +155,7 @@ brew uninstall --cask bartidy
 1. Download `BarTidy-*-macos-universal.dmg` (**Apple Silicon and Intel**) from [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest).
 2. Open the DMG and drag **BarTidy.app** into **Applications**.
 3. Launch **BarTidy**.
-   - *Gatekeeper:* community builds are ad-hoc signed, not notarized with a paid Developer ID. If macOS refuses to open the app, right-click **BarTidy.app → Open**, or run:
-     ```bash
-     xattr -cr /Applications/BarTidy.app
-     ```
+   - The release DMG is signed with a Developer ID certificate and notarized by Apple, so it opens without extra steps.
 
 ### Option 3: Build from Source
 
@@ -184,7 +181,7 @@ swift test
 ./scripts/install-local.sh
 ```
 
-> **Developer tip (keep Accessibility across rebuilds):** macOS ties the Accessibility grant of an ad-hoc signed app to its binary hash, so every rebuild loses it. Create a self-signed Code Signing certificate named `BarTidy Local Dev` in Keychain Access. `scripts/build-app.sh` detects it and signs with it, so the grant survives rebuilds.
+> **Developer tip (keep Accessibility across rebuilds):** macOS ties the Accessibility grant to the app's code signature. `scripts/build-app.sh` signs with your `Developer ID Application` identity when one is installed, and otherwise with a self-signed `BarTidy Local Dev` certificate (created in Keychain Access), so the grant survives rebuilds. Ad-hoc signatures (`-`) change with every build and lose the grant.
 
 ---
 
