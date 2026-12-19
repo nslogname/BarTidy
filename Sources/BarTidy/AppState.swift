@@ -1048,14 +1048,15 @@ public final class AppState: ObservableObject {
         let owners = Set(items.map(\.pid))
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Cheap pass first: only read the owners' icons through Accessibility when a tooltip could be stray.
-        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost)
+        let cursor = CursorGuard.currentCursorLocation()
+        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost, cursor: cursor)
             .filter { !dismissedStrayTooltips.contains($0.windowNumber) }
         guard !candidates.isEmpty else {
             return
         }
         let visible = Dictionary(grouping: HostedMenuBarReader.readVisibleEntries(of: Set(candidates.map(\.pid))), by: \.pid)
             .mapValues { $0.map(\.frame) }
-        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost) {
+        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor) {
             StrayTooltipSweeper.dismiss(pid: stray.pid)
             dismissedStrayTooltips.insert(stray.windowNumber)
             let name = NSRunningApplication(processIdentifier: stray.pid)?.localizedName ?? "\(stray.pid)"

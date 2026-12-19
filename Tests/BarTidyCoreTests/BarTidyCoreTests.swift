@@ -323,6 +323,18 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(strays.map(\.windowNumber), [1, 6])
     }
 
+    func testMisroutedTooltipBelowBarIsStrayOnlyWhileCursorIsElsewhere() {
+        let visible: [pid_t: [CGRect]] = [20: [CGRect(x: 1290, y: 4, width: 24, height: 24)]]
+        let belowBar = StrayTooltipSweeper.TooltipWindow(windowNumber: 7, pid: 20, frame: CGRect(x: 1290, y: 56, width: 106, height: 21))
+        let onIcon = StrayTooltipSweeper.TooltipWindow(windowNumber: 8, pid: 20, frame: CGRect(x: 1290, y: 32, width: 106, height: 21))
+
+        let misrouted = StrayTooltipSweeper.strays(in: [belowBar], statusItemOwners: [20], visibleItemFrames: visible, frontmostPID: 30, cursor: CGPoint(x: 1451, y: 12))
+        XCTAssertEqual(misrouted.map(\.windowNumber), [7])
+
+        let genuine = StrayTooltipSweeper.strays(in: [onIcon], statusItemOwners: [20], visibleItemFrames: visible, frontmostPID: 30, cursor: CGPoint(x: 1302, y: 16))
+        XCTAssertTrue(genuine.isEmpty)
+    }
+
     func testEmptyHostedCropIsNotAVisibleIcon() {
         func rgbaImage(alphaAt index: Int?) -> CGImage {
             var pixels = [UInt8](repeating: 0, count: 4 * 4 * 4)

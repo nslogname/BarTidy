@@ -504,6 +504,17 @@ do {
     let visible: [pid_t: [CGRect]] = [20: [CGRect(x: 1290, y: 4, width: 24, height: 24)], 60: [CGRect(x: 660, y: 4, width: 24, height: 24)]]
     let strays = StrayTooltipSweeper.strays(in: tips + [misrouted], statusItemOwners: [10, 20, 30, 40, 60], visibleItemFrames: visible, frontmostPID: 30)
     check(strays.map(\.windowNumber) == [1, 6], "Stray tooltips: folded owner's and misrouted (far from its visible icon) are caught, genuine ones kept")
+
+    // Misrouted tooltip under a visible icon, just below the bar (y≈56), while the cursor is on the toggle: stray.
+    // Same tooltip while the cursor is actually over that icon: genuine, kept.
+    let belowBar = StrayTooltipSweeper.TooltipWindow(windowNumber: 7, pid: 20, frame: CGRect(x: 1290, y: 56, width: 106, height: 21))
+    let onIcon = StrayTooltipSweeper.TooltipWindow(windowNumber: 8, pid: 20, frame: CGRect(x: 1290, y: 32, width: 106, height: 21))
+    let toggleCursor = CGPoint(x: 1451, y: 12)
+    let iconCursor = CGPoint(x: 1302, y: 16)
+    let misroutedNow = StrayTooltipSweeper.strays(in: [belowBar], statusItemOwners: [20], visibleItemFrames: visible, frontmostPID: 30, cursor: toggleCursor)
+    check(misroutedNow.map(\.windowNumber) == [7], "Stray tooltip below the bar is caught when the cursor is not over its owner's icon")
+    let genuineNow = StrayTooltipSweeper.strays(in: [onIcon], statusItemOwners: [20], visibleItemFrames: visible, frontmostPID: 30, cursor: iconCursor)
+    check(genuineNow.isEmpty, "Genuine tooltip under its icon is kept while the cursor is over that icon")
 }
 
 // 17. Regression: cross-section drop points land at the intended zone edge, not one slot past the flush neighbor

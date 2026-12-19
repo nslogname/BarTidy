@@ -27,6 +27,8 @@ public enum StrayTooltipSweeper {
 
     /// Status item tooltips open right below the menu bar; anything lower belongs to a regular app window.
     private static let menuBarTooltipMaxTop: CGFloat = 48
+    /// Misrouted tooltips can sit below the bar (observed at y≈56), so the cursor-aware check allows more room.
+    private static let menuBarTooltipMaxBottom: CGFloat = 90
 
     /// How far from its own icon a genuine status item tooltip may start (it opens at the cursor).
     private static let tooltipIconSlack: CGFloat = 16
@@ -64,16 +66,22 @@ public enum StrayTooltipSweeper {
         in tooltips: [TooltipWindow],
         statusItemOwners: Set<pid_t>,
         visibleItemFrames: [pid_t: [CGRect]],
-        frontmostPID: pid_t?
+        frontmostPID: pid_t?,
+        cursor: CGPoint? = nil
     ) -> [TooltipWindow] {
         tooltips.filter { tooltip in
-            let isUnderOwnIcon = (visibleItemFrames[tooltip.pid] ?? []).contains { icon in
+            let icons = visibleItemFrames[tooltip.pid] ?? []
+            let isUnderOwnIcon = icons.contains { icon in
                 tooltip.frame.minX >= icon.minX - tooltipIconSlack && tooltip.frame.minX <= icon.maxX + tooltipIconSlack
             }
+            // With a cursor position, a tooltip counts as genuine only while the cursor is over one of its owner's icons.
+            let isHoveredOwnIcon = cursor.map { point in
+                icons.contains { $0.insetBy(dx: -tooltipIconSlack, dy: -tooltipIconSlack).contains(point) }
+            } ?? true
             return statusItemOwners.contains(tooltip.pid)
-                && !isUnderOwnIcon
+                && (!isUnderOwnIcon || !isHoveredOwnIcon)
                 && tooltip.pid != frontmostPID
-                && tooltip.frame.minY <= menuBarTooltipMaxTop
+                && tooltip.frame.minY <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom)
         }
     }
 
