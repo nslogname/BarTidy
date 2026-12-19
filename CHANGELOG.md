@@ -2,6 +2,29 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.4] - 2026-12-19
+
+### Added
+- **macOS 27 hosted menu bar support (`HostedMenuBarReader`, `MenuBarAgentLayout`)**: On macOS 27, status items are drawn by MenuBarAgent in one bar window. BarTidy now reads the visible items through Accessibility, gives folded items stable synthetic IDs, and reads and writes item order in the MenuBarAgent position preferences.
+- **Menu bar spacing presets**: Settings → General → "Menu bar icon spacing" offers System default / Comfortable / Compact / Tight. Applying a preset writes `NSStatusItemSpacing` and `NSStatusItemSelectionPadding` and reads them back to verify. Apps that own menu bar items are relaunched only after confirmation, through a graceful quit (never a force quit).
+- **Single-instance guard (`SingleInstance`)**: A second launch hands off to the running instance, which opens its Settings window, and then exits. `scripts/install-local.sh` waits for the old process to exit before launching the new one.
+- **Stray tooltip sweeper (`StrayTooltipSweeper`)**: Dismisses AppKit tooltip windows that appear under the wrong item (for example, a folded app's tooltip shown near the `•••` toggle).
+- **Developer ID packaging (`scripts/notarize.sh`)**: Builds, signs, notarizes, staples and verifies a Universal DMG.
+
+### Changed
+- **Popup Bar controls**: Removed the 👁 and ↔ buttons. The Popup Bar now shows only the hidden section.
+- **Toggle icon while Popup Bar is open**: The `•••` toggle shows the hollow `○○○` icon while the Popup Bar is open.
+- **Spacing notice in Layout Manager**: Shown when the spacing is cramped and icons are captured.
+- **Universal build**: `build-app.sh --universal` uses a separate SwiftPM scratch path per architecture, since newer SwiftPM writes both slices to the same bin directory.
+- **Developer ID signing**: `build-app.sh` adds the hardened runtime and a secure timestamp for `Developer ID Application` identities, and no longer falls back silently to an unsigned runtime.
+
+### Fixed
+- **Popup Bar showed only some icons**: Folded items were captured as transparent images and cached. Transparent crops are now rejected, the items are rescanned before capture, and blank cached icons are not reused.
+
+### Known Issues
+- The root cause of hover tooltips being misrouted to a folded app's item is not confirmed. The sweeper only dismisses them, within about 0.4 seconds.
+- macOS 14, 15 and 26 behaviour has not been verified on hardware. See the README "macOS Version Differences & Known Issues" section.
+
 ## [0.2.3] - 2026-12-08
 
 ### Added
