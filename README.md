@@ -208,6 +208,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 - **Popup Bar clicks on folded items** expand the zone first, then forward the click. This has not been checked for every app.
 - **Crowded notch screens.** With many icons, some are folded behind `«`, and the Popup Bar lists only the Hidden zone.
 - **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
+- **System item spacing is fixed.** Wi-Fi, Clock, Battery and Control Center keep their spacing on macOS 27. Neither BarTidy nor the global spacing keys change it, and no public API controls it.
 - **Blank previews.** An icon folded since the last scan may show its app icon, or a blank, until it has been shown once.
 
 ### Temporary workarounds
