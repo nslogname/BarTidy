@@ -78,7 +78,12 @@ fi
 
 # Auto-select signing identity
 if [[ -z "${SIGN_IDENTITY:-}" ]]; then
-    if security find-identity -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | grep -q "BarTidy Local Dev"; then
+    # Prefer Developer ID: its designated requirement (team + bundle ID) stays the same across rebuilds,
+    # so Accessibility / Screen Recording grants survive reinstalls.
+    DEVELOPER_ID="$(security find-identity -v -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | awk -F'"' '/Developer ID Application:/ {print $2; exit}')"
+    if [[ -n "$DEVELOPER_ID" ]]; then
+        SIGN_IDENTITY="$DEVELOPER_ID"
+    elif security find-identity -p codesigning "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | grep -q "BarTidy Local Dev"; then
         SIGN_IDENTITY="BarTidy Local Dev"
     else
         SIGN_IDENTITY="-"
