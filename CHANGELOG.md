@@ -2,7 +2,7 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
-## [0.2.4.1] - 2026-12-19
+## [0.2.5] - 2026-12-19
 
 ### Added
 - **Hidden divider removed while expanded (macOS 27)**: On the hosted menu bar, the hidden spacer is removed while the Hidden zone is expanded and recreated when it collapses, so nothing is left to hover or click. The gap before the first Shown item drops from about 33pt to about 11pt. Layout moves still keep the spacer, since they read its position. Disable with `defaults write com.bartidy.app removeHiddenSpacerWhenExpanded -bool NO`.
@@ -11,6 +11,7 @@ All notable changes to **BarTidy** will be documented in this file.
 - **Local builds use Developer ID when available**: `build-app.sh` signs with the `Developer ID Application` identity if one is installed, so Accessibility and Screen Recording grants survive reinstalls. It falls back to `BarTidy Local Dev`, then ad-hoc.
 
 ### Fixed
+- **Update check rejected four-part versions**: The version parser accepted at most three components, so `v0.2.4.1` failed with "Invalid release version tag". The fourth component is now read as a revision. Versions already installed as 0.2.4.1 need a one-time manual update to 0.2.5.
 - **Hover-to-expand did nothing on macOS 27**: The toggle's on-screen rect came from its status window, which reports a stale frame on hosted menu bars. It now uses the button's accessibility frame. The same rect also picks the slot used for padding.
 - **Misrouted tooltips below the bar**: A tooltip of a folded app's icon is dismissed when the cursor is not over that app's icon, including tooltips up to 90pt below the bar. Genuine tooltips are kept while the cursor stays on the icon.
 
