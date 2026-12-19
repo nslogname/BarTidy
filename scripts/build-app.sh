@@ -31,10 +31,14 @@ cd "$ROOT_DIR"
 
 if [[ "$UNIVERSAL" == true ]]; then
     echo "==> Building $APP_NAME ($BUILD_CONFIG, Universal: arm64 + x86_64 via lipo)..."
-    swift build -c "$BUILD_CONFIG" --triple arm64-apple-macosx14.0
-    swift build -c "$BUILD_CONFIG" --triple x86_64-apple-macosx14.0
-    ARM64_BIN="$(swift build -c "$BUILD_CONFIG" --triple arm64-apple-macosx14.0 --show-bin-path)/$APP_NAME"
-    X64_BIN="$(swift build -c "$BUILD_CONFIG" --triple x86_64-apple-macosx14.0 --show-bin-path)/$APP_NAME"
+    # Separate scratch paths: newer SwiftPM puts both slices in the same bin dir otherwise,
+    # and the second build silently overwrites the first.
+    ARM64_SCRATCH="$ROOT_DIR/.build/universal-arm64"
+    X64_SCRATCH="$ROOT_DIR/.build/universal-x86_64"
+    swift build -c "$BUILD_CONFIG" --triple arm64-apple-macosx14.0 --scratch-path "$ARM64_SCRATCH"
+    swift build -c "$BUILD_CONFIG" --triple x86_64-apple-macosx14.0 --scratch-path "$X64_SCRATCH"
+    ARM64_BIN="$(swift build -c "$BUILD_CONFIG" --triple arm64-apple-macosx14.0 --scratch-path "$ARM64_SCRATCH" --show-bin-path)/$APP_NAME"
+    X64_BIN="$(swift build -c "$BUILD_CONFIG" --triple x86_64-apple-macosx14.0 --scratch-path "$X64_SCRATCH" --show-bin-path)/$APP_NAME"
     if [[ ! -x "$ARM64_BIN" || ! -x "$X64_BIN" ]]; then
         echo "Error: missing slice binaries ($ARM64_BIN / $X64_BIN)" >&2
         exit 1
@@ -84,6 +88,9 @@ fi
 echo "==> Signing with identity: $SIGN_IDENTITY..."
 if [[ "$SIGN_IDENTITY" == "-" ]]; then
     codesign --force --deep --sign - "$APP_BUNDLE"
+elif [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+    # Notarization requires the hardened runtime and a secure timestamp.
+    codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 else
     codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP_BUNDLE" 2>/dev/null || \
     codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"

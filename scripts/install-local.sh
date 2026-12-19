@@ -16,10 +16,14 @@ fi
 ./scripts/build-app.sh release
 
 pkill -x BarTidy 2>/dev/null || true
-sleep 0.3
+# Wait for the old copy to exit; BarTidy refuses to start next to a running instance.
+for _ in $(seq 1 50); do
+    pgrep -x BarTidy >/dev/null || break
+    sleep 0.1
+done
 rm -rf /Applications/BarTidy.app
 cp -R "$ROOT_DIR/dist/BarTidy.app" /Applications/BarTidy.app
-open -n /Applications/BarTidy.app
+open /Applications/BarTidy.app
 
 echo "==> Installed and launched /Applications/BarTidy.app"
 codesign -dv -r- /Applications/BarTidy.app 2>&1 | grep -E "Authority=|designated =>" || true
