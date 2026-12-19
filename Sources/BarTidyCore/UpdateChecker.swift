@@ -5,12 +5,15 @@ public struct SemVer: Comparable, Equatable, Hashable, Sendable, CustomStringCon
     public let major: Int
     public let minor: Int
     public let patch: Int
+    /// Optional fourth component (e.g. `0.2.4.1`), used by hotfix releases.
+    public let revision: Int
     public let prerelease: String?
 
-    public init(major: Int, minor: Int, patch: Int, prerelease: String? = nil) {
+    public init(major: Int, minor: Int, patch: Int, revision: Int = 0, prerelease: String? = nil) {
         self.major = major
         self.minor = minor
         self.patch = patch
+        self.revision = revision
         if let prerelease, !prerelease.isEmpty {
             self.prerelease = prerelease
         } else {
@@ -38,17 +41,18 @@ public struct SemVer: Comparable, Equatable, Hashable, Sendable, CustomStringCon
         }
 
         let parts = corePart.split(separator: ".").map(String.init)
-        guard !parts.isEmpty, parts.count <= 3 else { return nil }
+        guard !parts.isEmpty, parts.count <= 4 else { return nil }
         guard let major = Int(parts[0]), major >= 0 else { return nil }
         let minor = parts.count > 1 ? Int(parts[1]) : 0
         let patch = parts.count > 2 ? Int(parts[2]) : 0
-        guard let minor, minor >= 0, let patch, patch >= 0 else { return nil }
+        let revision = parts.count > 3 ? Int(parts[3]) : 0
+        guard let minor, minor >= 0, let patch, patch >= 0, let revision, revision >= 0 else { return nil }
 
-        self.init(major: major, minor: minor, patch: patch, prerelease: prePart)
+        self.init(major: major, minor: minor, patch: patch, revision: revision, prerelease: prePart)
     }
 
     public var description: String {
-        let base = "\(major).\(minor).\(patch)"
+        let base = revision > 0 ? "\(major).\(minor).\(patch).\(revision)" : "\(major).\(minor).\(patch)"
         if let prerelease {
             return "\(base)-\(prerelease)"
         }
@@ -59,6 +63,7 @@ public struct SemVer: Comparable, Equatable, Hashable, Sendable, CustomStringCon
         if lhs.major != rhs.major { return lhs.major < rhs.major }
         if lhs.minor != rhs.minor { return lhs.minor < rhs.minor }
         if lhs.patch != rhs.patch { return lhs.patch < rhs.patch }
+        if lhs.revision != rhs.revision { return lhs.revision < rhs.revision }
 
         switch (lhs.prerelease, rhs.prerelease) {
         case (nil, nil):

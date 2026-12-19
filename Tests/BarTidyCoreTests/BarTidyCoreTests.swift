@@ -389,6 +389,9 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertGreaterThan(SemVer("0.2.0")!, SemVer("0.1.9")!)
         XCTAssertGreaterThan(SemVer("1.0.0")!, SemVer("1.0.0-beta.1")!)
         XCTAssertNil(SemVer("invalid"))
+        XCTAssertGreaterThan(SemVer("v0.2.4.1")!, SemVer("0.2.4")!)
+        XCTAssertEqual(SemVer("0.2.4.1")!.description, "0.2.4.1")
+        XCTAssertNil(SemVer("0.2.4.1.1"))
 
         let payload = """
         {

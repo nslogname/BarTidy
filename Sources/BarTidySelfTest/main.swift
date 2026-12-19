@@ -323,6 +323,10 @@ do {
     check(SemVer("v0.1.1")! > SemVer("0.1.0")!, "SemVer detects patch bump (v0.1.1 > 0.1.0)")
     check(SemVer("0.2.0")! > SemVer("0.1.9")!, "SemVer detects minor bump (0.2.0 > 0.1.9)")
     check(SemVer("1.0.0")! > SemVer("1.0.0-beta.1")!, "SemVer ranks stable release higher than prerelease")
+    check(SemVer("v0.2.4.1") != nil && SemVer("0.2.4.1")! > SemVer("0.2.4")!, "SemVer accepts a four-part hotfix tag (v0.2.4.1 > 0.2.4)")
+    check(SemVer("0.2.4.1")!.description == "0.2.4.1", "SemVer keeps the fourth component in its description")
+    check(SemVer("0.2.4.2")! > SemVer("0.2.4.1")! && SemVer("0.2.5")! > SemVer("0.2.4.9")!, "SemVer orders the fourth component after patch")
+    check(SemVer("0.2.4.1.1") == nil, "SemVer rejects more than four components")
     check(SemVer("not-a-version") == nil, "SemVer rejects invalid version strings")
 
     let sampleJSON = """
