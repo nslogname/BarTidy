@@ -42,14 +42,53 @@ jobs:
           swift run BarTidySelfTest
           swift test
 
-      - name: Build Universal .app & Installer .dmg
+      - name: Import Developer ID certificate into a temporary keychain
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+          KEYCHAIN_PASSWORD="$(openssl rand -hex 16)"
+          echo "::add-mask::$KEYCHAIN_PASSWORD"
+          CERT_PATH="$RUNNER_TEMP/developer-id.p12"
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$CERT_PATH"
+
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+          security import "$CERT_PATH" -k "$KEYCHAIN" -P "$MACOS_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+          security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | sed 's/"//g')
+          rm -f "$CERT_PATH"
+
+          IDENTITY="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+          if [[ -z "$IDENTITY" ]]; then
+            echo "Error: no Developer ID Application identity found in the imported certificate" >&2
+            exit 1
+          fi
+          echo "SIGN_IDENTITY=$IDENTITY" >> "$GITHUB_ENV"
+          echo "KEYCHAIN_PATH=$KEYCHAIN" >> "$GITHUB_ENV"
+
+      - name: Store notarization credentials
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          xcrun notarytool store-credentials "BarTidy-notary" \
+            --apple-id "$APPLE_ID" \
+            --team-id "$APPLE_TEAM_ID" \
+            --password "$APPLE_APP_PASSWORD" \
+            --keychain "$KEYCHAIN_PATH"
+
+      - name: Build, sign, notarize & package Universal DMG
         env:
           APP_VERSION: ${{ steps.meta.outputs.version }}
           APP_BUILD: ${{ github.run_number }}
-          SIGN_IDENTITY: "-"
         run: |
-          chmod +x scripts/build-app.sh scripts/build-dmg.sh
-          ./scripts/build-dmg.sh --universal
+          chmod +x scripts/*.sh
+          ./scripts/notarize.sh
 
       - name: Verify mounted DMG contents
         run: |
@@ -89,10 +128,7 @@ jobs:
           ### Installation
           1. Download \`BarTidy-${VERSION}-macos-universal.dmg\` below.
           2. Open the DMG and drag **BarTidy.app** into **Applications**.
-          3. On first launch (ad-hoc signed community build), right-click **BarTidy.app → Open**, or run:
-             \`\`\`bash
-             xattr -cr /Applications/BarTidy.app
-             \`\`\`
+          3. The app is signed with Developer ID and notarized by Apple, so it opens without extra steps.
 
           ### Checksum (SHA-256)
           \`\`\`
@@ -136,4 +172,11 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "chore: bump bartidy to v${VERSION}"
             git push origin main
+          fi
+
+      - name: Remove temporary keychain
+        if: always()
+        run: |
+          if [[ -n "${KEYCHAIN_PATH:-}" && -f "$KEYCHAIN_PATH" ]]; then
+            security delete-keychain "$KEYCHAIN_PATH" || true
           fi
