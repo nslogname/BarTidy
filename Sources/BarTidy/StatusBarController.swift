@@ -12,6 +12,10 @@ import BarTidyCore
 public final class StatusBarController: NSObject {
     public static let collapsedSpacerLength: CGFloat = 5_000
     public static let expandedSpacerLength: CGFloat = 6
+    /// macOS 27 only: remove the hidden spacer while expanded. Set `removeHiddenSpacerWhenExpanded` to NO to disable.
+    static let removesHiddenSpacerWhenExpanded: Bool = {
+        UserDefaults.standard.object(forKey: "removeHiddenSpacerWhenExpanded") as? Bool ?? true
+    }()
     public static let movingAnchorSpacerLength: CGFloat = 12
     /// Toggle content width: the ~17pt dot row keeps ~2.4pt per side, matching system items like Wi-Fi.
     /// macOS adds the system status item spacing on top of this, just as for every other item.
@@ -147,7 +151,15 @@ public final class StatusBarController: NSObject {
         return ids
     }
 
+    /// The toggle's on-screen rect in CG coordinates. The status window's frame can be stale on macOS 27
+    /// (hosted items), so the button's accessibility frame is preferred; it matches the item's real slot.
     public func toggleScreenFrameCG() -> CGRect? {
+        if let button = toggleItem?.button {
+            let axFrame = button.accessibilityFrame()
+            if axFrame.width > 0 && axFrame.height > 0 {
+                return appKitToCGRect(axFrame)
+            }
+        }
         guard let window = toggleItem?.button?.window else { return nil }
         return appKitToCGRect(window.frame)
     }
@@ -237,6 +249,11 @@ public final class StatusBarController: NSObject {
 
         let openLen = isMovingAnchorActive ? Self.movingAnchorSpacerLength : Self.expandedSpacerLength
 
+        // macOS 27 only: remove the hidden spacer while expanded instead of shrinking it.
+        if Self.removesHiddenSpacerWhenExpanded, isHostedMenuBar() {
+            syncHiddenSpacerPresence()
+        }
+
         // Hidden spacer: 0pt seamless invisible divider when expanded, 5000pt barrier when collapsed.
         if let hiddenBtn = hiddenSpacerItem?.button {
             hiddenSpacerItem.length = isHiddenExpanded ? openLen : collapsedLength(for: hiddenSpacerItem)
@@ -248,6 +265,24 @@ public final class StatusBarController: NSObject {
             alwaysSpacer.length = isAlwaysHiddenExpanded ? openLen : collapsedLength(for: alwaysSpacer)
             alwaysBtn.title = ""
         }
+    }
+
+    /// macOS 27: the hidden spacer is removed only for a user expansion. Layout moves need it present
+    /// (they expand temporarily with `forMovingAnchor` and read its frame), so it is kept there.
+    private func syncHiddenSpacerPresence() {
+        if isHiddenExpanded && !isMovingAnchorActive {
+            if let spacer = hiddenSpacerItem {
+                statusBar.removeStatusItem(spacer)
+                hiddenSpacerItem = nil
+            }
+            return
+        }
+        guard hiddenSpacerItem == nil else { return }
+        let spacer = statusBar.statusItem(withLength: Self.collapsedSpacerLength)
+        spacer.autosaveName = Self.hiddenSpacerAutosaveName
+        spacer.button?.appearsDisabled = true
+        spacer.button?.title = ""
+        hiddenSpacerItem = spacer
     }
 
     /// macOS 27 lays out status items in MenuBarAgent and drops any item whose slot (length plus the system
