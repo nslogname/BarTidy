@@ -1,10 +1,10 @@
 <div align="center">
 
-<img src="docs/images/app-icon.png" width="112" height="112" alt="BarTidy 图标" />
+<img src="docs/images/app-icon.png" width="112" height="112" alt="BarTidy 应用图标" />
 
 # BarTidy
 
-**开源、轻量的纯 Swift macOS 菜单栏管理工具 —— 内置防丢图标自愈 Watchdog，彻底告别应用重启后图标消失。**
+**纯 Swift 编写的轻量开源 macOS 菜单栏管理工具。图标会一直待在你指定的区域，即使应用退出后重新启动也一样。**
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -21,196 +21,316 @@
 <table>
   <tr>
     <td width="25%" valign="top">
-      <h3>🎯 三区清爽管理</h3>
-      支持 <b>始终显示</b>、<b>折叠隐藏</b>、<b>始终隐藏</b> 三大分区，采用 <code>•••</code> ↔ <code>○○○</code> 状态图标与清爽 <code>6pt</code> 呼吸留白。
+      <h3>🎯 三区管理</h3>
+      把图标分到 <b>常显</b>、<b>隐藏</b>、<b>始终隐藏</b> 三个区域，用 <code>•••</code> / <code>○○○</code> 按钮切换展开与收起。
     </td>
     <td width="25%" valign="top">
-      <h3>🩺 防丢图标自愈</h3>
-      专治「后台 App 退出重开后图标失踪，必须重启菜单栏工具才恢复」的顽疾，自动捞回被困离屏图标。
+      <h3>🩺 自动修复</h3>
+      应用重新启动后，图标如果落到屏幕外，BarTidy 会把它移回你设定的区域。
     </td>
     <td width="25%" valign="top">
-      <h3>✨ 草稿编辑 0 闪烁</h3>
-      三条仿真菜单栏实时弹簧跟手排序，拖动全程不闪屏；点击 <b>确定应用</b> 通过 LCS 最小差分一次同步。
+      <h3>✨ 布局管理器</h3>
+      用真实菜单栏的实时截图拖动排列，点一次 <b>应用</b> 即可提交，只执行必要的移动。
     </td>
     <td width="25%" valign="top">
-      <h3>🌍 纯 Swift · 5 种语言</h3>
-      仅 ~1.5 MB Universal 通用包，零遥测，内置 <b>简中 / 繁中 / EN / 日本語 / 한국어</b> 实时秒切。
+      <h3>🧭 适配多个系统 · 5 种语言</h3>
+      macOS 14/15、26、27 各有独立的处理路径。支持 简体中文 / 繁體中文 / English / 日本語 / 한국어，可即时切换。
     </td>
   </tr>
 </table>
+
+> **兼容性概览：** 作者目前只在 **macOS 27.3** 上做过真机测试。macOS 14/15 和 26 的处理路径已经实现，但尚未在真机上验证。详见 [不同 macOS 版本的处理方式与已知问题](#不同-macos-版本的处理方式与已知问题)。
 
 ---
 
 ## 效果预览
 
-### 两种原生展开模式
+### 两种展开方式
 
 <p align="center">
-  <img src="docs/images/reveal-modes.png" alt="BarTidy 折叠态、原地展开态与二级毛玻璃悬浮条预览" width="100%" />
+  <img src="docs/images/reveal-modes.png" alt="BarTidy 收起、原地展开和 Popup Bar 三种状态" width="100%" />
   <br />
-  <sub><b>上：</b>清爽折叠态（实心 <code>•••</code>）。<b>中：</b>无缝原地展开（空心 <code>○○○</code> + <code>6pt</code> 透明留白）。<b>下：</b>苹果原生连续曲率圆角（Squircle）二级悬浮条，专为刘海屏优化。</sub>
+  <sub><b>上：</b>收起状态，显示 <code>•••</code> 按钮。<b>中：</b>原地展开，按钮变为 <code>○○○</code>。<b>下：</b>Popup Bar，一个悬浮面板，适合刘海屏。</sub>
 </p>
 
-### 草稿布局管理（真实菜单栏图标 1:1 抓取）
+### 布局管理器（实时截取真实菜单栏图标）
 
 <p align="center">
-  <img src="docs/images/layout-manager.png" alt="BarTidy 三栏可视化布局管理界面" width="100%" />
+  <img src="docs/images/layout-manager.png" alt="BarTidy 布局管理器与截取的菜单栏图标" width="100%" />
   <br />
-  <sub>基于 <code>ScreenCaptureKit</code> 1:1 原比例呈现真实菜单栏图标，拖动排布全程 0 闪烁、0 上下跳动，排好后点击右下角「确定应用」一次性生效。</sub>
+  <sub>预览图来自真实菜单栏。在编辑器里的排列只是草稿，点击 <b>应用</b> 之前不会改动真实菜单栏。</sub>
 </p>
 
 ---
 
 ## 为什么做 BarTidy？
 
-许多 macOS 菜单栏管理工具都有一个非常令人头疼的问题：
+很多菜单栏管理工具都有同一个问题：
 
-> **某个常驻菜单栏的 App 退出再重新打开后，新图标落在了超宽隐藏隔板左侧（被挤到屏幕之外）并彻底消失——只能把菜单栏工具退出再重开一次，图标才会回来。**
+> **后台应用退出后重新启动，它的新图标可能出现在已收起隔板的另一侧，被推到屏幕外。图标看起来消失了，直到重启管理工具才会回来。**
 
-BarTidy 针对这一核心痛点设计了完整的自愈闭环：
+BarTidy 会监测这种情况并自动纠正：
 
 ```mermaid
 flowchart LR
-    A["应用退出"] --> B["Watchdog 清理旧 CGWindowID<br/>并立即清空退避计数"]
-    B --> C["应用重新启动<br/>（分配新 CGWindowID）"]
-    C --> D["MenuBarScanner 以 .optionAll 扫描<br/>（连离屏的 layer-25 图标也看得见）"]
-    D --> E{"期望始终显示<br/>却被困在屏幕外？"}
-    E -- "是" --> F["rescueOnly 自动临时展开隔板<br/>将新图标捞回常显区"]
-    E -- "否（本就在折叠/隐藏区）" --> G["静默不干预<br/>（0 闪烁、绝不抢鼠标）"]
-    F --> H["平滑恢复折叠状态"]
+    A["应用退出"] --> B["守护进程忘掉旧的窗口 ID<br/>并重置重试退避"]
+    B --> C["应用重新启动<br/>（新的窗口 ID）"]
+    C --> D["MenuBarScanner 读取全部图标，包括屏幕外的"]
+    D --> E{"应该在常显区，<br/>却被困在屏幕外？"}
+    E -- "是" --> F["短暂展开隔板，把图标移回来"]
+    E -- "否（隐藏 / 始终隐藏）" --> G["不做任何改动"]
+    F --> H["重新收起"]
 ```
 
-### 核心工程保障
-- **稳定跨重启身份键**：用 `(bundleIdentifier, itemIndex, hintTitle)` 追踪图标归属，不绑死易变的 `CGWindowID` 或 PID。
-- **静默 `rescueOnly` 后台模式**：平时零轮询干预；应用启动触发的自愈只抢救掉到屏幕外的「始终显示」图标，绝不打扰折叠区与始终隐藏区。
-- **双重熔断保护**：隔板过渡帧不一致或瞬态批量错位时直接熔断跳过，绝不劫持用户鼠标。
-- **永不永久拉黑**：移动失败仅做有限指数退避（`1s → 2s → 4s → 8s → 30s`），应用重启即刻归零重试。
-- **退出零残留**：应用退出前在 `applicationWillTerminate` 中自动将全部哨兵隔板归零，立即释放所有图标。
+### 主要保障
+
+- **稳定的身份识别。** 图标按 Bundle ID、序号和标题提示来识别，而不是易变的 `CGWindowID` 或进程 PID。
+- **后台修复只移动应该常显的图标。** 收起状态下，隐藏区和始终隐藏区的图标不会被碰。
+- **熔断保护。** 不一致的窗口坐标会被拒绝，失控的批量移动会被中止，鼠标不会被劫持。
+- **有限次重试。** 移动失败时按 `1s → 2s → 4s → 8s → 30s` 退避，所属应用重新启动后立即重置。
+- **干净退出。** 退出时把所有隔板重置为 `0pt`，图标全部恢复可见。
+- **同一时间只运行一个副本。** 再次启动时会把已运行的副本调到前台，打开它的设置窗口，而不是再开一个。
 
 ---
 
-## 常用交互与快捷键
+## 常用操作
 
-| 操作 | 效果 |
+| 操作 | 行为 |
 |---|---|
-| **左键点击 `•••`** | 展开 / 折叠「折叠隐藏」区（原地展开或弹出二级悬浮条） |
-| **`Option` + 左键点击 `•••`** | 展开**全部**图标（含「始终隐藏」区） |
-| **右键点击 `•••`** | 极简三项菜单：**一键自愈**（`⌘R`）、**打开布局与设置**（`⌘,`）、**退出 BarTidy**（`⌘Q`） |
-| **按住 `⌘` 拖拽 `•••`** | 将 BarTidy 主图标自由摆放在常显区任意位置（例如放在 Wi-Fi 左侧） |
-| **布局管理中拖拽图标** | 实时弹簧跟手让位排序，无闪烁无跳动；排好后点右下角 **「确定应用」** 批量同步 |
-| **右键布局管理中的图标** | 向左/向右微调一位，或直接移至始终显示 / 折叠隐藏 / 始终隐藏 |
-| **点击二级悬浮条图标** | 12ms 后台隐身光标无感点击转发（支持左键、右键、`Option`+左键） |
+| **左键点击 `•••`** | 展开或收起「隐藏」区（原地展开，或在 Popup Bar 中显示，取决于展开方式设置）。展开时按钮变为 `○○○`。 |
+| **`Option` + 左键点击 `•••`** | 同时展开 **始终隐藏** 区。 |
+| **右键点击 `•••`** | 菜单：**自动修复**（`⌘R`）、**检查更新**（`⌘U`）、**设置**（`⌘,`）、**退出**（`⌘Q`）。 |
+| **`⌘` + 拖动 `•••`** | 把 BarTidy 自己的图标拖到常显区的任意位置，由 macOS 完成拖动。 |
+| **布局管理器中拖动** | 调整图标顺序。点击 **应用** 之前，真实菜单栏不会变化。 |
+| **布局管理器中右键图标** | 左右微调一格，或移到 常显 / 隐藏 / 始终隐藏。时钟、控制中心等系统图标位置固定。 |
+| **点击 Popup Bar 中的图标** | 把点击转发给真实的菜单栏图标。右键菜单提供左键、右键和 `Option`+左键三种点击。 |
 
 ---
 
-## 多语言即时切换
+## 设置
 
-在 **「通用设置 → 界面语言」** 中随时切换，无需重启瞬间全局生效：
+| 标签页 | 分区 | 选项 |
+|---|---|---|
+| **布局管理** | — | 实时预览下编辑各区图标，然后点击 **应用**。间距过紧时会出现提示。 |
+| **通用设置** | 展开与展示方式 | 语言 · 展开方式（原生菜单栏展开 / 二级悬浮条）· 图标显示方式（菜单栏截图 / 始终使用 App 图标）· 启用第三区（始终隐藏）· 鼠标悬停自动展开 · 自动收起延迟 · Popup Bar 点击后自动收起 |
+| | 防丢图标自愈策略 | 应用重新启动后修复屏幕外的图标 · 新应用的默认区域 |
+| | 系统集成 | 登录时启动 · 菜单栏图标间距（系统默认 / 适中 / 紧凑 / 极紧凑） |
+| | 软件更新 | 启动时检查更新 |
+| **权限与自愈** | — | 辅助功能与屏幕录制的授权状态，以及事件日志（信息、已修复、警告、错误） |
 
-- **跟随系统**（自动识别 macOS 首选语言）
+---
+
+## 支持的语言
+
+在 **通用设置 → 展开与展示方式 → 语言** 中切换，立即生效。
+
+- **跟随系统**
+- **English**
 - **简体中文**
 - **繁體中文**
-- **English**
 - **日本語**
 - **한국어**
 
-全部 **97 个界面词条 × 5 种语言（485 条翻译）** 均纳入自动化自测，每次 CI 自动校验零漏译。
+每个本地化词条都必须在五种语言中都有译文。缺少译文时自测会失败，而 CI 每次构建都会运行自测。
 
 ---
 
-## 安装方式
+## 安装
 
-### 方式一：Homebrew 一键安装（推荐）
+### 方式一：Homebrew Cask（推荐）
 
 ```bash
 brew install --cask --no-quarantine nslogname/tap/bartidy
 ```
 
-后续升级或卸载：
+之后升级或卸载：
 
 ```bash
 brew upgrade --cask bartidy
 brew uninstall --cask bartidy
 ```
 
-### 方式二：直接下载 DMG 安装包
+### 方式二：安装包 DMG
 
-1. 前往 [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest) 下载最新的 `BarTidy-*-macos-universal.dmg`（同时支持 Apple Silicon 与 Intel Mac）。
-2. 双击打开 `.dmg`，将 **BarTidy.app** 拖入 **Applications（应用程序）**。
-3. 首次启动提示说明：开源社区版本默认使用 ad-hoc 签名（未经付费 Apple Developer ID 公证），首次打开若提示“无法验证开发者”，右键点击 **BarTidy.app → 打开**，或在终端执行一次：
-   ```bash
-   xattr -cr /Applications/BarTidy.app
-   ```
+1. 从 [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest) 下载 `BarTidy-*-macos-universal.dmg`（同时支持 **Apple 芯片和 Intel**）。
+2. 打开 DMG，把 **BarTidy.app** 拖进 **应用程序**。
+3. 启动 **BarTidy**。
+   - *Gatekeeper 提示：* 社区版使用 ad-hoc 签名，没有经过付费开发者账号的公证。如果 macOS 拒绝打开，请右键 **BarTidy.app → 打开**，或在终端运行：
+     ```bash
+     xattr -cr /Applications/BarTidy.app
+     ```
 
 ### 方式三：从源码编译
 
-仅需 **macOS 14.0+** 与 **Apple Command Line Tools**（无需安装完整 Xcode）：
+需要 **macOS 14.0+** 和 **Apple Command Line Tools**。只有 XCTest 需要完整的 Xcode。
 
 ```bash
 git clone https://github.com/nslogname/BarTidy.git
 cd BarTidy
 
-# 运行零依赖核心自测（23 项检查，纯 Command Line Tools 即可跑）
+# 自测（仅需 Command Line Tools）
 swift run BarTidySelfTest
 
-# 若已安装完整 Xcode，也可运行 XCTest 套件
+# XCTest 测试套件（需要 Xcode）
 swift test
 
-# 编译本地 .app 包
+# Release 版 .app -> dist/BarTidy.app
 ./scripts/build-app.sh release
 
-# 打包 Universal 通用安装 DMG（arm64 + x86_64）及 SHA256SUMS.txt
+# 通用安装包 DMG（arm64 + x86_64）+ SHA256SUMS.txt
 ./scripts/build-dmg.sh --universal
+
+# 本机安装：Release 构建，替换 /Applications/BarTidy.app，并重新启动
+./scripts/install-local.sh
 ```
 
-> **本地开发者防掉权限贴士**：macOS 会按 ad-hoc 签名的二进制哈希绑定辅助功能权限。可在「钥匙串访问」创建一个本地自签名代码签名证书（如命名为 `BarTidy Local Dev`），`scripts/build-app.sh` 会自动识别并用其签名，以后无论怎么改代码重编都不会再掉授权。
+> **开发者提示（重新编译后保留辅助功能授权）：** macOS 把 ad-hoc 签名应用的辅助功能授权绑定到二进制文件的哈希值上，所以每次重新编译都会失效。可以在「钥匙串访问」里创建一个名为 `BarTidy Local Dev` 的自签名代码签名证书。`scripts/build-app.sh` 检测到它后会用它签名，授权因此得以保留。
+
+---
+
+## 不同 macOS 版本的处理方式与已知问题
+
+BarTidy 运行时根据 macOS 版本选择处理路径。下表列出各路径及其验证状态。
+
+| macOS | 如何读取菜单栏图标 | 如何截取图标预览 | 真机验证 |
+|---|---|---|---|
+| **14 / 15** | 每个图标一个窗口（`CGWindowList`），归属于创建它的应用。移动时使用模拟的 `⌘` + 拖动 | ScreenCaptureKit，逐个图标窗口截取 | **否** |
+| **26** | 所有图标窗口都归控制中心所有。BarTidy 通过窗口位置与辅助功能中的图标进行匹配，找出真正的所属应用，因此**需要辅助功能权限**。无法匹配归属的图标会被跳过 | 逐个图标窗口截取 | **否** |
+| **27** | MenuBarAgent 把所有图标画在同一个菜单栏窗口中。通过辅助功能读取（`AXExtrasMenuBar`），折叠的图标会分配稳定的合成 ID。移动通过 MenuBarAgent 保存的位置表（`TrailingItemPreferredPositions`）完成 | 对菜单栏窗口截取一次，再按图标裁剪 | **是（27.3）** |
+
+**图标间距预设**写入全局的 `NSStatusItemSpacing` 和 `NSStatusItemSelectionPadding` 两个键。每个应用只在启动时读取这两个值，所以应用需要重新启动后改动才会显示。设置中可以在确认后替你重启这些应用。在 macOS 27 上，系统图标（Wi-Fi、时钟、控制中心、专注模式）的间距是固定的，不会受这两个键影响。
+
+### 已知问题（macOS 27）
+
+- **错位的提示框。** BarTidy 运行时，鼠标停在 `«` 或 `•••` 附近，可能弹出另一个应用的折叠图标提示框（实测是 JetBrains Toolbox）。该应用收不到鼠标离开事件，提示框会一直挂着。根因尚未找到。BarTidy 会自动关闭这类提示框，通常在 0.4–4 秒内。
+- **实时活动胶囊。** 系统的「无障碍服务」指示器始终可见，无法折叠。
+- **Popup Bar 中没有「始终隐藏」区。** 始终隐藏的图标可以用 `Option` + 点击 `•••` 展开，或在布局管理器中管理。
+- **Popup Bar 点击折叠图标。** 会先展开对应区域，再转发点击。尚未对每个应用都做过验证。
+- **刘海屏图标拥挤。** 图标很多时，部分图标会被折叠到 `«` 后面，Popup Bar 只列出「隐藏」区的图标。
+- **间距过紧**（低于 8pt）时，截取的预览会带上相邻图标的边缘。
+- **预览空白。** 上次扫描后才被折叠的图标，在显示过一次之前，可能显示 App 图标或空白。
+
+### 临时补救措施
+
+- **错位的提示框：** 把鼠标移开，等几秒。不要点击它。
+- **预览空白或被裁切：** 先把菜单栏展开一次（点击 `«` 或 Popup Bar）。或者在 **设置 → 通用设置 → 图标显示方式 → 始终使用 App 图标**。
+- **间距不对：** 选择 **系统默认**，然后重启相关应用，或注销后重新登录。
+- **Popup Bar 点击没有反应：** 先用 `«` 展开，再直接点击菜单栏里的图标。
+- **刘海屏拥挤：** 在布局管理器中把不常用的图标移到「隐藏」区，或退出部分菜单栏应用。
+- **出现两个 BarTidy 窗口或图标：** 退出所有副本，然后只打开一次 BarTidy。新版本已防止重复启动。
+
+---
+
+## 项目结构
+
+```
+BarTidy
+├── Sources/BarTidyCore/                 # 纯逻辑与系统接口封装（可测试）
+│   ├── Models.swift                     # 分区、图标身份、向后兼容的偏好设置
+│   ├── Localization.swift               # 五种语言的译文表
+│   ├── SectionClassifier.swift          # 根据隔板位置判断分区；Cmd+拖动的目标位置
+│   ├── LayoutDiffPlanner.swift          # LCS 差异算法：批量应用时移动次数最少
+│   ├── ReconcilerEngine.swift           # 守护进程状态机、退避与熔断
+│   ├── MenuBarScanner.swift             # 读取 macOS 14/15、26、27 的状态栏图标
+│   ├── HostedMenuBarReader.swift        # macOS 27：通过辅助功能读取托管菜单栏
+│   ├── MenuBarAgentLayout.swift         # macOS 27：保存位置的规划与分区锚点
+│   ├── MenuBarSpacing.swift             # 图标间距预设及其全局键
+│   ├── StrayTooltipSweeper.swift        # 关闭错位的提示框（macOS 27）
+│   ├── IconMover.swift                  # Cmd+拖动移动（macOS 14/15/26）
+│   ├── IconCaptureEngine.swift          # 图标预览、磁盘缓存、App 图标回退
+│   ├── ClickForwarder.swift             # Popup Bar 点击转发
+│   ├── CursorGuard.swift                # 模拟输入前后隐藏并恢复光标
+│   ├── CGSBridge.swift                  # CoreGraphics Services 的 dlsym 封装
+│   ├── PermissionManager.swift          # 辅助功能与屏幕录制的授权状态
+│   ├── PreferencesStore.swift           # 读写 preferences.json
+│   ├── UpdateChecker.swift              # 通过 GitHub Releases 检查更新
+│   └── ReleaseNotesParser.swift         # 为更新窗口渲染发行说明
+├── Sources/BarTidy/                     # AppKit 与 SwiftUI 外壳
+│   ├── AppDelegate.swift                # 启动、重新打开与退出
+│   ├── SingleInstance.swift             # 把第二次启动转交给已运行的副本
+│   ├── StatusBarController.swift        # 切换按钮与隔板状态项
+│   ├── WatchdogCoordinator.swift        # 应用启动、退出与显示器变化的监听
+│   ├── AppState.swift                   # 唯一的数据源，以及「应用」流程
+│   ├── LayoutManagerView.swift          # 带实时预览的布局编辑器
+│   ├── PopupBarPanel.swift              # Popup Bar 面板
+│   ├── SettingsView.swift               # 设置窗口
+│   ├── MenuBarAppRelauncher.swift       # 间距改动后重新启动菜单栏应用
+│   └── UpdateWindow.swift               # 更新窗口
+├── Sources/BarTidySelfTest/main.swift   # 自测程序（仅需 Command Line Tools）
+└── Tests/BarTidyCoreTests/              # XCTest 测试套件
+```
+
+修复分区判断、修复逻辑或移动规划的 Bug 时，需要在 **自测程序** 和 **XCTest** 两处都添加回归用例。
 
 ---
 
 ## 权限与隐私
 
-BarTidy **零统计遥测、不收集任何使用数据**，所有功能均在本地运行。唯一的联网行为是向 GitHub 查询新版本（`api.github.com` 的 Releases 接口），默认在启动时检查，可在设置中关闭「启动时自动检查更新」：
+BarTidy **不收集任何遥测数据**。它唯一的网络请求是启动时对 GitHub Releases 的更新检查，可以在 **设置 → 通用设置 → 软件更新** 中关闭。
 
-- **辅助功能（Accessibility）**：仅用于在点击「确定应用」时模拟 `⌘+拖拽` 同步菜单栏、转发二级悬浮条点击，以及应用重启后自动捞回离屏图标。
-- **屏幕录制（Screen Recording，可选）**：仅用于通过 `ScreenCaptureKit` 截取菜单栏真实图标缩略图；未授权时自动优雅降级显示应用图标和系统符号。
+- **辅助功能**（移动图标、Popup Bar 点击、以及在 macOS 26、27 上读取图标时需要）：用于模拟 `⌘` + 拖动和点击、读取菜单栏布局，以及修复屏幕外的图标。
+- **屏幕录制**（可选）：ScreenCaptureKit 用它截取菜单栏图标的预览。没有这个权限时，BarTidy 改用 App 图标或 SF Symbols。
+
+BarTidy 会写入以下位置：
+
+- `~/Library/Application Support/BarTidy/preferences.json`：设置和分区信息。
+- `~/Library/Caches/BarTidy/MenuBarIcons/`：缓存的图标预览。
+- macOS 27 上，应用布局时会写入 `~/Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist` 中保存的位置。
+- 选择图标间距预设时，会写入全局键 `NSStatusItemSpacing` 和 `NSStatusItemSelectionPadding`。选择 **系统默认** 会删除它们。
 
 ---
 
 ## 常见问题（FAQ）
 
-**可以和 Bartender / Ice / Hidden Bar 同时运行吗？**  
-不建议同时运行。两款菜单栏隔板类工具同时存在会互相抢占菜单栏空间，使用 BarTidy 前请先退出其他同类工具。
+**可以和 Bartender、Ice、Hidden Bar 同时运行吗？**
+不可以。两个基于隔板的工具会争抢菜单栏空间。启动 BarTidy 前请退出其他同类工具。
 
-**为什么系统时钟和控制中心不能拖动？**  
-macOS 系统限制了 `时钟` 和 `控制中心` 不能通过 `⌘+拖拽` 移动位置，BarTidy 会自动将其识别并标记为“系统固定”。
+**为什么系统时钟和控制中心不能拖动？**
+macOS 不允许用 `⌘` + 拖动移动 `时钟` 和 `控制中心`（`BentoBox`）。BarTidy 会把它们标记为「系统固定」。
 
-**如果我在折叠状态下直接退出 BarTidy，隐藏的图标会丢吗？**  
-不会。BarTidy 在退出生命周期中会自动把所有哨兵隔板重置为 `0pt`，所有图标都会立即回到可视区。
+**退出 BarTidy 时，隐藏的图标会丢失吗？**
+不会。退出时 BarTidy 会把所有隔板重置为 `0pt`，图标全部恢复可见。
+
+**为什么 Popup Bar 里没有「始终隐藏」区？**
+Popup Bar 只显示「隐藏」区。要展开「始终隐藏」区，请用 `Option` + 点击 `•••`，或在布局管理器中管理这些图标。
+
+**改了图标间距，为什么没有变化？**
+应用只在启动时读取间距。可以在设置中重启它们，或注销后重新登录。在 macOS 27 上，Wi-Fi、时钟等系统图标的间距仍然固定。
+
+**为什么我的图标显示的是 App 图标，而不是菜单栏里的图形？**
+要么没有授予屏幕录制权限，要么该图标自上次扫描后还没有显示过。授予屏幕录制权限，或先把菜单栏展开一次。
+
+**为什么第二次启动只会打开设置窗口？**
+BarTidy 同一时间只允许运行一个副本。第二次启动会把请求交给第一个副本，由它打开设置窗口。
 
 ---
 
 ## 后续计划（Roadmap）
 
-- [ ] 全局快捷键一键展开/折叠或快速搜索菜单栏图标
-- [x] Homebrew Cask 一键安装支持（`brew install --cask nslogname/tap/bartidy`）
+- [ ] 在真机上验证 macOS 14/15 和 26
+- [ ] 找出 macOS 27 上错位提示框的根因
+- [ ] 支持从 Popup Bar 访问「始终隐藏」区的图标
+- [ ] 全局快捷键一键展开或收起「隐藏」区，或打开快速搜索
+- [x] Homebrew Cask 一键安装（`brew install --cask nslogname/tap/bartidy`）
+- [x] 图标间距预设（开发中，尚未发布）
 
 ---
 
 ## 致谢与灵感来源
 
-BarTidy 的核心交互形态与设计思路——包括「始终显示 / 折叠隐藏 / 始终隐藏」三区模型、实心/空心三点（`•••` / `○○○`）切换图标、二级悬浮条，以及仿真菜单栏拖拽布局管理——均深度借鉴并受启发于优秀的 macOS 菜单栏工具 [**Bartender**](https://www.macbartender.com/)。
+BarTidy 的交互设计和核心思路（三区布局 **常显 / 隐藏 / 始终隐藏**、实心与空心的 `•••` / `○○○` 切换按钮、二级悬浮条，以及模拟拖放的布局编辑器）受到 [**Bartender**](https://www.macbartender.com/) 的启发。
 
-在此向 **Bartender** 的作者与团队致以诚挚的敬意与感谢，感谢他们为 macOS 菜单栏管理树立了极具标杆意义的交互范式。
+感谢 Bartender 的开发者开创了这种菜单栏体验。
 
-- **独立开源实现声明**：BarTidy 是在开源精神下使用纯 Swift 从零独立编写的轻量实现，聚焦于「展示 / 折叠 / 隐藏」三大核心能力及应用重启防丢图标自愈机制；本项目不包含任何 Bartender 的闭源源码、资源或商标，亦与 Bartender / Surtees Studios 无任何隶属或官方关联。
-- 如果你需要更丰富的商业级特性（如触发器、菜单栏样式美化、小组件、多套预设等），非常推荐支持正版 **Bartender**。
+- **独立实现：** BarTidy 使用纯 Swift 从零编写，不包含 Bartender 的任何代码、素材或商标，也不隶属于 Bartender 或 Surtees Studios，也未获得它们的背书。
+- 如果你需要功能完整的商业套件（触发器、样式定制、小组件、预设等），请支持原版 **Bartender**。
 
-感谢 [**LINUX DO**](https://linux.do) 社区佬友们的反馈、建议与支持。
+感谢 [**LINUX DO**](https://linux.do) 社区提供的反馈与支持。
 
 ---
 
 ## 参与贡献与许可
 
-欢迎提交 Issue 或 Pull Request！详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[CHANGELOG.md](CHANGELOG.md) 与 [SECURITY.md](SECURITY.md)。
+欢迎提交 Pull Request、问题反馈和功能建议。详见 [CONTRIBUTING.md](CONTRIBUTING.md)、[CHANGELOG.md](CHANGELOG.md) 和 [SECURITY.md](SECURITY.md)。
 
-本项目基于 [MIT License](LICENSE) 开源。
+基于 [MIT 许可证](LICENSE) 发布。

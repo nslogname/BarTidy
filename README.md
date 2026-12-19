@@ -4,7 +4,7 @@
 
 # BarTidy
 
-**A lightweight, open-source macOS menu bar manager built in pure Swift — with a Self-Healing Watchdog that never loses icons after app restarts.**
+**A lightweight, open-source macOS menu bar manager in pure Swift. It keeps every icon in the zone you chose, including after an app quits and relaunches.**
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -22,149 +22,202 @@
   <tr>
     <td width="25%" valign="top">
       <h3>🎯 3-Zone Control</h3>
-      Organize menu bar items into <b>Shown</b>, <b>Hidden</b>, and <b>Always Hidden</b> with Bartender-style <code>•••</code> / <code>○○○</code> toggle and a clean <code>6pt</code> gap.
+      Sort items into <b>Shown</b>, <b>Hidden</b> and <b>Always Hidden</b>, switched with a <code>•••</code> / <code>○○○</code> toggle.
     </td>
     <td width="25%" valign="top">
-      <h3>🩺 Self-Healing Watchdog</h3>
-      Solves the notorious "app quits & relaunches → icon disappears" bug by rescuing trapped offscreen icons automatically.
+      <h3>🩺 Self-Healing</h3>
+      When an app relaunches and its icon lands offscreen, BarTidy moves it back into the zone you assigned.
     </td>
     <td width="25%" valign="top">
-      <h3>✨ Zero-Flicker Editor</h3>
-      Reorder live with spring animations across 3 simulated strips, then click <b>Apply</b> once using an LCS minimal-diff batch move.
+      <h3>✨ Layout Manager</h3>
+      Rearrange icons with live previews of the real menu bar, then press <b>Apply</b> once. Only the moves that are needed are made.
     </td>
     <td width="25%" valign="top">
-      <h3>🌍 Pure Swift · 5 Languages</h3>
-      ~1.5 MB Universal binary (Apple Silicon + Intel), zero telemetry, instant live switching across <b>EN / 简中 / 繁中 / 日本語 / 한국어</b>.
+      <h3>🧭 Version-Aware · 5 Languages</h3>
+      Separate code paths for macOS 14/15, 26 and 27. EN / 简中 / 繁中 / 日本語 / 한국어, switchable live.
     </td>
   </tr>
 </table>
+
+> **Compatibility at a glance:** the maintainer has tested BarTidy on **macOS 27.3** only. The macOS 14/15 and 26 paths are implemented but not yet verified on hardware. See [macOS Version Differences & Known Issues](#macos-version-differences--known-issues).
 
 ---
 
 ## Visual Preview
 
-### Two Native Reveal Modes
+### Reveal Modes
 
 <p align="center">
-  <img src="docs/images/reveal-modes.png" alt="BarTidy Collapsed, Inline Expanded, and Secondary Popup Bar modes" width="100%" />
+  <img src="docs/images/reveal-modes.png" alt="BarTidy collapsed, inline expanded and Popup Bar reveal modes" width="100%" />
   <br />
-  <sub><b>Top:</b> Clean collapsed menu bar (<code>•••</code>). <b>Middle:</b> Seamless inline expand (<code>○○○</code>) with a subtle <code>6pt</code> gap. <b>Bottom:</b> Apple continuous-corner (Squircle) frosted Popup Bar ideal for MacBook Notch screens.</sub>
+  <sub><b>Top:</b> collapsed menu bar with the <code>•••</code> toggle. <b>Middle:</b> inline expansion, shown as <code>○○○</code>. <b>Bottom:</b> the Popup Bar, a floating panel that suits notch screens.</sub>
 </p>
 
-### Draft Layout Manager (Live Menu Bar Icon Capture)
+### Layout Manager (Live Menu Bar Icon Capture)
 
 <p align="center">
-  <img src="docs/images/layout-manager.png" alt="BarTidy 3-zone visual layout manager with live captured macOS menu bar icons" width="100%" />
+  <img src="docs/images/layout-manager.png" alt="BarTidy Layout Manager with captured menu bar icons" width="100%" />
   <br />
-  <sub>Real 1:1 <code>ScreenCaptureKit</code> icon strips for Shown, Hidden, and Always Hidden. Drag freely without touching the real menu bar until you click <b>Apply</b>.</sub>
+  <sub>Previews are captured from the real menu bar. Rearranging happens in the editor only, until you click <b>Apply</b>.</sub>
 </p>
 
 ---
 
-## Why BarTidy? (The Problem It Solves)
+## Why BarTidy?
 
-Many macOS menu bar managers suffer from an infuriating failure mode:
+Many menu bar managers share one failure mode:
 
-> **When a background app quits and relaunches, its new status item spawns on the left side of the collapsed spacer (pushed off-screen) and silently vanishes — forcing you to quit and reopen the menu bar manager just to get the icon back.**
+> **When a background app quits and relaunches, its new status item can appear on the far side of the collapsed spacer, pushed offscreen. The icon seems to vanish until you restart the manager.**
 
-BarTidy was built from the ground up to eliminate this permanently:
+BarTidy watches for this and corrects it:
 
 ```mermaid
 flowchart LR
-    A["App Quits"] --> B["Watchdog clears stale CGWindowID<br/>& resets retry backoff"]
-    B --> C["App Relaunches<br/>(New CGWindowID)"]
-    C --> D["MenuBarScanner scans with .optionAll<br/>(detects offscreen layer-25 windows)"]
-    D --> E{"Expected Shown<br/>yet trapped offscreen?"}
-    E -- "Yes" --> F["rescueOnly Watchdog temporarily<br/>expands spacer & rescues icon to Shown"]
-    E -- "No (Hidden / Always Hidden)" --> G["Zero intervention<br/>(zero flicker, zero cursor hijack)"]
-    F --> H["Restores collapsed state cleanly"]
+    A["App quits"] --> B["Watchdog forgets the old window ID<br/>and resets its retry backoff"]
+    B --> C["App relaunches<br/>(new window ID)"]
+    C --> D["MenuBarScanner reads all items, including offscreen ones"]
+    D --> E{"Should be Shown,<br/>but trapped offscreen?"}
+    E -- "Yes" --> F["Briefly expand the spacer and move the icon back"]
+    E -- "No (Hidden / Always Hidden)" --> G["Nothing is touched"]
+    F --> H["Collapse again"]
 ```
 
-### Key Engineering Safeguards
-- **Stable Identity Keys**: Items are tracked by `(bundleIdentifier, itemIndex, hintTitle)` instead of ephemeral `CGWindowID` or PID.
-- **Passive `rescueOnly` Background Mode**: Never disturbs Hidden or Always Hidden icons while collapsed; only rescues offscreen items that belong in Shown.
-- **Circuit Breakers**: Rejects transient/inconsistent WindowServer frames and aborts runaway mass-moves, so your mouse cursor is never hijacked.
-- **Never Permanently Blacklists**: Failed moves use bounded exponential backoff (`1s → 2s → 4s → 8s → 30s`) and reset immediately on app restart.
-- **Clean Termination**: Resets all sentinel spacers to `0pt` on quit so macOS immediately reveals every icon.
+### Key Safeguards
+
+- **Stable identity.** Items are tracked by bundle ID, index and title hint, not by the ephemeral `CGWindowID` or PID.
+- **Background rescue only moves what should be Shown.** Hidden and Always Hidden items are left alone while collapsed.
+- **Circuit breakers.** Inconsistent window frames are rejected, and runaway mass moves are stopped, so the cursor is not hijacked.
+- **Bounded retries.** Failed moves back off (`1s → 2s → 4s → 8s → 30s`) and reset when the owning app relaunches.
+- **Clean exit.** Quitting resets every spacer to `0pt`, so all icons are visible again.
+- **One copy at a time.** A second launch hands off to the running copy and opens its Settings window instead of starting another.
 
 ---
 
-## Quick Controls & Interactions
+## Quick Controls
 
 | Action | Behavior |
 |---|---|
-| **Left-click `•••`** | Toggle Hidden items (Inline expand or Secondary Popup Bar) |
-| **`Option` + Left-click `•••`** | Reveal **all** items including **Always Hidden** |
-| **Right-click `•••`** | Clean 3-item menu: **Self-Heal** (`⌘R`), **Open Settings** (`⌘,`), **Quit** (`⌘Q`) |
-| **`⌘` + Drag `•••`** | Freely reposition the BarTidy icon anywhere in the Shown zone (e.g. next to Wi-Fi) |
-| **Drag in Layout Manager** | Live spring-animated reordering with zero layout shift; click **Apply** in the footer to commit |
-| **Right-click icon in Layout Manager** | Move left/right one slot or send directly to Shown / Hidden / Always Hidden |
-| **Click in Popup Bar** | 12ms cursor-hidden click forwarding (supports Left-click, Right-click, and `Option`+Click) |
+| **Left-click `•••`** | Show or hide the Hidden zone (inline, or in the Popup Bar, depending on Reveal Mode). The icon becomes `○○○` while it is open. |
+| **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. |
+| **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). |
+| **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
+| **Drag in Layout Manager** | Reorder icons. Nothing changes in the menu bar until you click **Apply**. |
+| **Right-click an icon in Layout Manager** | Nudge it left or right, or send it to Shown / Hidden / Always Hidden. System items such as Clock and Control Center are fixed. |
+| **Click an icon in the Popup Bar** | Forward the click to the real icon. The right-click menu offers left, right and `Option`-click. |
 
 ---
 
-## Supported Languages (Instant Live Switching)
+## Settings
 
-Switch languages anytime under **General → Language** with zero restart required:
+| Tab | Section | Options |
+|---|---|---|
+| **Layout** | — | Edit the zones with live previews, then **Apply**. A notice appears when spacing is tight. |
+| **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Enable Always Hidden Zone · Auto-expand on hover · Auto-collapse delay · Auto-collapse after a Popup Bar click |
+| | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
+| | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
+| | Software Updates | Check for updates on launch |
+| **Permissions** | — | Accessibility and Screen Recording status, plus the event log (info, healed, warning, error) |
 
-- **Follow System** (automatic detection)
+---
+
+## Supported Languages
+
+Switch under **General → Display & Expansion → Language**. The change takes effect immediately.
+
+- **Follow System**
 - **English**
-- **简体中文** (Simplified Chinese)
-- **繁體中文** (Traditional Chinese)
-- **日本語** (Japanese)
-- **한국어** (Korean)
+- **简体中文**
+- **繁體中文**
+- **日本語**
+- **한국어**
 
-All **97 UI localization keys × 5 languages (485 strings)** are verified for 100% completeness on every CI build.
+Every localization key must have a translation in all five languages. The self-test fails otherwise, and CI runs the self-test on every build.
 
 ---
 
 ## Installation
 
-### Option 1: Install via Homebrew Cask (Recommended)
+### Option 1: Homebrew Cask (Recommended)
 
 ```bash
 brew install --cask --no-quarantine nslogname/tap/bartidy
 ```
 
-To upgrade or uninstall later:
+Upgrade or remove later with:
 
 ```bash
 brew upgrade --cask bartidy
 brew uninstall --cask bartidy
 ```
 
-### Option 2: Download Installer DMG
+### Option 2: Installer DMG
 
-1. Download `BarTidy-*-macos-universal.dmg` (**Apple Silicon + Intel**) from [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest).
-2. Double-click the `.dmg` and drag **BarTidy.app** into **Applications**.
+1. Download `BarTidy-*-macos-universal.dmg` (**Apple Silicon and Intel**) from [**GitHub Releases**](https://github.com/nslogname/BarTidy/releases/latest).
+2. Open the DMG and drag **BarTidy.app** into **Applications**.
 3. Launch **BarTidy**.
-   - *First-launch Gatekeeper note*: Community builds are ad-hoc signed rather than notarized with a paid Apple Developer ID. If macOS says the developer cannot be verified, right-click **BarTidy.app → Open**, or run once in Terminal:
+   - *Gatekeeper:* community builds are ad-hoc signed, not notarized with a paid Developer ID. If macOS refuses to open the app, right-click **BarTidy.app → Open**, or run:
      ```bash
      xattr -cr /Applications/BarTidy.app
      ```
 
 ### Option 3: Build from Source
 
-Requires **macOS 14.0+** and **Apple Command Line Tools** (full Xcode is not required):
+Requires **macOS 14.0+** and **Apple Command Line Tools**. Full Xcode is needed only for XCTest.
 
 ```bash
 git clone https://github.com/nslogname/BarTidy.git
 cd BarTidy
 
-# Run zero-dependency self-tests (23 checks, works with Command Line Tools only)
+# Self-tests (works with Command Line Tools only)
 swift run BarTidySelfTest
 
-# Run XCTest suite (requires Xcode)
+# XCTest suite (requires Xcode)
 swift test
 
-# Build native .app bundle
+# Release .app bundle -> dist/BarTidy.app
 ./scripts/build-app.sh release
 
-# Build Universal installer DMG (arm64 + x86_64) + SHA256SUMS.txt
+# Universal installer DMG (arm64 + x86_64) + SHA256SUMS.txt
 ./scripts/build-dmg.sh --universal
+
+# Local install: release build, replace /Applications/BarTidy.app, relaunch
+./scripts/install-local.sh
 ```
 
-> **Developer Tip (Keep TCC Permissions Across Rebuilds)**: macOS ties Accessibility permissions for ad-hoc apps to their binary hash (`cdhash`). Create a local self-signed Code Signing certificate in Keychain Access (e.g. `BarTidy Local Dev`), and `scripts/build-app.sh` will automatically detect and sign with it so permissions persist across every rebuild.
+> **Developer tip (keep Accessibility across rebuilds):** macOS ties the Accessibility grant of an ad-hoc signed app to its binary hash, so every rebuild loses it. Create a self-signed Code Signing certificate named `BarTidy Local Dev` in Keychain Access. `scripts/build-app.sh` detects it and signs with it, so the grant survives rebuilds.
+
+---
+
+## macOS Version Differences & Known Issues
+
+BarTidy chooses its code path at runtime from the macOS version. Each path is listed below with its verification status.
+
+| macOS | How status items are read | How icon previews are captured | Verified on hardware |
+|---|---|---|---|
+| **14 / 15** | One window per status item (`CGWindowList`), owned by the app that created it. Moves use synthesized `⌘`+drag | ScreenCaptureKit, one capture per item window | **No** |
+| **26** | All status item windows belong to Control Center. BarTidy matches each window's position against Accessibility items to find the real owner, so **Accessibility permission is required**. Items whose owner cannot be matched are skipped | One capture per item window | **No** |
+| **27** | MenuBarAgent draws every item in one bar window. Items are read through Accessibility (`AXExtrasMenuBar`), and folded items get stable synthetic IDs. Moves go through MenuBarAgent's saved positions (`TrailingItemPreferredPositions`) | One capture of the bar window, cropped per item | **Yes (27.3)** |
+
+**Icon spacing presets** write the global `NSStatusItemSpacing` and `NSStatusItemSelectionPadding` keys. Each app reads them at launch, so apps must relaunch before the change shows. Settings can relaunch them for you, after a confirmation. On macOS 27, system items (Wi-Fi, Clock, Control Center, Focus) keep fixed spacing and ignore these keys.
+
+### Known issues (macOS 27)
+
+- **Misrouted tooltips.** While BarTidy is running, resting the cursor on `«` or near `•••` can open the tooltip of another app's folded icon (seen with JetBrains Toolbox). That app never receives the mouse-exit event, so the tooltip stays. The root cause is not yet known. BarTidy closes these tooltips automatically, usually within 0.4–4 seconds.
+- **Live Activity pill.** The system "Accessibility Service" indicator is always visible and cannot be folded.
+- **No Always Hidden in the Popup Bar.** Always Hidden items are reached with `Option`+click on `•••`, or managed in the Layout Manager.
+- **Popup Bar clicks on folded items** expand the zone first, then forward the click. This has not been checked for every app.
+- **Crowded notch screens.** With many icons, some are folded behind `«`, and the Popup Bar lists only the Hidden zone.
+- **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
+- **Blank previews.** An icon folded since the last scan may show its app icon, or a blank, until it has been shown once.
+
+### Temporary workarounds
+
+- **Misrouted tooltip:** move the cursor away and wait a few seconds. Do not click it.
+- **Blank or cropped previews:** expand the menu bar once (`«` or the Popup Bar). Or set **Settings → General → Icon Style → App icon**.
+- **Spacing looks wrong:** choose **System default**, then relaunch the affected apps, or log out and back in.
+- **Popup Bar click does nothing:** expand the zone with `«` and click the icon in the menu bar.
+- **Crowded notch:** move rarely used icons into the Hidden zone in the Layout Manager, or quit some menu bar apps.
+- **Two BarTidy windows or icons:** quit every copy, then open BarTidy once. Newer builds prevent a second copy from running.
 
 ---
 
@@ -172,73 +225,112 @@ swift test
 
 ```
 BarTidy
-├── Sources/BarTidyCore/          # Pure, testable core library
-│   ├── Models.swift              # 3-zone model, stable identity, backward-compatible prefs
-│   ├── Localization.swift        # Compile-time checked 5-language dictionary (97 keys)
-│   ├── SectionClassifier.swift   # Spacer geometry classification & safe Cmd+Drag targets
-│   ├── LayoutDiffPlanner.swift   # LCS minimal-diff move planner for batch Apply
-│   ├── ReconcilerEngine.swift    # Self-healing Watchdog state machine + circuit breakers
-│   ├── CGSBridge.swift           # Safe dlsym wrapper for CoreGraphics Services
-│   ├── MenuBarScanner.swift      # Layer-25 status window scanner (including offscreen)
-│   ├── CursorGuard.swift         # Scoped cursor hide/detach/restore guard (defer-safe)
-│   ├── IconMover.swift           # Guarded Cmd+Drag engine with Command flagsChanged
-│   ├── ClickForwarder.swift      # 12ms cursor-hidden click forwarding for Popup Bar
-│   └── IconCaptureEngine.swift   # ScreenCaptureKit Retina capture + app-icon fallback
-└── Sources/BarTidy/              # AppKit + SwiftUI application shell
-    ├── StatusBarController.swift # Three sentinel NSStatusItems (••• / ○○○, spacers)
-    ├── WatchdogCoordinator.swift # NSWorkspace launch/terminate & display observers
-    ├── AppState.swift            # Single source of truth & draft-edit commit pipeline
-    ├── LayoutManagerView.swift   # Live spring-animated 3-strip draft editor
-    ├── PopupBarPanel.swift       # Apple Squircle glass secondary menu bar panel
-    └── SettingsView.swift        # Language, reveal mode, auto-heal, and permissions UI
+├── Sources/BarTidyCore/                 # Pure logic and system wrappers (testable)
+│   ├── Models.swift                     # Zones, item identity, backward-compatible preferences
+│   ├── Localization.swift               # Translation table for 5 languages
+│   ├── SectionClassifier.swift          # Zone classification from spacer geometry; Cmd+Drag targets
+│   ├── LayoutDiffPlanner.swift          # LCS diff: the fewest moves for a batch Apply
+│   ├── ReconcilerEngine.swift           # Watchdog state machine, backoff and circuit breakers
+│   ├── MenuBarScanner.swift             # Reads status items for macOS 14/15, 26 and 27
+│   ├── HostedMenuBarReader.swift        # macOS 27: Accessibility reader for the hosted bar
+│   ├── MenuBarAgentLayout.swift         # macOS 27: saved-position planner and zone anchors
+│   ├── MenuBarSpacing.swift             # Icon spacing presets and their global keys
+│   ├── StrayTooltipSweeper.swift        # Closes misrouted tooltips (macOS 27)
+│   ├── IconMover.swift                  # Cmd+Drag moves (macOS 14/15/26)
+│   ├── IconCaptureEngine.swift          # Icon previews, disk cache, app-icon fallback
+│   ├── ClickForwarder.swift             # Popup Bar click forwarding
+│   ├── CursorGuard.swift                # Hides and restores the cursor around synthetic input
+│   ├── CGSBridge.swift                  # dlsym wrappers for CoreGraphics Services
+│   ├── PermissionManager.swift          # Accessibility and Screen Recording status
+│   ├── PreferencesStore.swift           # Loads and saves preferences.json
+│   ├── UpdateChecker.swift              # GitHub Releases update check
+│   └── ReleaseNotesParser.swift         # Renders release notes for the update window
+├── Sources/BarTidy/                     # AppKit and SwiftUI shell
+│   ├── AppDelegate.swift                # Launch, reopen and termination
+│   ├── SingleInstance.swift             # Hands a second launch off to the running copy
+│   ├── StatusBarController.swift        # Toggle and spacer status items
+│   ├── WatchdogCoordinator.swift        # Launch, terminate and display-change observers
+│   ├── AppState.swift                   # Single source of truth and the Apply pipeline
+│   ├── LayoutManagerView.swift          # Layout editor with live previews
+│   ├── PopupBarPanel.swift              # Popup Bar panel
+│   ├── SettingsView.swift               # Settings window
+│   ├── MenuBarAppRelauncher.swift       # Relaunches menu bar apps after a spacing change
+│   └── UpdateWindow.swift               # Update window
+├── Sources/BarTidySelfTest/main.swift   # Self-test runner (Command Line Tools only)
+└── Tests/BarTidyCoreTests/              # XCTest suite
 ```
+
+Bug fixes in classification, reconciliation or move planning add a regression check to **both** the self-test and the XCTest suite.
 
 ---
 
 ## Permissions & Privacy
 
-BarTidy collects **zero telemetry** and runs entirely on your Mac. Its only network activity is an update check against GitHub Releases (`api.github.com`), run on launch by default and disabled via **Automatically check for updates on launch** in Settings:
+BarTidy has **no telemetry**. The only network request it makes is an update check against GitHub Releases on launch, which can be turned off under **Settings → General → Software Updates**.
 
-- **Accessibility** *(required for moving & click forwarding)*: Used strictly to perform `⌘+Drag` layout syncing, forward Popup Bar clicks, and rescue offscreen relaunched app icons.
-- **Screen Recording** *(optional)*: Used strictly via `ScreenCaptureKit` to capture crisp 1:1 previews of menu bar icons. Without it, BarTidy gracefully falls back to application icons and SF Symbols.
+- **Accessibility** (required for moving icons, Popup Bar clicks, and reading items on macOS 26 and 27): used to synthesize `⌘`+drag moves and clicks, read the menu bar layout, and rescue offscreen icons.
+- **Screen Recording** (optional): used by ScreenCaptureKit for previews of menu bar icons. Without it, BarTidy shows app icons or SF Symbols.
+
+What BarTidy writes to disk:
+
+- `~/Library/Application Support/BarTidy/preferences.json`: settings and zone assignments.
+- `~/Library/Caches/BarTidy/MenuBarIcons/`: cached icon previews.
+- On macOS 27: the saved positions in `~/Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar.plist`, when you apply a layout.
+- When you pick an icon spacing preset: the global keys `NSStatusItemSpacing` and `NSStatusItemSelectionPadding`. **System default** removes them.
 
 ---
 
 ## FAQ
 
-**Can I run BarTidy alongside Bartender / Ice / Hidden Bar?**  
-No — running two spacer-based menu bar managers simultaneously causes their spacers to compete for menu bar space. Quit any existing menu bar manager before launching BarTidy.
+**Can I run BarTidy alongside Bartender, Ice or Hidden Bar?**
+No. Two spacer-based managers compete for menu bar space. Quit the others before launching BarTidy.
 
-**Why can't Clock or Control Center be moved?**  
-macOS restricts `Clock` and `Control Center` (`BentoBox`) from being reordered via `⌘+Drag`. BarTidy automatically detects and marks them as system-pinned.
+**Why can't Clock or Control Center be moved?**
+macOS does not allow `Clock` and `Control Center` (`BentoBox`) to be moved with `⌘`+drag. BarTidy marks them as system-fixed.
 
-**What happens if I quit BarTidy while icons are hidden?**  
-BarTidy resets every sentinel spacer to `0pt` inside `applicationWillTerminate`, immediately restoring all menu bar icons.
+**What happens to hidden icons if I quit BarTidy?**
+BarTidy resets every spacer to `0pt` on exit, so all icons are visible again.
+
+**Why is Always Hidden missing from the Popup Bar?**
+The Popup Bar shows the Hidden zone only. Use `Option`+click on `•••` to reveal Always Hidden, or manage those items in the Layout Manager.
+
+**I changed the icon spacing, but nothing moved. Why?**
+Apps read the spacing at launch. Relaunch them from Settings, or log out and back in. On macOS 27, system items such as Wi-Fi and Clock keep their fixed spacing.
+
+**Why do my icons show app icons instead of their menu bar glyphs?**
+Screen Recording is not granted, or the item has not been shown since the last scan. Grant Screen Recording, or expand the menu bar once.
+
+**Why does a second launch just open Settings?**
+BarTidy allows one running copy. A second launch hands off to the first and brings up its Settings window.
 
 ---
 
 ## Roadmap
 
-- [ ] Global keyboard shortcut to toggle Hidden items or open Quick Search
+- [ ] Verify macOS 14/15 and 26 on real hardware
+- [ ] Find the root cause of misrouted tooltips on macOS 27
+- [ ] Reach Always Hidden items from the Popup Bar
+- [ ] Global keyboard shortcut to toggle the Hidden zone, or open Quick Search
 - [x] Homebrew Cask tap (`brew install --cask nslogname/tap/bartidy`)
+- [x] Icon spacing presets (in development, not yet released)
 
 ---
 
 ## Acknowledgements & Inspiration
 
-BarTidy's interaction design and core architectural ideas — including the three-zone layout (**Shown / Hidden / Always Hidden**), the solid/hollow three-dot (`•••` / `○○○`) toggle indicator, the secondary floating bar, and the simulated menu bar drag-and-drop editor — are heavily inspired by [**Bartender**](https://www.macbartender.com/).
+BarTidy's interaction design and core ideas (the three-zone layout **Shown / Hidden / Always Hidden**, the solid and hollow dot toggle `•••` / `○○○`, the secondary floating bar, and the simulated drag-and-drop editor) are inspired by [**Bartender**](https://www.macbartender.com/).
 
-Huge respect and thanks to the **Bartender** creators and team for pioneering such an iconic macOS menu bar experience.
+Thanks to the Bartender creators for pioneering this style of menu bar experience.
 
-- **Independent Open-Source Implementation**: BarTidy is written from scratch in pure Swift as a minimal, open-source project focused strictly on the three core needs (showing, folding, and hiding items) plus a self-healing Watchdog for relaunched apps. It contains no proprietary code, assets, or trademarks from Bartender and is not affiliated with or endorsed by Bartender or Surtees Studios.
-- If you want a full-featured commercial menu bar suite (triggers, custom menu bar styling, widgets, presets, and more), please support the original **Bartender**.
+- **Independent implementation:** BarTidy is written from scratch in pure Swift. It contains no code, assets or trademarks from Bartender, and it is not affiliated with or endorsed by Bartender or Surtees Studios.
+- For a full-featured commercial suite with triggers, styling, widgets and presets, please support the original **Bartender**.
 
-Thanks to the [**LINUX DO**](https://linux.do) community for the feedback, suggestions, and support.
+Thanks to the [**LINUX DO**](https://linux.do) community for feedback and support.
 
 ---
 
 ## Contributing & License
 
-Pull requests, bug reports, and feature ideas are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md), and [SECURITY.md](SECURITY.md).
+Pull requests, bug reports and feature ideas are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md), [CHANGELOG.md](CHANGELOG.md) and [SECURITY.md](SECURITY.md).
 
 Released under the [MIT License](LICENSE).
