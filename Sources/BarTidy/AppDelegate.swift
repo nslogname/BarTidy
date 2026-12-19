@@ -5,6 +5,7 @@ import BarTidyCore
 
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private static let toggleVisibilityCheckDelay: UInt64 = 2_000_000_000
     private let appState = AppState()
     private var settingsWindow: NSWindow?
 
@@ -23,6 +24,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         if !PermissionManager.currentStatus().accessibilityGranted {
             openSettingsWindow()
         }
+        scheduleToggleVisibilityCheck()
+    }
+
+    /// Re-launching from Finder/Launchpad while running opens Settings, so the app always responds
+    /// even when the toggle is not visible in the menu bar.
+    public func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        openSettingsWindow()
+        return false
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
@@ -49,5 +58,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// Once the menu bar has settled after launch, falls back to the Settings window (with an explanation)
+    /// if the ••• toggle cannot be seen, so the app never looks unresponsive.
+    private func scheduleToggleVisibilityCheck() {
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.toggleVisibilityCheckDelay)
+            guard let self, !self.appState.statusBar.isToggleVisibleToUser() else { return }
+            self.appState.log(.warning, "菜单栏图标不可见，已打开设置窗口")
+            self.openSettingsWindow()
+            guard let window = self.settingsWindow else { return }
+            let alert = NSAlert()
+            alert.messageText = self.appState.t(.toggleInvisibleTitle)
+            alert.informativeText = self.appState.t(.toggleInvisibleDetail)
+            alert.beginSheetModal(for: window, completionHandler: nil)
+        }
     }
 }

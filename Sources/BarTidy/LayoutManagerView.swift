@@ -26,6 +26,10 @@ public struct LayoutManagerView: View {
                 permissionsNoticeBar
             }
 
+            if appState.menuBarSpacing.isCramped && appState.preferences.iconStyle == .captured {
+                spacingNoticeBar
+            }
+
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     MenuBarStripZone(
@@ -74,7 +78,8 @@ public struct LayoutManagerView: View {
     private func refreshOnForeground() {
         let prevSR = appState.permissions.screenRecordingGranted
         appState.refreshPermissions()
-        if appState.permissions.screenRecordingGranted && (!prevSR || appState.itemIcons.values.allSatisfy { !$0.isLiveMenuBarCapture }) {
+        appState.refreshMenuBarSpacing()
+        if appState.needsOverflowPeek || (appState.permissions.screenRecordingGranted && (!prevSR || appState.itemIcons.values.allSatisfy { !$0.isLiveMenuBarCapture })) {
             Task {
                 isRefreshingPreviews = true
                 await appState.refreshWithPreviews()
@@ -167,6 +172,34 @@ public struct LayoutManagerView: View {
                 }
                 .controlSize(.small)
             }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(
+            RoundedRectangle(cornerRadius: 10)
+                .fill(Color.orange.opacity(0.11))
+                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.orange.opacity(0.28), lineWidth: 1))
+        )
+    }
+
+    /// Custom spacing makes glyphs touch, so previews cropped from the menu bar carry neighbor edges.
+    private var spacingNoticeBar: some View {
+        HStack(spacing: 12) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(.orange)
+                .font(.title3)
+
+            Text(appState.t(.spacingPreviewBleedHint))
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Spacer()
+
+            Button(appState.t(.btnRestoreSpacingDefaults)) {
+                appState.restoreMenuBarSpacingDefaults()
+            }
+            .controlSize(.small)
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 9)
@@ -293,7 +326,7 @@ private struct MenuBarStripZone: View {
                                 item: item,
                                 section: section,
                                 language: appState.preferences.language,
-                                icon: appState.itemIcons[item.identity.persistenceKey],
+                                icon: appState.displayIcon(for: item),
                                 isDragging: draggingItemKey == item.identity.persistenceKey,
                                 alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
                                 onHoverChanged: { inside in

@@ -312,6 +312,7 @@ do {
     """.data(using: .utf8)!
     if let decoded = try? JSONDecoder().decode(BarTidyPreferences.self, from: legacyJSON) {
         check(decoded.language == .system && decoded.itemRules["com.example.app#0"] == .hidden, "Legacy preferences.json without language field decodes cleanly")
+        check(decoded.iconStyle == .captured, "Legacy preferences.json defaults to captured menu bar glyphs")
     } else {
         check(false, "Legacy preferences.json decoded cleanly")
     }
@@ -448,6 +449,63 @@ do {
     check(!MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized, "Spacing overrides cleared after restore")
 }
 
+// 18b. Spacing presets write both keys, clear them for the system default, and map values back to a preset
+do {
+    let domain = "com.bartidy.selftest.spacingpreset" as CFString
+    defer {
+        let byHost = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/ByHost")
+        for name in (try? FileManager.default.contentsOfDirectory(atPath: byHost.path)) ?? [] where name.hasPrefix("\(domain as String).") {
+            try? FileManager.default.removeItem(at: byHost.appendingPathComponent(name))
+        }
+    }
+    check(MenuBarSpacing.apply(.compact, applicationID: domain)
+          && MenuBarSpacing.currentOverrides(applicationID: domain) == MenuBarSpacingOverrides(spacing: 8, selectionPadding: 8),
+          "Compact preset writes 8 to both spacing keys")
+    check(MenuBarSpacing.apply(.system, applicationID: domain) && !MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized,
+          "System preset removes the spacing keys")
+    check(MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: nil, selectionPadding: nil)) == .system
+          && MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: 4, selectionPadding: 4)) == .tight
+          && MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: 0, selectionPadding: 8)) == nil
+          && MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: 10, selectionPadding: 10)) == nil,
+          "Spacing values map back to presets, other values count as custom")
+    check(MenuBarSpacingOverrides(spacing: 4, selectionPadding: 4).isCramped
+          && !MenuBarSpacingOverrides(spacing: 8, selectionPadding: 8).isCramped
+          && !MenuBarSpacingOverrides(spacing: nil, selectionPadding: nil).isCramped,
+          "Only spacing below 8 counts as cramped")
+}
+
+// 18c. Regression: an empty crop (folded or undrawn hosted item) must not count as a captured icon
+do {
+    func rgbaImage(alphaAt index: Int?) -> CGImage {
+        var pixels = [UInt8](repeating: 0, count: 4 * 4 * 4)
+        if let index {
+            pixels[index * 4 + 3] = 255
+        }
+        let context = CGContext(data: &pixels, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return context.makeImage()!
+    }
+    check(!IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: nil)), "A fully transparent crop has no visible pixels")
+    check(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: 9)), "A crop with one opaque pixel is visible")
+}
+
+// 18d. macOS 27: only tooltips right under the bar, from apps whose status items are all folded, count as stray
+do {
+    let tips = [
+        StrayTooltipSweeper.TooltipWindow(windowNumber: 1, pid: 10, frame: CGRect(x: 1393, y: 32, width: 106, height: 21)),
+        StrayTooltipSweeper.TooltipWindow(windowNumber: 2, pid: 20, frame: CGRect(x: 1300, y: 32, width: 80, height: 21)),
+        StrayTooltipSweeper.TooltipWindow(windowNumber: 3, pid: 30, frame: CGRect(x: 600, y: 32, width: 80, height: 21)),
+        StrayTooltipSweeper.TooltipWindow(windowNumber: 4, pid: 40, frame: CGRect(x: 600, y: 500, width: 80, height: 21)),
+        StrayTooltipSweeper.TooltipWindow(windowNumber: 5, pid: 50, frame: CGRect(x: 600, y: 32, width: 80, height: 21))
+    ]
+    // 10: folded item; 20: tooltip under its visible icon; 30: frontmost app; 40: far below the bar; 50: no status item;
+    // 60: misrouted hover, tooltip at the « button (996) while its icon is visible at 660
+    let misrouted = StrayTooltipSweeper.TooltipWindow(windowNumber: 6, pid: 60, frame: CGRect(x: 996, y: 40, width: 106, height: 21))
+    let visible: [pid_t: [CGRect]] = [20: [CGRect(x: 1290, y: 4, width: 24, height: 24)], 60: [CGRect(x: 660, y: 4, width: 24, height: 24)]]
+    let strays = StrayTooltipSweeper.strays(in: tips + [misrouted], statusItemOwners: [10, 20, 30, 40, 60], visibleItemFrames: visible, frontmostPID: 30)
+    check(strays.map(\.windowNumber) == [1, 6], "Stray tooltips: folded owner's and misrouted (far from its visible icon) are caught, genuine ones kept")
+}
+
 // 17. Regression: cross-section drop points land at the intended zone edge, not one slot past the flush neighbor
 do {
     let hiddenSpacer = expandedGeo.hiddenSpacerFrame!
@@ -496,6 +554,85 @@ do {
     let store = PreferencesStore(fileURL: url)
     check(store.load() == BarTidyPreferences(), "Undecodable preferences fall back to defaults")
     check((try? Data(contentsOf: store.corruptBackupURL)) == corrupt, "Undecodable preferences are preserved in a backup file")
+}
+
+// macOS 27 hosted menu bar: classification and synthetic window IDs
+do {
+    let staleCollapsedSpacer = CGRect(x: 1180, y: 0, width: 856, height: 24)
+    let hostedCollapsed = SpacerGeometry(
+        screenBounds: screenBounds,
+        toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+        hiddenSpacerFrame: staleCollapsedSpacer,
+        alwaysHiddenSpacerFrame: CGRect(x: 1020, y: 0, width: 856, height: 24),
+        isHiddenExpanded: false,
+        isAlwaysHiddenExpanded: false
+    )
+    let hostedHiddenOnly = SpacerGeometry(
+        screenBounds: screenBounds,
+        toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+        hiddenSpacerFrame: CGRect(x: 1180, y: 0, width: 8, height: 24),
+        alwaysHiddenSpacerFrame: CGRect(x: 1150, y: 0, width: 856, height: 24),
+        isHiddenExpanded: true,
+        isAlwaysHiddenExpanded: false
+    )
+    let visible = CGRect(x: 1100, y: 4, width: 24, height: 24)
+    check(SectionClassifier.classifyHosted(itemFrame: visible, geometry: hostedCollapsed) == .shown,
+          "Hosted: any visible item is Shown while Hidden is collapsed, despite the stale spacer frame")
+    check(SectionClassifier.classifyHosted(itemFrame: visible, geometry: hostedHiddenOnly) == .hidden,
+          "Hosted: a visible item is never Always Hidden while that zone is collapsed")
+    check(SectionClassifier.classifyHosted(itemFrame: CGRect(x: 940, y: 4, width: 24, height: 24), geometry: expandedGeo) == .alwaysHidden,
+          "Hosted: fully expanded geometry classifies Always Hidden normally")
+
+    let idA = HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
+    check(idA == HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
+          && idA != HostedMenuBarReader.syntheticWindowID(pid: 4243, persistenceKey: "com.example.app#0"),
+          "Hosted: synthetic window IDs are stable per item and distinct per instance")
+    check(HostedMenuBarReader.isSynthetic(idA) && !HostedMenuBarReader.isSynthetic(2002),
+          "Hosted: synthetic window IDs never look like real WindowServer IDs")
+
+    // macOS 26: Control Center-hosted windows are attributed to the AX item they draw, nearest center first.
+    let tahoeItems = [CGRect(x: 1000, y: 0, width: 24, height: 24), CGRect(x: 1024, y: 0, width: 30, height: 24), CGRect(x: -600, y: 0, width: 22, height: 24)]
+    check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: tahoeItems) == 1,
+          "Tahoe: a window bleeding into its neighbor still matches its own item")
+    check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: tahoeItems) == 2,
+          "Tahoe: offscreen hidden windows match their offscreen items")
+    check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: tahoeItems) == nil,
+          "Tahoe: windows without an item stay unresolved")
+
+    // macOS 27: MenuBarAgent positions (larger = further left) are rewritten with the fewest changes.
+    typealias Slot = MenuBarAgentLayout.Slot
+    let swap = MenuBarAgentLayout.plannedPositions(for: [
+        Slot(key: "clock", position: 10, isFixed: true), Slot(key: "b", position: 30, isFixed: false),
+        Slot(key: "c", position: 20, isFixed: false), Slot(key: "d", position: 40, isFixed: false)
+    ])
+    check(swap == ["c": 35], "MenuBarAgent: only the out-of-order item gets a new position")
+    check(MenuBarAgentLayout.plannedPositions(for: [
+        Slot(key: "clock", position: 0, isFixed: true), Slot(key: "b", position: 16, isFixed: false), Slot(key: "new", position: nil, isFixed: false)
+    ]) == ["new": 32], "MenuBarAgent: items without a position are appended to the left")
+    check(MenuBarAgentLayout.plannedPositions(for: [
+        Slot(key: "clock", position: 0, isFixed: true), Slot(key: "b", position: 5, isFixed: false),
+        Slot(key: "cc", position: 6, isFixed: true), Slot(key: "c", position: 3, isFixed: false)
+    ]) == ["c": 22], "MenuBarAgent: fixed items bound the positions on each side")
+    check(MenuBarAgentLayout.plannedPositions(for: [
+        Slot(key: "a", position: 10, isFixed: false), Slot(key: "b", position: 20, isFixed: false)
+    ]).isEmpty, "MenuBarAgent: an order that already holds writes nothing")
+    check(MenuBarAgentLayout.plannedPositions(for: [
+        Slot(key: "clock", position: 0, isFixed: true), Slot(key: "battery", position: 201, isFixed: false),
+        Slot(key: "aldente", position: 201, isFixed: false), Slot(key: "surge", position: 243, isFixed: false),
+        Slot(key: "stale", position: 438, isFixed: false), Slot(key: "len", position: 438, isFixed: false)
+    ]).isEmpty, "MenuBarAgent: items sharing a position are left alone")
+    let agentPositions = ["status:com.example::Item-1": 500, "status:com.example::Item-0": 300, "status:com.example.other::Item-0": 100]
+    check(MenuBarAgentLayout.statusKeys(forBundleID: "com.example", in: agentPositions) == ["status:com.example::Item-0", "status:com.example::Item-1"],
+          "MenuBarAgent: an app's keys are listed right to left without matching longer bundle IDs")
+    let agentAnchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
+    check(MenuBarAgentLayout.order(moving: ["a": .hidden, "x": .shown, "y": .alwaysHidden], in: ["clock", "a", "HS", "x", "AHS", "y", "z"], anchors: agentAnchors)
+          == ["clock", "x", "HS", "a", "AHS", "y", "z"],
+          "MenuBarAgent: zone moves land next to the spacer they cross")
+    check(MenuBarAgentLayout.order(
+        draft: [.shown: ["p", "q"], .hidden: ["h1", "h2"], .alwaysHidden: ["z"]],
+        agentKeys: ["p": "P", "q": "Q", "h1": "H1", "h2": "H2", "z": "Z"],
+        anchors: agentAnchors, toggleKey: "T", positions: ["Q": 10, "T": 20, "P": 30]
+    ) == ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"], "MenuBarAgent: a draft becomes a right-to-left order and the toggle keeps its neighbors")
 }
 
 print("Summary: \(passed) passed, \(failed) failed.")

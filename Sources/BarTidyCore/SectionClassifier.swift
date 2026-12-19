@@ -55,6 +55,21 @@ public enum SectionClassifier {
         return .shown
     }
 
+    /// macOS 27+ classification of an item that is currently visible. A collapsed spacer overflows into the
+    /// system « menu together with everything to its left, so its own frame is stale and must not be used:
+    /// anything visible while Hidden is collapsed is Shown, and nothing visible can be Always Hidden while
+    /// that zone is collapsed.
+    public static func classifyHosted(itemFrame: CGRect, geometry: SpacerGeometry) -> MenuBarSection {
+        guard geometry.isHiddenExpanded else {
+            return .shown
+        }
+        let section = classify(itemFrame: itemFrame, geometry: geometry)
+        if section == .alwaysHidden && !geometry.isAlwaysHiddenExpanded {
+            return .hidden
+        }
+        return section
+    }
+
     /// Compute the target drop point (in CoreGraphics global coordinates, origin top-left)
     /// when moving an item into `destination` while all spacers are temporarily expanded.
     ///

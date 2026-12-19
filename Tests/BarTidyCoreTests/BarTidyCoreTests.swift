@@ -284,6 +284,7 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(decoded.language, .system)
         XCTAssertTrue(decoded.autoCheckForUpdates)
         XCTAssertEqual(decoded.itemRules["com.example.app#0"], .hidden)
+        XCTAssertEqual(decoded.iconStyle, .captured)
     }
 
     func testMenuBarSpacingOverridesAreDetectedAndRestored() {
@@ -304,6 +305,58 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertTrue(detected.isCustomized)
         XCTAssertTrue(MenuBarSpacing.restoreSystemDefaults(applicationID: domain))
         XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
+    }
+
+    func testStrayTooltipsAreThoseNotUnderTheirOwnIcon() {
+        let tips = [
+            StrayTooltipSweeper.TooltipWindow(windowNumber: 1, pid: 10, frame: CGRect(x: 1393, y: 32, width: 106, height: 21)),
+            StrayTooltipSweeper.TooltipWindow(windowNumber: 2, pid: 20, frame: CGRect(x: 1300, y: 32, width: 80, height: 21)),
+            StrayTooltipSweeper.TooltipWindow(windowNumber: 3, pid: 30, frame: CGRect(x: 600, y: 32, width: 80, height: 21)),
+            StrayTooltipSweeper.TooltipWindow(windowNumber: 4, pid: 40, frame: CGRect(x: 600, y: 500, width: 80, height: 21)),
+            StrayTooltipSweeper.TooltipWindow(windowNumber: 5, pid: 50, frame: CGRect(x: 600, y: 32, width: 80, height: 21))
+        ]
+        // 10: folded item; 20: tooltip under its visible icon; 30: frontmost app; 40: far below the bar; 50: no status item;
+        // 60: misrouted hover, tooltip at the « button (996) while its icon is visible at 660
+        let misrouted = StrayTooltipSweeper.TooltipWindow(windowNumber: 6, pid: 60, frame: CGRect(x: 996, y: 40, width: 106, height: 21))
+        let visible: [pid_t: [CGRect]] = [20: [CGRect(x: 1290, y: 4, width: 24, height: 24)], 60: [CGRect(x: 660, y: 4, width: 24, height: 24)]]
+        let strays = StrayTooltipSweeper.strays(in: tips + [misrouted], statusItemOwners: [10, 20, 30, 40, 60], visibleItemFrames: visible, frontmostPID: 30)
+        XCTAssertEqual(strays.map(\.windowNumber), [1, 6])
+    }
+
+    func testEmptyHostedCropIsNotAVisibleIcon() {
+        func rgbaImage(alphaAt index: Int?) -> CGImage {
+            var pixels = [UInt8](repeating: 0, count: 4 * 4 * 4)
+            if let index {
+                pixels[index * 4 + 3] = 255
+            }
+            let context = CGContext(data: &pixels, width: 4, height: 4, bitsPerComponent: 8, bytesPerRow: 16,
+                                    space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+            return context.makeImage()!
+        }
+        XCTAssertFalse(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: nil)))
+        XCTAssertTrue(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: 9)))
+    }
+
+    func testMenuBarSpacingPresetsApplyAndMatch() {
+        let domain = "com.bartidy.xctest.spacingpreset" as CFString
+        defer {
+            let byHost = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Preferences/ByHost")
+            for name in (try? FileManager.default.contentsOfDirectory(atPath: byHost.path)) ?? [] where name.hasPrefix("\(domain as String).") {
+                try? FileManager.default.removeItem(at: byHost.appendingPathComponent(name))
+            }
+        }
+        XCTAssertTrue(MenuBarSpacing.apply(.compact, applicationID: domain))
+        XCTAssertEqual(MenuBarSpacing.currentOverrides(applicationID: domain), MenuBarSpacingOverrides(spacing: 8, selectionPadding: 8))
+        XCTAssertTrue(MenuBarSpacing.apply(.system, applicationID: domain))
+        XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
+
+        XCTAssertEqual(MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: nil, selectionPadding: nil)), .system)
+        XCTAssertEqual(MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: 4, selectionPadding: 4)), .tight)
+        XCTAssertNil(MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: 0, selectionPadding: 8)))
+        XCTAssertNil(MenuBarSpacingPreset.matching(MenuBarSpacingOverrides(spacing: 10, selectionPadding: 10)))
+        XCTAssertTrue(MenuBarSpacingOverrides(spacing: 4, selectionPadding: 4).isCramped)
+        XCTAssertFalse(MenuBarSpacingOverrides(spacing: 8, selectionPadding: 8).isCramped)
+        XCTAssertFalse(MenuBarSpacingOverrides(spacing: nil, selectionPadding: nil).isCramped)
     }
 
     func testCorruptPreferencesAreBackedUpInsteadOfOverwritten() throws {
@@ -378,5 +431,82 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(ReleaseNotesParser.formatPublishedDate("2026-12-04T06:00:00Z"), "2026-12-04")
         XCTAssertNil(ReleaseNotesParser.formatPublishedDate("not-a-date"))
         XCTAssertNil(ReleaseNotesParser.formatPublishedDate(nil))
+    }
+
+    func testHostedClassificationIgnoresStaleCollapsedSpacers() {
+        let collapsed = SpacerGeometry(
+            screenBounds: screenBounds,
+            toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+            hiddenSpacerFrame: CGRect(x: 1180, y: 0, width: 856, height: 24),
+            alwaysHiddenSpacerFrame: CGRect(x: 1020, y: 0, width: 856, height: 24),
+            isHiddenExpanded: false,
+            isAlwaysHiddenExpanded: false
+        )
+        let hiddenOnly = SpacerGeometry(
+            screenBounds: screenBounds,
+            toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24),
+            hiddenSpacerFrame: CGRect(x: 1180, y: 0, width: 8, height: 24),
+            alwaysHiddenSpacerFrame: CGRect(x: 1150, y: 0, width: 856, height: 24),
+            isHiddenExpanded: true,
+            isAlwaysHiddenExpanded: false
+        )
+        let visible = CGRect(x: 1100, y: 4, width: 24, height: 24)
+        XCTAssertEqual(SectionClassifier.classifyHosted(itemFrame: visible, geometry: collapsed), .shown)
+        XCTAssertEqual(SectionClassifier.classifyHosted(itemFrame: visible, geometry: hiddenOnly), .hidden)
+        XCTAssertEqual(SectionClassifier.classifyHosted(itemFrame: CGRect(x: 940, y: 4, width: 24, height: 24), geometry: makeExpandedGeometry()), .alwaysHidden)
+    }
+
+    func testHostedSyntheticWindowIDsAreStableAndFlagged() {
+        let id = HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
+        XCTAssertEqual(id, HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0"))
+        XCTAssertNotEqual(id, HostedMenuBarReader.syntheticWindowID(pid: 4243, persistenceKey: "com.example.app#0"))
+        XCTAssertTrue(HostedMenuBarReader.isSynthetic(id))
+        XCTAssertFalse(HostedMenuBarReader.isSynthetic(2002))
+    }
+
+    func testTahoeHostedWindowsMatchTheItemTheyDraw() {
+        let items = [CGRect(x: 1000, y: 0, width: 24, height: 24), CGRect(x: 1024, y: 0, width: 30, height: 24), CGRect(x: -600, y: 0, width: 22, height: 24)]
+        XCTAssertEqual(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: items), 1)
+        XCTAssertEqual(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: items), 2)
+        XCTAssertNil(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: items))
+    }
+
+    func testMenuBarAgentPositionsChangeAsLittleAsPossible() {
+        typealias Slot = MenuBarAgentLayout.Slot
+        XCTAssertEqual(MenuBarAgentLayout.plannedPositions(for: [
+            Slot(key: "clock", position: 10, isFixed: true), Slot(key: "b", position: 30, isFixed: false),
+            Slot(key: "c", position: 20, isFixed: false), Slot(key: "d", position: 40, isFixed: false)
+        ]), ["c": 35])
+        XCTAssertEqual(MenuBarAgentLayout.plannedPositions(for: [
+            Slot(key: "clock", position: 0, isFixed: true), Slot(key: "b", position: 16, isFixed: false), Slot(key: "new", position: nil, isFixed: false)
+        ]), ["new": 32])
+        XCTAssertEqual(MenuBarAgentLayout.plannedPositions(for: [
+            Slot(key: "clock", position: 0, isFixed: true), Slot(key: "b", position: 5, isFixed: false),
+            Slot(key: "cc", position: 6, isFixed: true), Slot(key: "c", position: 3, isFixed: false)
+        ]), ["c": 22])
+        XCTAssertTrue(MenuBarAgentLayout.plannedPositions(for: [
+            Slot(key: "a", position: 10, isFixed: false), Slot(key: "b", position: 20, isFixed: false)
+        ]).isEmpty)
+        XCTAssertTrue(MenuBarAgentLayout.plannedPositions(for: [
+            Slot(key: "clock", position: 0, isFixed: true), Slot(key: "battery", position: 201, isFixed: false),
+            Slot(key: "aldente", position: 201, isFixed: false), Slot(key: "surge", position: 243, isFixed: false),
+            Slot(key: "stale", position: 438, isFixed: false), Slot(key: "len", position: 438, isFixed: false)
+        ]).isEmpty)
+        let positions = ["status:com.example::Item-1": 500, "status:com.example::Item-0": 300, "status:com.example.other::Item-0": 100]
+        XCTAssertEqual(MenuBarAgentLayout.statusKeys(forBundleID: "com.example", in: positions),
+                       ["status:com.example::Item-0", "status:com.example::Item-1"])
+    }
+
+    func testMenuBarAgentOrdersFollowZonesAndDrafts() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
+        XCTAssertEqual(
+            MenuBarAgentLayout.order(moving: ["a": .hidden, "x": .shown, "y": .alwaysHidden], in: ["clock", "a", "HS", "x", "AHS", "y", "z"], anchors: anchors),
+            ["clock", "x", "HS", "a", "AHS", "y", "z"]
+        )
+        XCTAssertEqual(MenuBarAgentLayout.order(
+            draft: [.shown: ["p", "q"], .hidden: ["h1", "h2"], .alwaysHidden: ["z"]],
+            agentKeys: ["p": "P", "q": "Q", "h1": "H1", "h2": "H2", "z": "Z"],
+            anchors: anchors, toggleKey: "T", positions: ["Q": 10, "T": 20, "P": 30]
+        ), ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"])
     }
 }

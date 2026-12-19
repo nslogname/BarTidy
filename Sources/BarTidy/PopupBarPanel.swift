@@ -124,10 +124,8 @@ private struct GlassBackdropView: NSViewRepresentable {
 
 private struct PopupBarContentView: View {
     @ObservedObject var appState: AppState
-    @State private var showAlwaysHidden = false
-
     private var displayedItems: [MenuBarItemSnapshot] {
-        appState.orderedItems(in: .hidden) + (showAlwaysHidden ? appState.orderedItems(in: .alwaysHidden) : [])
+        appState.orderedItems(in: .hidden)
     }
 
     private let cornerShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
@@ -150,7 +148,7 @@ private struct PopupBarContentView: View {
                             PopupIconButton(
                                 item: item,
                                 language: appState.preferences.language,
-                                icon: appState.itemIcons[item.identity.persistenceKey],
+                                icon: appState.displayIcon(for: item),
                                 onClick: { clickType in
                                     Task {
                                         await appState.forwardPopupClick(to: item, clickType: clickType)
@@ -162,40 +160,6 @@ private struct PopupBarContentView: View {
                     .padding(.horizontal, 8)
                 }
             }
-
-            Rectangle()
-                .fill(Color.white.opacity(0.18))
-                .frame(width: 1, height: 16)
-                .padding(.horizontal, 4)
-
-            HStack(spacing: 6) {
-                if appState.preferences.alwaysHiddenEnabled {
-                    Button {
-                        showAlwaysHidden.toggle()
-                    } label: {
-                        Image(systemName: showAlwaysHidden ? "eye.slash" : "eye")
-                            .font(.system(size: 13, weight: .medium))
-                            .foregroundStyle(.white.opacity(0.85))
-                            .frame(width: 24, height: 24)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(showAlwaysHidden ? appState.t(.popupHideAlwaysHidden) : appState.t(.popupShowAlwaysHidden))
-                }
-
-                Button {
-                    appState.expandAllInline()
-                } label: {
-                    Image(systemName: "arrow.left.and.right")
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.85))
-                        .frame(width: 24, height: 24)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(appState.t(.popupExpandInline))
-            }
-            .padding(.trailing, 8)
         }
         .frame(height: 40)
         .background {

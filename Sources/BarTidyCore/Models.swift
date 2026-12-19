@@ -31,6 +31,23 @@ public enum MenuBarSection: String, Codable, CaseIterable, Identifiable, Sendabl
 }
 
 /// How hidden items are revealed when the user expands BarTidy.
+/// How status items are drawn in the Layout Manager and Popup Bar.
+public enum MenuBarIconStyle: String, Codable, CaseIterable, Identifiable, Sendable {
+    /// Live captures of the menu bar glyphs (needs Screen Recording).
+    case captured
+    /// Each item's app icon, for a uniform look when captures are unavailable or crowded.
+    case appIcon
+
+    public var id: String { rawValue }
+
+    public func localizedTitle(lang: AppLanguage) -> String {
+        switch self {
+        case .captured: return L10n.text(.iconStyleCaptured, lang: lang)
+        case .appIcon: return L10n.text(.iconStyleAppIcon, lang: lang)
+        }
+    }
+}
+
 public enum ExpandPresentationMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case inline
     case popupBar
@@ -102,6 +119,8 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
     public let customDisplayName: String?
     /// Optional SF Symbol fallback when Screen Recording permission is not granted (e.g. Control Center items).
     public let fallbackSymbolName: String?
+    /// macOS 27+: the item's key in MenuBarAgent's `TrailingItemPreferredPositions`, used to move it.
+    public let menuBarAgentKey: String?
 
     public init(
         windowID: CGWindowID,
@@ -115,7 +134,8 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         isSystemImmovable: Bool,
         currentSection: MenuBarSection,
         customDisplayName: String? = nil,
-        fallbackSymbolName: String? = nil
+        fallbackSymbolName: String? = nil,
+        menuBarAgentKey: String? = nil
     ) {
         self.windowID = windowID
         self.pid = pid
@@ -129,6 +149,7 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         self.currentSection = currentSection
         self.customDisplayName = customDisplayName
         self.fallbackSymbolName = fallbackSymbolName
+        self.menuBarAgentKey = menuBarAgentKey
     }
 
     public var displayName: String {
@@ -185,6 +206,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var defaultSectionForNewItems: MenuBarSection = .shown
     /// Reveal style when expanding hidden items (inline is instant & rock-solid by default).
     public var expandMode: ExpandPresentationMode = .inline
+    /// Draw items with captured menu bar glyphs (default) or always with their app icons.
+    public var iconStyle: MenuBarIconStyle = .captured
     /// Enable the 3rd "Always Hidden" zone with its own sentinel spacer.
     public var alwaysHiddenEnabled: Bool = true
     /// Automatically expand when hovering over the BarTidy toggle icon.
@@ -208,6 +231,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.sectionOrder = try c.decodeIfPresent([String: [String]].self, forKey: .sectionOrder) ?? [:]
         self.defaultSectionForNewItems = try c.decodeIfPresent(MenuBarSection.self, forKey: .defaultSectionForNewItems) ?? .shown
         self.expandMode = try c.decodeIfPresent(ExpandPresentationMode.self, forKey: .expandMode) ?? .inline
+        self.iconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .iconStyle) ?? .captured
         self.alwaysHiddenEnabled = try c.decodeIfPresent(Bool.self, forKey: .alwaysHiddenEnabled) ?? true
         self.hoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .hoverToExpand) ?? false
         self.autoCollapseSeconds = try c.decodeIfPresent(Double.self, forKey: .autoCollapseSeconds) ?? 8.0

@@ -81,16 +81,17 @@ public final class CGSBridge: @unchecked Sendable {
     @discardableResult
     public func setStickyWindowTag(windowNumber: Int, enabled: Bool) -> Bool {
         guard windowNumber > 0,
+              let windowID = CGSWindowID(exactly: windowNumber),
               let mainConn = mainConnectionFn?() else {
             return false
         }
         var tags: Int64 = 0x2
         if enabled {
             guard let setTags = setWindowTagsFn else { return false }
-            return setTags(mainConn, CGSWindowID(windowNumber), &tags, 64) == .success
+            return setTags(mainConn, windowID, &tags, 64) == .success
         } else {
             guard let clearTags = clearWindowTagsFn else { return false }
-            return clearTags(mainConn, CGSWindowID(windowNumber), &tags, 64) == .success
+            return clearTags(mainConn, windowID, &tags, 64) == .success
         }
     }
 }

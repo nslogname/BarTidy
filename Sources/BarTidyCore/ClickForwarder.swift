@@ -33,8 +33,8 @@ public final class ClickForwarder: @unchecked Sendable {
             return false
         }
 
-        let liveFrame = CGSBridge.shared.screenRect(for: item.windowID) ?? item.frame
-        if SectionClassifier.isOffscreen(frame: liveFrame, screenBounds: screenBounds) {
+        guard let liveFrame = MenuBarScanner.resolveLiveFrame(for: item),
+              !SectionClassifier.isOffscreen(frame: liveFrame, screenBounds: screenBounds) else {
             return false
         }
 

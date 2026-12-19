@@ -87,6 +87,12 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case expandInline
     case expandPopupBar
 
+    // Icon style
+    case labelIconStyle
+    case iconStyleCaptured
+    case iconStyleAppIcon
+    case spacingPreviewBleedHint
+
     // Layout manager
     case layoutHeaderTitle
     case layoutHeaderSubtitle
@@ -135,11 +141,22 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case defaultHiddenOption
     case sectionSystemHeading
     case toggleLaunchAtLogin
-    case spacingCustomizedTitle
-    case spacingCustomizedDetailFormat
+    case labelMenuBarSpacing
+    case spacingPresetSystem
+    case spacingPresetComfortable
+    case spacingPresetCompact
+    case spacingPresetTight
+    case spacingPresetCustomFormat
     case spacingValueDefault
+    case spacingTightHint
     case btnRestoreSpacingDefaults
-    case spacingRestoredNotice
+    case spacingPendingRelaunchNotice
+    case btnRelaunchMenuBarApps
+    case relaunchConfirmTitle
+    case relaunchConfirmMessageFormat
+    case relaunchConfirmButton
+    case btnCancel
+    case relaunchFailedFormat
 
     // Updates
     case sectionUpdatesHeading
@@ -178,15 +195,14 @@ public enum L10nKey: String, CaseIterable, Sendable {
 
     // Context menu & tooltips
     case statusTooltip
+    case toggleInvisibleTitle
+    case toggleInvisibleDetail
     case ctxRescue
     case ctxOpenSettings
     case ctxQuit
 
     // Popup bar
     case popupEmpty
-    case popupShowAlwaysHidden
-    case popupHideAlwaysHidden
-    case popupExpandInline
     case popupClickHint
     case popupLeftClick
     case popupRightClick
@@ -322,6 +338,36 @@ public enum L10n {
             .en: "Secondary Popup Bar (Notch friendly)",
             .ja: "ポップアップバー（ノッチ画面向け）",
             .ko: "보조 팝업 막대 (노치 화면 권장)"
+        ],
+
+        // Icon style
+        .labelIconStyle: [
+            .zhHans: "图标显示方式",
+            .zhHant: "圖示顯示方式",
+            .en: "Icon Style",
+            .ja: "アイコンの表示方法",
+            .ko: "아이콘 표시 방식"
+        ],
+        .iconStyleCaptured: [
+            .zhHans: "菜单栏截图（需屏幕录制权限）",
+            .zhHant: "選單列截圖（需螢幕錄製權限）",
+            .en: "Menu Bar Glyphs (needs Screen Recording)",
+            .ja: "メニューバーのキャプチャ（画面収録が必要）",
+            .ko: "메뉴 막대 캡처 (화면 기록 권한 필요)"
+        ],
+        .iconStyleAppIcon: [
+            .zhHans: "始终使用 App 图标",
+            .zhHant: "一律使用 App 圖示",
+            .en: "Always Use App Icons",
+            .ja: "常に App アイコンを使用",
+            .ko: "항상 앱 아이콘 사용"
+        ],
+        .spacingPreviewBleedHint: [
+            .zhHans: "菜单栏图标间距已被修改，调小后图标预览会带上相邻图标的边缘。可恢复默认间距（注销后生效），或在设置中改用 App 图标。",
+            .zhHant: "選單列圖示間距已被修改，調小後圖示預覽會帶到相鄰圖示的邊緣。可恢復預設間距（登出後生效），或在設定中改用 App 圖示。",
+            .en: "Menu bar icon spacing has been modified. When it is tighter than usual, previews pick up the edges of neighboring icons. Restore the default spacing (applies after logging out) or switch to app icons in Settings.",
+            .ja: "メニューバーのアイコン間隔が変更されています。狭くするとプレビューに隣のアイコンの端が写り込みます。既定の間隔に戻す（ログアウト後に反映）か、設定で App アイコンに切り替えてください。",
+            .ko: "메뉴 막대 아이콘 간격이 변경되었습니다. 간격을 좁히면 미리보기에 옆 아이콘의 가장자리가 함께 찍힙니다. 기본 간격으로 복원하거나(로그아웃 후 적용) 설정에서 앱 아이콘으로 전환하세요."
         ],
 
         // Layout manager
@@ -642,20 +688,6 @@ public enum L10n {
             .ja: "ログイン時に BarTidy を自動起動",
             .ko: "macOS 로그인 시 BarTidy 자동 실행"
         ],
-        .spacingCustomizedTitle: [
-            .zhHans: "菜单栏图标间距已被修改",
-            .zhHant: "選單列圖示間距已被修改",
-            .en: "Menu bar icon spacing has been modified",
-            .ja: "メニューバーのアイコン間隔が変更されています",
-            .ko: "메뉴 막대 아이콘 간격이 변경되어 있습니다"
-        ],
-        .spacingCustomizedDetailFormat: [
-            .zhHans: "当前间距 %@、内边距 %@（通常由其他菜单栏工具写入），可能导致图标挤在一起或间距不均。",
-            .zhHant: "目前間距 %@、內距 %@（通常由其他選單列工具寫入），可能導致圖示擠在一起或間距不均。",
-            .en: "Current spacing %@, padding %@ (usually set by another menu bar tool). Icons may look cramped or unevenly spaced.",
-            .ja: "現在の間隔 %@、余白 %@（通常は他のメニューバーツールが設定）。アイコンが詰まったり間隔が不揃いになることがあります。",
-            .ko: "현재 간격 %@, 여백 %@ (보통 다른 메뉴 막대 도구가 설정함). 아이콘이 붙어 보이거나 간격이 고르지 않을 수 있습니다."
-        ],
         .spacingValueDefault: [
             .zhHans: "默认",
             .zhHant: "預設",
@@ -670,12 +702,103 @@ public enum L10n {
             .ja: "システム既定の間隔に戻す",
             .ko: "시스템 기본 간격으로 복원"
         ],
-        .spacingRestoredNotice: [
-            .zhHans: "已恢复系统默认间距，注销并重新登录后对所有图标生效。",
-            .zhHant: "已恢復系統預設間距，登出並重新登入後對所有圖示生效。",
-            .en: "System default spacing restored. Log out and back in for it to apply to all icons.",
-            .ja: "既定の間隔に戻しました。すべてのアイコンに反映するには、ログアウトして再ログインしてください。",
-            .ko: "시스템 기본 간격으로 복원했습니다. 모든 아이콘에 적용하려면 로그아웃 후 다시 로그인하세요."
+        .labelMenuBarSpacing: [
+            .zhHans: "菜单栏图标间距",
+            .zhHant: "選單列圖示間距",
+            .en: "Menu bar icon spacing",
+            .ja: "メニューバーのアイコン間隔",
+            .ko: "메뉴 막대 아이콘 간격"
+        ],
+        .spacingPresetSystem: [
+            .zhHans: "系统默认",
+            .zhHant: "系統預設",
+            .en: "System default",
+            .ja: "システム既定",
+            .ko: "시스템 기본값"
+        ],
+        .spacingPresetComfortable: [
+            .zhHans: "适中",
+            .zhHant: "適中",
+            .en: "Comfortable",
+            .ja: "標準",
+            .ko: "보통"
+        ],
+        .spacingPresetCompact: [
+            .zhHans: "紧凑",
+            .zhHant: "緊湊",
+            .en: "Compact",
+            .ja: "狭め",
+            .ko: "좁게"
+        ],
+        .spacingPresetTight: [
+            .zhHans: "极紧凑",
+            .zhHant: "極緊湊",
+            .en: "Tight",
+            .ja: "最小",
+            .ko: "매우 좁게"
+        ],
+        .spacingPresetCustomFormat: [
+            .zhHans: "自定义（间距 %@、内边距 %@）",
+            .zhHant: "自訂（間距 %@、內距 %@）",
+            .en: "Custom (spacing %@, padding %@)",
+            .ja: "カスタム（間隔 %@、余白 %@）",
+            .ko: "사용자 지정 (간격 %@, 여백 %@)"
+        ],
+        .spacingTightHint: [
+            .zhHans: "极紧凑时图标几乎相贴，截取的图标预览可能带上相邻图标的边缘。",
+            .zhHant: "極緊湊時圖示幾乎相貼，擷取的圖示預覽可能帶上相鄰圖示的邊緣。",
+            .en: "Icons nearly touch at this spacing, so captured previews may include the edges of neighboring icons.",
+            .ja: "この間隔ではアイコン同士がほぼ接するため、取り込んだプレビューに隣のアイコンの端が写ることがあります。",
+            .ko: "이 간격에서는 아이콘이 거의 붙어 있어 캡처한 미리보기에 옆 아이콘의 가장자리가 포함될 수 있습니다."
+        ],
+        .spacingPendingRelaunchNotice: [
+            .zhHans: "间距已保存。菜单栏里的 App 重启后才会使用新间距，也可以注销并重新登录。",
+            .zhHant: "間距已儲存。選單列中的 App 重新啟動後才會使用新間距，也可以登出並重新登入。",
+            .en: "Spacing saved. Apps in the menu bar pick it up when they relaunch, or after you log out and back in.",
+            .ja: "間隔を保存しました。メニューバーの App は再起動後に新しい間隔を使います。ログアウトして再ログインしても反映されます。",
+            .ko: "간격을 저장했습니다. 메뉴 막대의 앱은 다시 실행하면 새 간격을 사용합니다. 로그아웃 후 다시 로그인해도 적용됩니다."
+        ],
+        .btnRelaunchMenuBarApps: [
+            .zhHans: "立即重启菜单栏 App",
+            .zhHant: "立即重新啟動選單列 App",
+            .en: "Relaunch Menu Bar Apps",
+            .ja: "メニューバーの App を再起動",
+            .ko: "메뉴 막대 앱 다시 실행"
+        ],
+        .relaunchConfirmTitle: [
+            .zhHans: "重启菜单栏 App？",
+            .zhHant: "重新啟動選單列 App？",
+            .en: "Relaunch menu bar apps?",
+            .ja: "メニューバーの App を再起動しますか？",
+            .ko: "메뉴 막대 앱을 다시 실행할까요?"
+        ],
+        .relaunchConfirmMessageFormat: [
+            .zhHans: "将退出并重新打开：%@。随后 BarTidy 也会重启。有未保存内容的 App 可能会先询问你。",
+            .zhHant: "將結束並重新開啟：%@。隨後 BarTidy 也會重新啟動。有未儲存內容的 App 可能會先詢問你。",
+            .en: "These apps will quit and reopen: %@. BarTidy relaunches afterwards. Apps with unsaved changes may ask you first.",
+            .ja: "次の App を終了して再度開きます：%@。その後 BarTidy も再起動します。未保存の内容がある App は確認を求めることがあります。",
+            .ko: "다음 앱을 종료한 뒤 다시 엽니다: %@. 이후 BarTidy도 다시 실행됩니다. 저장하지 않은 내용이 있는 앱은 먼저 확인을 요청할 수 있습니다."
+        ],
+        .relaunchConfirmButton: [
+            .zhHans: "重启",
+            .zhHant: "重新啟動",
+            .en: "Relaunch",
+            .ja: "再起動",
+            .ko: "다시 실행"
+        ],
+        .btnCancel: [
+            .zhHans: "取消",
+            .zhHant: "取消",
+            .en: "Cancel",
+            .ja: "キャンセル",
+            .ko: "취소"
+        ],
+        .relaunchFailedFormat: [
+            .zhHans: "这些 App 没有退出，请手动重启：%@",
+            .zhHant: "這些 App 沒有結束，請手動重新啟動：%@",
+            .en: "These apps did not quit; relaunch them yourself: %@",
+            .ja: "次の App が終了しませんでした。手動で再起動してください：%@",
+            .ko: "다음 앱이 종료되지 않았습니다. 직접 다시 실행하세요: %@"
         ],
 
         // Diagnostics & permissions
@@ -758,6 +881,20 @@ public enum L10n {
             .ja: "BarTidy — クリックで開閉、Option+クリックで全表示、右クリックでメニュー",
             .ko: "BarTidy — 클릭하여 펼치기/접기, Option+클릭 전체 표시, 우클릭 메뉴"
         ],
+        .toggleInvisibleTitle: [
+            .zhHans: "菜单栏中看不到 BarTidy 图标",
+            .zhHant: "選單列中看不到 BarTidy 圖示",
+            .en: "BarTidy's menu bar icon is not visible",
+            .ja: "メニューバーに BarTidy のアイコンが表示されていません",
+            .ko: "메뉴 막대에 BarTidy 아이콘이 보이지 않습니다"
+        ],
+        .toggleInvisibleDetail: [
+            .zhHans: "图标可能被刘海遮挡、被其他菜单栏管理工具（如 Ice、Bartender）隐藏，或在「系统设置 › 菜单栏」中未被允许显示。请腾出菜单栏空间或调整上述设置。BarTidy 运行期间，再次打开 App 即可回到此设置窗口。",
+            .zhHant: "圖示可能被瀏海遮住、被其他選單列管理工具（如 Ice、Bartender）隱藏，或在「系統設定 › 選單列」中未被允許顯示。請騰出選單列空間或調整上述設定。BarTidy 執行期間，再次開啟 App 即可回到此設定視窗。",
+            .en: "The icon may be covered by the camera notch, hidden by another menu bar manager (such as Ice or Bartender), or not allowed in System Settings › Menu Bar. Free up menu bar space or adjust those settings. While BarTidy is running, open the app again to return to this window.",
+            .ja: "アイコンがノッチに隠れているか、他のメニューバー管理ツール（Ice、Bartender など）に隠されているか、「システム設定 › メニューバー」で表示が許可されていない可能性があります。メニューバーの空きを作るか、これらの設定を確認してください。BarTidy の実行中にアプリをもう一度開くと、この設定ウインドウに戻れます。",
+            .ko: "아이콘이 노치에 가려졌거나, 다른 메뉴 막대 관리 도구(Ice, Bartender 등)에 의해 숨겨졌거나, '시스템 설정 › 메뉴 막대'에서 표시가 허용되지 않았을 수 있습니다. 메뉴 막대 공간을 확보하거나 해당 설정을 확인하세요. BarTidy 실행 중 앱을 다시 열면 이 설정 창으로 돌아올 수 있습니다."
+        ],
         .ctxRescue: [
             .zhHans: "一键自愈",
             .zhHant: "一鍵自癒",
@@ -787,27 +924,6 @@ public enum L10n {
             .en: "No hidden icons",
             .ja: "折りたたまれた項目はありません",
             .ko: "숨겨진 아이콘 없음"
-        ],
-        .popupShowAlwaysHidden: [
-            .zhHans: "显示始终隐藏区",
-            .zhHant: "顯示始終隱藏區",
-            .en: "Show Always Hidden items",
-            .ja: "「常に非表示」を表示",
-            .ko: "'항상 숨김' 항목 표시"
-        ],
-        .popupHideAlwaysHidden: [
-            .zhHans: "收起始终隐藏区",
-            .zhHant: "收合始終隱藏區",
-            .en: "Hide Always Hidden items",
-            .ja: "「常に非表示」を隠す",
-            .ko: "'항상 숨김' 항목 숨기기"
-        ],
-        .popupExpandInline: [
-            .zhHans: "在顶部菜单栏原地展开",
-            .zhHant: "在頂部選單列原地展開",
-            .en: "Expand in menu bar",
-            .ja: "メニューバー内で展開",
-            .ko: "메뉴 막대에서 바로 펼치기"
         ],
         .popupClickHint: [
             .zhHans: " — 左键点击，右键菜单，Option+左键可选点击",

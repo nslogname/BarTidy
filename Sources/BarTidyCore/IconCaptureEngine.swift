@@ -2,6 +2,7 @@ import Foundation
 import AppKit
 import CoreGraphics
 import ScreenCaptureKit
+import os
 
 /// Represents an icon image ready for display in the Layout Manager strip or Popup Bar.
 public struct CapturedMenuItemIcon {
@@ -24,12 +25,44 @@ public struct CapturedMenuItemIcon {
 /// gracefully degrading to app icons / SF Symbols when Screen Recording permission is not granted.
 @MainActor
 public final class IconCaptureEngine {
+    /// Alpha (0-255) a pixel needs to count as drawn; menu bar glyph edges are well above this.
+    private nonisolated static let visibleAlphaThreshold: UInt8 = 24
+
+    /// The hosted menu bar window is a single full-width strip; anything narrower or taller is not it.
+    private static let hostedBarMinWidth: CGFloat = 200
+
+    private static let hostedBarMaxHeight: CGFloat = 64
+
+    private static let logger = Logger(subsystem: "BarTidy", category: "IconCaptureEngine")
+
     private var cache: [String: CapturedMenuItemIcon] = [:]
 
-    public init() {}
+    /// Captures persisted per item identity (frames are not part of the key, so moves keep them). Items that
+    /// stay concealed, e.g. in the macOS 27 « overflow where nothing can be captured, keep their real glyph
+    /// across relaunches instead of dropping to an app icon. Nil disables persistence.
+    private let diskCacheDirectory: URL?
 
+    public nonisolated static var defaultDiskCacheDirectory: URL? {
+        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("BarTidy/MenuBarIcons", isDirectory: true)
+    }
+
+    public init(diskCacheDirectory: URL? = IconCaptureEngine.defaultDiskCacheDirectory) {
+        self.diskCacheDirectory = diskCacheDirectory
+    }
+
+    /// Latest capture of an item from memory, else from the disk cache.
     public func cachedIcon(for item: MenuBarItemSnapshot) -> CapturedMenuItemIcon? {
-        cache[item.identity.persistenceKey]
+        let key = item.identity.persistenceKey
+        if let icon = cache[key] {
+            return icon
+        }
+        guard let url = diskURL(for: key), let image = NSImage(contentsOf: url), image.size.width > 0 else {
+            return nil
+        }
+        let icon = CapturedMenuItemIcon(image: image, isLiveMenuBarCapture: true, logicalSize: image.size)
+        cache[key] = icon
+        return icon
     }
 
     public func clearCache() {
@@ -71,21 +104,26 @@ public final class IconCaptureEngine {
 
         guard PermissionManager.currentStatus().screenRecordingGranted else {
             for item in items {
-                let key = item.identity.persistenceKey
-                result[key] = cache[key] ?? fallbackIcon(for: item)
+                result[item.identity.persistenceKey] = cachedIcon(for: item) ?? fallbackIcon(for: item)
             }
             return result
         }
 
         let scale = NSScreen.main?.backingScaleFactor ?? 2.0
         var scWindowsByID: [CGWindowID: SCWindow] = [:]
+        var hostedBar: (image: CGImage, frame: CGRect)?
 
         if let shareable = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) {
             scWindowsByID = Dictionary(
                 shareable.windows.map { ($0.windowID, $0) },
                 uniquingKeysWith: { first, _ in first }
             )
+            if items.contains(where: { HostedMenuBarReader.isSynthetic($0.windowID) }) {
+                hostedBar = await captureHostedBar(from: shareable, scale: scale)
+            }
         }
+
+        let hostedLayout = hostedBar == nil ? nil : HostedMenuBarReader.readBarLayout()
 
         for item in items {
             let key = item.identity.persistenceKey
@@ -114,15 +152,158 @@ public final class IconCaptureEngine {
                         isLiveMenuBarCapture: true,
                         logicalSize: size
                     )
-                    cache[key] = captured
+                    store(captured, for: key)
                     result[key] = captured
                     continue
                 }
             }
 
-            result[key] = cache[key] ?? fallbackIcon(for: item)
+            // macOS 27+: icons live inside MenuBarAgent's single menu bar window, so crop them from one capture.
+            if let hostedBar, let hostedLayout, !item.isOffscreen,
+               let captured = Self.crop(Self.cropFrame(for: item, layout: hostedLayout), from: hostedBar.image, barFrame: hostedBar.frame, scale: scale) {
+                store(captured, for: key)
+                result[key] = captured
+                continue
+            }
+
+            result[key] = cachedIcon(for: item) ?? fallbackIcon(for: item)
         }
 
         return result
+    }
+
+    /// Keeps a fresh capture in memory and on disk.
+    /// - Parameters:
+    ///   - icon: Live capture.
+    ///   - key: Item `persistenceKey`.
+    private func store(_ icon: CapturedMenuItemIcon, for key: String) {
+        cache[key] = icon
+        guard let url = diskURL(for: key),
+              let cgImage = icon.image.cgImage(forProposedRect: nil, context: nil, hints: nil) else {
+            return
+        }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        // PNG keeps the logical size via its DPI, so Retina captures load back at their point size.
+        rep.size = icon.logicalSize
+        guard let data = rep.representation(using: .png, properties: [:]) else {
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try data.write(to: url, options: .atomic)
+        } catch {
+            Self.logger.error("Failed to cache icon for \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
+        }
+    }
+
+    /// File of an item in the disk cache; the key is percent-encoded so it is always a single safe file name.
+    /// - Parameter key: Item `persistenceKey`.
+    /// - Returns: The file URL, or nil when persistence is disabled.
+    private func diskURL(for key: String) -> URL? {
+        guard let diskCacheDirectory,
+              let name = key.addingPercentEncoding(withAllowedCharacters: .alphanumerics) else {
+            return nil
+        }
+        return diskCacheDirectory.appendingPathComponent(name + ".png", isDirectory: false)
+    }
+
+    /// Picks the crop area of a hosted item. MenuBarAgent's own extras report exact frames, while third-party
+    /// frames bleed 1pt into each neighbor, so those use the MenuBarAgent slot underneath them instead.
+    /// Any Live Activity pill painting into the area is cut off.
+    /// - Parameters:
+    ///   - item: Visible hosted item.
+    ///   - layout: Bar layout from `HostedMenuBarReader.readBarLayout()`.
+    /// - Returns: The area to crop, falling back to the item frame when no slot matches.
+    private static func cropFrame(for item: MenuBarItemSnapshot, layout: HostedMenuBarReader.BarLayout) -> CGRect {
+        var area = item.frame
+        if item.bundleIdentifier != HostedMenuBarReader.menuBarAgentBundleID,
+           let slot = layout.slots.first(where: { $0.minX <= item.frame.midX && item.frame.midX < $0.maxX }) {
+            area = slot
+        }
+        for pill in layout.liveActivities where pill.maxX > area.minX && pill.minX < area.maxX {
+            if pill.midX < area.midX {
+                area = CGRect(x: pill.maxX, y: area.minY, width: area.maxX - pill.maxX, height: area.height)
+            } else {
+                area = CGRect(x: area.minX, y: area.minY, width: pill.minX - area.minX, height: area.height)
+            }
+        }
+        return area
+    }
+
+    /// Captures MenuBarAgent's full-width menu bar window (macOS 27+) once per preview refresh.
+    /// - Parameters:
+    ///   - shareable: Current shareable content.
+    ///   - scale: Backing scale factor.
+    /// - Returns: The bar image and its frame in global CoreGraphics coordinates, or nil if unavailable.
+    private func captureHostedBar(from shareable: SCShareableContent, scale: CGFloat) async -> (image: CGImage, frame: CGRect)? {
+        guard let bar = shareable.windows.first(where: { window in
+            window.owningApplication?.bundleIdentifier == HostedMenuBarReader.menuBarAgentBundleID
+                && window.frame.width >= Self.hostedBarMinWidth
+                && window.frame.height <= Self.hostedBarMaxHeight
+        }) else {
+            return nil
+        }
+        let config = SCStreamConfiguration()
+        config.width = max(1, Int((bar.frame.width * scale).rounded()))
+        config.height = max(1, Int((bar.frame.height * scale).rounded()))
+        config.scalesToFit = false
+        config.showsCursor = false
+        config.backgroundColor = .clear
+        guard let image = try? await SCScreenshotManager.captureImage(
+            contentFilter: SCContentFilter(desktopIndependentWindow: bar),
+            configuration: config
+        ) else {
+            return nil
+        }
+        return (image, bar.frame)
+    }
+
+    /// True when at least one pixel of `image` is noticeably opaque.
+    /// - Parameter image: Image to inspect, typically a small menu bar crop.
+    /// - Returns: False for a fully (or almost fully) transparent image.
+    nonisolated public static func hasVisiblePixels(_ image: CGImage) -> Bool {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0,
+              let context = CGContext(
+                data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+              ) else {
+            return false
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let data = context.data else {
+            return false
+        }
+        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        for offset in stride(from: 3, to: width * height * 4, by: 4) where pixels[offset] > visibleAlphaThreshold {
+            return true
+        }
+        return false
+    }
+
+    /// Crops one status item out of the hosted menu bar capture. The crop spans the full bar height, like the
+    /// legacy per-item window captures, so the views' size-to-height scaling renders it at the usual size.
+    /// - Parameters:
+    ///   - itemFrame: Item frame in global CoreGraphics coordinates.
+    ///   - image: Capture of the whole bar.
+    ///   - barFrame: Frame of the bar window in global CoreGraphics coordinates.
+    ///   - scale: Backing scale factor of the capture.
+    /// - Returns: The item's icon, or nil when the frame falls outside the capture.
+    private static func crop(_ itemFrame: CGRect, from image: CGImage, barFrame: CGRect, scale: CGFloat) -> CapturedMenuItemIcon? {
+        let pixelRect = CGRect(
+            x: (itemFrame.minX - barFrame.minX) * scale,
+            y: 0,
+            width: itemFrame.width * scale,
+            height: barFrame.height * scale
+        ).integral
+        // A folded or not-yet-drawn item leaves an empty area; caching that would blank its icon everywhere.
+        guard CGRect(x: 0, y: 0, width: image.width, height: image.height).contains(pixelRect),
+              let cropped = image.cropping(to: pixelRect),
+              hasVisiblePixels(cropped) else {
+            return nil
+        }
+        let size = NSSize(width: itemFrame.width, height: barFrame.height)
+        return CapturedMenuItemIcon(image: NSImage(cgImage: cropped, size: size), isLiveMenuBarCapture: true, logicalSize: size)
     }
 }

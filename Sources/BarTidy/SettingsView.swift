@@ -99,6 +99,10 @@ public struct SettingsRootView: View {
 private struct GeneralPreferencesView: View {
     @ObservedObject var appState: AppState
 
+    @State private var isConfirmingRelaunch = false
+
+    @State private var relaunchCandidates: [String] = []
+
     var body: some View {
         let lang = appState.preferences.language
         Form {
@@ -116,6 +120,13 @@ private struct GeneralPreferencesView: View {
                 Picker(appState.t(.labelExpandMode), selection: $appState.preferences.expandMode) {
                     ForEach(ExpandPresentationMode.allCases) { mode in
                         Text(mode.localizedTitle(lang: lang)).tag(mode)
+                    }
+                }
+                .pickerStyle(.radioGroup)
+
+                Picker(appState.t(.labelIconStyle), selection: $appState.preferences.iconStyle) {
+                    ForEach(MenuBarIconStyle.allCases) { style in
+                        Text(style.localizedTitle(lang: lang)).tag(style)
                     }
                 }
                 .pickerStyle(.radioGroup)
@@ -193,31 +204,79 @@ private struct GeneralPreferencesView: View {
         .onAppear { appState.refreshMenuBarSpacing() }
     }
 
-    /// Only visible when another tool left custom menu bar spacing behind (or right after restoring it).
+    /// Preset picker for the status item spacing keys; a value written by another tool shows as a disabled custom row.
     @ViewBuilder
     private var menuBarSpacingView: some View {
-        let spacing = appState.menuBarSpacing
-        if spacing.isCustomized {
-            VStack(alignment: .leading, spacing: 6) {
-                Label(appState.t(.spacingCustomizedTitle), systemImage: "exclamationmark.triangle.fill")
-                    .foregroundStyle(.orange)
-                Text(appState.tf(
-                    .spacingCustomizedDetailFormat,
-                    spacing.spacing.map(String.init) ?? appState.t(.spacingValueDefault),
-                    spacing.selectionPadding.map(String.init) ?? appState.t(.spacingValueDefault)
-                ))
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                Button(appState.t(.btnRestoreSpacingDefaults)) {
-                    appState.restoreMenuBarSpacingDefaults()
+        let overrides = appState.menuBarSpacing
+        let current = MenuBarSpacingPreset.matching(overrides)
+        VStack(alignment: .leading, spacing: 6) {
+            Picker(appState.t(.labelMenuBarSpacing), selection: Binding<MenuBarSpacingPreset?>(
+                get: { current },
+                set: { preset in
+                    if let preset, preset != current {
+                        appState.applyMenuBarSpacing(preset)
+                    }
+                }
+            )) {
+                ForEach(MenuBarSpacingPreset.allCases) { preset in
+                    Text(spacingTitle(preset)).tag(Optional(preset))
+                }
+                if current == nil {
+                    Text(appState.tf(
+                        .spacingPresetCustomFormat,
+                        overrides.spacing.map(String.init) ?? appState.t(.spacingValueDefault),
+                        overrides.selectionPadding.map(String.init) ?? appState.t(.spacingValueDefault)
+                    ))
+                    .tag(MenuBarSpacingPreset?.none)
                 }
             }
-        } else if appState.menuBarSpacingRestored {
-            Label(appState.t(.spacingRestoredNotice), systemImage: "checkmark.circle.fill")
+            if overrides.isCramped {
+                Text(appState.t(.spacingTightHint))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if appState.menuBarSpacingPendingRelaunch {
+                Text(appState.t(.spacingPendingRelaunchNotice))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 8) {
+                    Button(appState.t(.btnRelaunchMenuBarApps)) {
+                        relaunchCandidates = appState.menuBarAppsToRelaunch()
+                        isConfirmingRelaunch = true
+                    }
+                    .disabled(appState.isRelaunchingMenuBarApps)
+                    if appState.isRelaunchingMenuBarApps {
+                        ProgressView().controlSize(.small)
+                    }
+                }
+            }
+            if !appState.menuBarAppRelaunchFailures.isEmpty {
+                Label(
+                    appState.tf(.relaunchFailedFormat, appState.menuBarAppRelaunchFailures.joined(separator: ", ")),
+                    systemImage: "exclamationmark.triangle.fill"
+                )
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+            }
         }
+        .alert(appState.t(.relaunchConfirmTitle), isPresented: $isConfirmingRelaunch) {
+            Button(appState.t(.relaunchConfirmButton)) {
+                appState.relaunchMenuBarApps()
+            }
+            Button(appState.t(.btnCancel), role: .cancel) {}
+        } message: {
+            Text(appState.tf(.relaunchConfirmMessageFormat, (relaunchCandidates + ["BarTidy"]).joined(separator: ", ")))
+        }
+    }
+
+    private func spacingTitle(_ preset: MenuBarSpacingPreset) -> String {
+        guard let value = preset.value else {
+            return preset.localizedTitle(lang: appState.preferences.language)
+        }
+        return "\(preset.localizedTitle(lang: appState.preferences.language)) (\(value))"
     }
 
     @ViewBuilder

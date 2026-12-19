@@ -25,7 +25,9 @@ public final class AppState: ObservableObject {
     @Published public var permissions: PermissionManager.Status = PermissionManager.currentStatus()
     @Published public var isHiddenExpanded: Bool = false
     @Published public var isAlwaysHiddenExpanded: Bool = false
-    @Published public var isPopupBarVisible: Bool = false
+    @Published public var isPopupBarVisible: Bool = false {
+        didSet { statusBar.setPopupBarShown(isPopupBarVisible) }
+    }
     @Published public var isReconciling: Bool = false
     @Published public var applyProgressText: String? = nil
     @Published public var draftOrder: [MenuBarSection: [String]] = [.shown: [], .hidden: [], .alwaysHidden: []]
@@ -36,7 +38,12 @@ public final class AppState: ObservableObject {
     @Published public var copiedBrewCommand: Bool = false
     @Published public var menuBarSpacing: MenuBarSpacingOverrides = MenuBarSpacing.currentOverrides()
     /// True after a successful restore in this session; the change only fully applies after logging out and back in.
-    @Published public var menuBarSpacingRestored: Bool = false
+    /// Set after a spacing change until the owning apps are relaunched.
+    @Published public var menuBarSpacingPendingRelaunch: Bool = false
+
+    @Published public var isRelaunchingMenuBarApps: Bool = false
+
+    @Published public var menuBarAppRelaunchFailures: [String] = []
 
     public enum UpdateUIState: Equatable {
         case idle
@@ -72,6 +79,15 @@ public final class AppState: ObservableObject {
     private let preferencesStore = PreferencesStore()
     private let scanner = MenuBarScanner()
     private let reconciler = ReconcilerEngine()
+
+    /// macOS 27+: whether one full scan (zones expanded, « opened) has listed every item since launch.
+    private var hasPeekedOverflow = false
+
+    /// Time for the « overflow to lay out its items after opening.
+    private static let overflowPeekDelay: UInt64 = 600_000_000
+
+    /// Time for MenuBarAgent to re-lay out the bar after its saved positions change.
+    private static let menuBarAgentSettleDelay: UInt64 = 450_000_000
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
@@ -80,6 +96,17 @@ public final class AppState: ObservableObject {
 
     private var isLoadingPreferences = false
     private var autoCollapseTask: Task<Void, Never>?
+
+    private var strayTooltipTask: Task<Void, Never>?
+
+    /// Stray tooltip windows already dismissed and still fading out, so each one is clicked away only once.
+    private var dismissedStrayTooltips: Set<CGWindowID> = []
+
+    /// Misrouted tooltips open about 1s after the cursor stops on «, so sweep often while it is near the bar.
+    private static let strayTooltipFastInterval: UInt64 = 400_000_000
+
+    private static let strayTooltipIdleInterval: UInt64 = 2_000_000_000
+
     private var popupPanel: PopupBarPanel?
     private var lastToggleDate: Date = .distantPast
 
@@ -141,6 +168,7 @@ public final class AppState: ObservableObject {
         }
 
         watchdog.start()
+        startStrayTooltipSweep()
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -157,6 +185,7 @@ public final class AppState: ObservableObject {
 
     public func shutdown() {
         autoCollapseTask?.cancel()
+        strayTooltipTask?.cancel()
         watchdog.stop()
         popupPanel?.hidePanel()
         updateWindowController.close()
@@ -172,13 +201,47 @@ public final class AppState: ObservableObject {
     }
 
     public func restoreMenuBarSpacingDefaults() {
-        if MenuBarSpacing.restoreSystemDefaults() {
-            menuBarSpacingRestored = true
-            log(.info, "已恢复系统默认菜单栏图标间距（注销并重新登录后对所有图标生效）")
+        applyMenuBarSpacing(.system)
+    }
+
+    public func applyMenuBarSpacing(_ preset: MenuBarSpacingPreset) {
+        if MenuBarSpacing.apply(preset) {
+            menuBarSpacingPendingRelaunch = true
+            menuBarAppRelaunchFailures = []
+            log(.info, "菜单栏图标间距已设为「\(preset.localizedTitle(lang: .zhHans))」，相关 App 重启后生效")
         } else {
-            log(.warning, "恢复系统默认菜单栏图标间距失败")
+            log(.warning, "写入菜单栏图标间距失败")
         }
         refreshMenuBarSpacing()
+    }
+
+    /// Names of the apps a relaunch would quit and reopen.
+    public func menuBarAppsToRelaunch() -> [String] {
+        MenuBarAppRelauncher.candidates(owning: items).map { $0.localizedName ?? $0.bundleIdentifier ?? "\($0.processIdentifier)" }
+    }
+
+    /// Quits and reopens every third-party app owning a menu bar item, then BarTidy itself,
+    /// so all of them read the new spacing. BarTidy stays running if any app refused to quit.
+    public func relaunchMenuBarApps() {
+        guard !isRelaunchingMenuBarApps else {
+            return
+        }
+        isRelaunchingMenuBarApps = true
+        let apps = MenuBarAppRelauncher.candidates(owning: items)
+        Task { @MainActor in
+            let failed = await MenuBarAppRelauncher.relaunch(apps)
+            isRelaunchingMenuBarApps = false
+            guard failed.isEmpty else {
+                menuBarAppRelaunchFailures = failed
+                log(.warning, "以下 App 未能重启：\(failed.joined(separator: "、"))")
+                return
+            }
+            log(.info, "已重启 \(apps.count) 个菜单栏 App，正在重启 BarTidy")
+            if !MenuBarAppRelauncher.relaunchSelf() {
+                menuBarSpacingPendingRelaunch = false
+                log(.warning, "BarTidy 无法自动重启，请手动重新打开以应用新间距")
+            }
+        }
     }
 
     public func setLaunchAtLogin(_ enabled: Bool) {
@@ -255,6 +318,11 @@ public final class AppState: ObservableObject {
             return item.displayName.lowercased().contains(q)
                 || item.ownerName.lowercased().contains(q)
                 || (item.bundleIdentifier?.lowercased().contains(q) ?? false)
+        }
+        if statusBar.isHostedMenuBar() {
+            // Hosted scans come ordered right to left by MenuBarAgent's saved positions; folded items only
+            // carry the frame they were last seen at, so their frames cannot order them.
+            return matching.reversed()
         }
         return matching.sorted { lhs, rhs in
             if lhs.frame.minX != rhs.frame.minX {
@@ -381,6 +449,11 @@ public final class AppState: ObservableObject {
 
         guard permissions.accessibilityGranted else {
             log(.warning, "布局规则已保存，但尚未授予「辅助功能」权限，无法同步移动顶部菜单栏图标")
+            return
+        }
+
+        if statusBar.isHostedMenuBar() {
+            await applyDraftThroughMenuBarAgent()
             return
         }
 
@@ -550,6 +623,11 @@ public final class AppState: ObservableObject {
         popupPanel?.show(anchoredTo: statusBar.toggleScreenFrameAppKit())
 
         if permissions.screenRecordingGranted {
+            // On the hosted bar, items folded since the last scan still carry their old frames; rescan so
+            // they are marked offscreen and keep their cached icons instead of cropping empty bar space.
+            if statusBar.isHostedMenuBar() {
+                items = scanCurrentItems()
+            }
             let currentHidden = orderedItems(in: .hidden)
             Task { @MainActor [weak self] in
                 guard let self else { return }
@@ -570,12 +648,6 @@ public final class AppState: ObservableObject {
         autoCollapseTask?.cancel()
         hidePopupBar()
         setExpansionState(hidden: false, alwaysHidden: false)
-    }
-
-    public func expandAllInline() {
-        hidePopupBar()
-        setExpansionState(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
-        scheduleAutoCollapseIfNeeded()
     }
 
     // MARK: - Click Forwarding from Popup Bar
@@ -645,11 +717,23 @@ public final class AppState: ObservableObject {
         statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
         try? await Task.sleep(nanoseconds: 180_000_000)
 
+        // macOS 27+: items that still do not fit are folded into the system «; open it briefly so they are
+        // listed and captured too.
+        let peekedOverflow = statusBar.isHostedMenuBar() && HostedMenuBarReader.setOverflowExpanded(true)
+        if peekedOverflow {
+            try? await Task.sleep(nanoseconds: Self.overflowPeekDelay)
+        }
+        hasPeekedOverflow = true
+
         let scanned = scanCurrentItems()
         self.items = scanned
         let captured = await captureEngine.captureIcons(for: scanned)
         for (k, v) in captured {
             itemIcons[k] = v
+        }
+
+        if peekedOverflow {
+            HostedMenuBarReader.setOverflowExpanded(false)
         }
 
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
@@ -659,10 +743,18 @@ public final class AppState: ObservableObject {
         syncDraftFromLive(force: false)
     }
 
+    /// Icon drawn for an item in the Layout Manager and Popup Bar, honoring the user's icon style.
+    public func displayIcon(for item: MenuBarItemSnapshot) -> CapturedMenuItemIcon? {
+        if preferences.iconStyle == .appIcon {
+            return captureEngine.fallbackIcon(for: item)
+        }
+        return itemIcons[item.identity.persistenceKey]
+    }
+
     public func refreshItemsOnly() {
         self.items = scanCurrentItems()
         for item in items where itemIcons[item.identity.persistenceKey] == nil {
-            itemIcons[item.identity.persistenceKey] = captureEngine.fallbackIcon(for: item)
+            itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
         }
         syncDraftFromLive(force: false)
     }
@@ -685,7 +777,7 @@ public final class AppState: ObservableObject {
         self.items = initialItems
 
         for item in initialItems where itemIcons[item.identity.persistenceKey] == nil {
-            itemIcons[item.identity.persistenceKey] = captureEngine.fallbackIcon(for: item)
+            itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
         }
 
         let plan = reconciler.planActions(
@@ -712,6 +804,11 @@ public final class AppState: ObservableObject {
             if !quietIfClean {
                 log(.warning, "[\(trigger)] 检测到 \(plan.actions.count) 个错位/被隐藏图标，但尚未授予“辅助功能”权限")
             }
+            return
+        }
+
+        if statusBar.isHostedMenuBar() {
+            await reconcileThroughMenuBarAgent(plan.actions, trigger: trigger, forceCapturePreviews: forceCapturePreviews)
             return
         }
 
@@ -783,6 +880,108 @@ public final class AppState: ObservableObject {
         syncDraftFromLive(force: false)
     }
 
+    // MARK: - macOS 27+ MenuBarAgent positions
+
+    /// macOS 27+: whether the Layout Manager still needs one full scan, since folded items are only listed
+    /// after they have been seen once.
+    public var needsOverflowPeek: Bool {
+        !hasPeekedOverflow && statusBar.isHostedMenuBar()
+    }
+
+    /// macOS 27+: applies the draft by rewriting MenuBarAgent's saved positions in one write, which also
+    /// moves items folded into the « overflow that Cmd+drag cannot reach.
+    private func applyDraftThroughMenuBarAgent() async {
+        guard let anchors = statusBar.menuBarAgentAnchors() else { return }
+        isReconciling = true
+        defer {
+            isReconciling = false
+            applyProgressText = nil
+        }
+        applyProgressText = t(.progressPreparing)
+
+        let agentKeys = Dictionary(
+            items.compactMap { item in item.menuBarAgentKey.map { (item.identity.persistenceKey, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let positions = MenuBarAgentLayout.readPositions()
+        let order = MenuBarAgentLayout.order(
+            draft: draftOrder,
+            agentKeys: agentKeys,
+            anchors: anchors,
+            toggleKey: statusBar.menuBarAgentToggleKey(),
+            positions: positions
+        )
+        guard let changed = writeMenuBarAgentOrder(order, positions: positions) else {
+            log(.warning, "写入系统菜单栏位置失败，布局未应用")
+            return
+        }
+        try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
+
+        items = scanCurrentItems()
+        let misplaced = items.filter { item in
+            agentKeys[item.identity.persistenceKey] != nil
+                && draftOrder[item.currentSection]?.contains(item.identity.persistenceKey) == false
+        }
+        let unmovable = draftOrder.values.joined().filter { agentKeys[$0] == nil }.count
+        if misplaced.isEmpty {
+            log(.healed, "布局应用完成（改写 \(changed) 个系统位置）")
+        } else {
+            log(.warning, "布局应用后仍有 \(misplaced.count) 个图标不在目标分区：\(misplaced.map(\.displayName).joined(separator: "、"))")
+        }
+        if unmovable > 0 {
+            log(.warning, "\(unmovable) 个图标没有系统位置记录，无法移动")
+        }
+        syncDraftFromLive(force: true)
+    }
+
+    /// macOS 27+: moves misplaced items into their zones by rewriting MenuBarAgent's saved positions.
+    /// Items folded into the « overflow by a crowded bar but already in the right zone are left alone.
+    private func reconcileThroughMenuBarAgent(_ actions: [ReconcileAction], trigger: String, forceCapturePreviews: Bool) async {
+        let pending = actions.filter { $0.item.currentSection != $0.destination && $0.item.menuBarAgentKey != nil }
+        if !pending.isEmpty, let anchors = statusBar.menuBarAgentAnchors() {
+            let positions = MenuBarAgentLayout.readPositions()
+            // Order against every saved key, so a move lands right next to the spacer even when the zone's
+            // other items have not been seen since launch.
+            let keys = Set(positions.keys)
+            let moves = Dictionary(pending.map { ($0.item.menuBarAgentKey!, $0.destination) }, uniquingKeysWith: { first, _ in first })
+
+            if let order = MenuBarAgentLayout.order(moving: moves, in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors),
+               writeMenuBarAgentOrder(order, positions: positions) != nil {
+                try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
+                items = scanCurrentItems()
+                for action in pending {
+                    let live = items.first { $0.identity == action.item.identity }
+                    if let live, live.currentSection == action.destination {
+                        reconciler.recordMoveOutcome(for: action.item.identity, outcome: .moved(newFrame: live.frame))
+                        let verb = (action.reason == .rescuedRelaunchedApp) ? "自动捞回" : "已归位"
+                        log(action.reason == .rescuedRelaunchedApp ? .healed : .info, "[\(trigger)] \(verb) \(action.item.displayName) → \(action.destination.displayTitle)")
+                    } else {
+                        reconciler.recordMoveOutcome(for: action.item.identity, outcome: .failedDidNotMove(before: action.item.frame, after: live?.frame ?? action.item.frame))
+                        log(.warning, "[\(trigger)] \(action.item.displayName) 未能移到\(action.destination.displayTitle)，已加入退避重试队列")
+                    }
+                }
+            } else {
+                log(.warning, "[\(trigger)] 写入系统菜单栏位置失败，本次归位跳过")
+            }
+        }
+
+        if forceCapturePreviews {
+            await performPreviewRefresh()
+        } else {
+            syncDraftFromLive(force: false)
+        }
+    }
+
+    /// Writes the positions that produce a right-to-left order; clock and Control Center keep theirs.
+    /// - Returns: Number of rewritten positions, or nil when the write did not stick.
+    private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int]) -> Int? {
+        let fixed = Set(items.filter(\.isSystemImmovable).compactMap(\.menuBarAgentKey))
+        let updates = MenuBarAgentLayout.plannedPositions(for: order.map {
+            MenuBarAgentLayout.Slot(key: $0, position: positions[$0], isFixed: fixed.contains($0))
+        })
+        return MenuBarAgentLayout.writePositions(updates) ? updates.count : nil
+    }
+
     // MARK: - Helpers
 
     private func scanCurrentItems() -> [MenuBarItemSnapshot] {
@@ -790,7 +989,9 @@ public final class AppState: ObservableObject {
         return scanner.scan(
             geometry: geometry,
             language: preferences.language,
-            ownWindowIDs: statusBar.ownWindowIDs()
+            ownWindowIDs: statusBar.ownWindowIDs(),
+            hostedMenuBar: statusBar.isHostedMenuBar(),
+            hostedAnchors: statusBar.menuBarAgentAnchors()
         )
     }
 
@@ -820,6 +1021,45 @@ public final class AppState: ObservableObject {
                 self.setExpansionState(hidden: false, alwaysHidden: false)
                 return
             }
+        }
+    }
+
+    /// Keeps closing tooltips that macOS 27 opens for the wrong status item (see `StrayTooltipSweeper`).
+    /// The hosted check runs per sweep because the toggle's window may not be hosted yet right after setup.
+    private func startStrayTooltipSweep() {
+        strayTooltipTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                let interval = Self.isCursorNearMenuBar() ? Self.strayTooltipFastInterval : Self.strayTooltipIdleInterval
+                try? await Task.sleep(nanoseconds: interval)
+                self?.sweepStrayTooltips()
+            }
+        }
+    }
+
+    private func sweepStrayTooltips() {
+        guard statusBar.isHostedMenuBar() else {
+            return
+        }
+        let tooltips = StrayTooltipSweeper.onscreenTooltips()
+        dismissedStrayTooltips.formIntersection(tooltips.map(\.windowNumber))
+        guard !tooltips.isEmpty, permissions.accessibilityGranted else {
+            return
+        }
+        let owners = Set(items.map(\.pid))
+        let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // Cheap pass first: only read the owners' icons through Accessibility when a tooltip could be stray.
+        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost)
+            .filter { !dismissedStrayTooltips.contains($0.windowNumber) }
+        guard !candidates.isEmpty else {
+            return
+        }
+        let visible = Dictionary(grouping: HostedMenuBarReader.readVisibleEntries(of: Set(candidates.map(\.pid))), by: \.pid)
+            .mapValues { $0.map(\.frame) }
+        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost) {
+            StrayTooltipSweeper.dismiss(pid: stray.pid)
+            dismissedStrayTooltips.insert(stray.windowNumber)
+            let name = NSRunningApplication(processIdentifier: stray.pid)?.localizedName ?? "\(stray.pid)"
+            log(.info, "已关闭 \(name) 被系统错误弹出的菜单栏提示框")
         }
     }
 

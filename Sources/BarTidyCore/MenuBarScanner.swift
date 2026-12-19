@@ -42,6 +42,57 @@ public final class MenuBarScanner {
         "Hearing": (.sysHearing, "ear")
     ]
 
+    /// macOS 27+ MenuBarAgent system extras, keyed by their stable `AXIdentifier`.
+    private static let hostedSystemMeta: [String: (key: L10nKey, symbol: String)] = [
+        "com.apple.menuextra.clock": (.sysClock, "clock"),
+        "com.apple.menuextra.controlcenter": (.sysControlCenter, "switch.2"),
+        "com.apple.menuextra.wifi": (.sysWiFi, "wifi"),
+        "com.apple.menuextra.focusmode": (.sysFocusModes, "moon.fill")
+    ]
+
+    /// macOS 27+ system extras that macOS refuses to move via Cmd+Drag.
+    private static let hostedImmovableIdentifiers: Set<String> = [
+        "com.apple.menuextra.clock",
+        "com.apple.menuextra.controlcenter"
+    ]
+
+    private static let genericSystemSymbol = "switch.2"
+
+    /// Raw status item gathered from either CGWindowList (macOS 14-26) or Accessibility (macOS 27+).
+    private struct RawItem {
+        /// Real WindowServer window; nil for hosted items, which get a synthetic ID once their identity is known.
+        let windowID: CGWindowID?
+        let pid: pid_t
+        let bundleID: String?
+        let ownerName: String
+        /// Window title (legacy) or `AXIdentifier` (hosted); doubles as the identity hint.
+        let title: String
+        /// Localized `AXDescription` for hosted system extras without a known name.
+        let accessibilityDescription: String?
+        let frame: CGRect
+        let isOffscreen: Bool
+        let isSystemImmovable: Bool
+        let isControlCenter: Bool
+        /// macOS 27+: key in MenuBarAgent's saved positions.
+        var agentKey: String? = nil
+    }
+
+    /// macOS 27+: every item last seen by Accessibility. Items folded into the system « overflow (by a
+    /// collapsed spacer or a crowded notch bar) are no longer listed, so they are restored from here.
+    private var concealedHostedItems: [String: MenuBarItemSnapshot] = [:]
+
+    /// macOS 26: last proven source app of each Control Center-hosted status window, used only while
+    /// Accessibility momentarily fails to report the item (e.g. a busy app hitting the messaging timeout).
+    private var sourcePIDsByWindow: [CGWindowID: pid_t] = [:]
+
+    /// macOS 26 (reported as 16.0 to binaries linked against older SDKs) hosts every status item window in
+    /// Control Center, so `kCGWindowOwnerPID` no longer names the app that created the item.
+    private static let controlCenterHostsAllItems = ProcessInfo.processInfo.isOperatingSystemAtLeast(
+        OperatingSystemVersion(majorVersion: 16, minorVersion: 0, patchVersion: 0)
+    )
+
+    private static let controlCenterBundleID = "com.apple.controlcenter"
+
     public init() {}
 
     /// Scan all menu bar status item windows across the current session.
@@ -49,8 +100,13 @@ public final class MenuBarScanner {
         geometry: SpacerGeometry,
         language: AppLanguage = .system,
         ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
-        ownWindowIDs: Set<CGWindowID> = []
+        ownWindowIDs: Set<CGWindowID> = [],
+        hostedMenuBar: Bool = false,
+        hostedAnchors: MenuBarAgentLayout.ZoneAnchors? = nil
     ) -> [MenuBarItemSnapshot] {
+        if hostedMenuBar {
+            return scanHosted(geometry: geometry, language: language, ownPID: ownPID, anchors: hostedAnchors)
+        }
         // Use .optionAll so we still detect status items pushed offscreen by collapsed spacers,
         // while filtering out inactive/hidden in-screen ghost windows (`!isOnscreen && !isOffscreen`).
         guard let rawList = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
@@ -69,19 +125,15 @@ public final class MenuBarScanner {
             }
         )
 
-        struct RawItem {
-            let windowID: CGWindowID
-            let pid: pid_t
-            let bundleID: String?
-            let ownerName: String
-            let title: String
-            let frame: CGRect
-            let isOffscreen: Bool
-            let isSystemImmovable: Bool
-            let isControlCenter: Bool
-        }
-
         var collected: [RawItem] = []
+        let resolvesHostedOwners = Self.controlCenterHostsAllItems && AXIsProcessTrusted()
+        var accessibilityItems: [HostedMenuBarReader.Entry]?
+        var seenHostedWindows: Set<CGWindowID> = []
+        defer {
+            if resolvesHostedOwners {
+                sourcePIDsByWindow = sourcePIDsByWindow.filter { seenHostedWindows.contains($0.key) }
+            }
+        }
 
         for info in rawList {
             guard let layer = info[kCGWindowLayer as String] as? Int,
@@ -137,20 +189,35 @@ public final class MenuBarScanner {
                 continue
             }
 
-            let app = runningAppsByPID[pidNum]
+            var sourcePID = pidNum
+            if resolvesHostedOwners, Self.isControlCenter(runningAppsByPID[pidNum], ownerName: ownerName) {
+                if accessibilityItems == nil {
+                    accessibilityItems = HostedMenuBarReader.readVisibleEntries(excluding: 0)
+                }
+                seenHostedWindows.insert(windowNumber)
+                // Unproven windows are left out rather than filed under Control Center, so rules never act on them.
+                guard let resolved = resolveSourcePID(of: windowNumber, frame: frame, items: accessibilityItems ?? [], running: runningAppsByPID),
+                      resolved != ownPID else {
+                    continue
+                }
+                sourcePID = resolved
+            }
+
+            let app = runningAppsByPID[sourcePID]
             let bundleID = app?.bundleIdentifier
-            let isControlCenter = (bundleID?.lowercased() == "com.apple.controlcenter")
-                || ownerName == "Control Center"
-                || ownerName == "控制中心"
+            let isControlCenter = sourcePID == pidNum
+                ? Self.isControlCenter(app, ownerName: ownerName)
+                : bundleID?.lowercased() == Self.controlCenterBundleID
 
             let isImmovable = isControlCenter && Self.immovableControlCenterTitles.contains(title)
 
             collected.append(RawItem(
                 windowID: windowNumber,
-                pid: pidNum,
+                pid: sourcePID,
                 bundleID: bundleID,
                 ownerName: app?.localizedName ?? ownerName,
                 title: title,
+                accessibilityDescription: nil,
                 frame: frame,
                 isOffscreen: offscreen,
                 isSystemImmovable: isImmovable,
@@ -158,6 +225,204 @@ public final class MenuBarScanner {
             ))
         }
 
+        return Self.buildSnapshots(from: collected, language: language) { item in
+            SectionClassifier.classify(itemFrame: item.frame, geometry: geometry)
+        }
+    }
+
+    /// Whether a status window belongs to Control Center, by bundle ID or (localized) owner name.
+    /// - Parameters:
+    ///   - app: Running app owning the window, if known.
+    ///   - ownerName: `kCGWindowOwnerName` of the window.
+    /// - Returns: True for Control Center.
+    private static func isControlCenter(_ app: NSRunningApplication?, ownerName: String) -> Bool {
+        app?.bundleIdentifier?.lowercased() == controlCenterBundleID
+            || ownerName == "Control Center"
+            || ownerName == "控制中心"
+    }
+
+    /// macOS 26: proves which app drew a Control Center-hosted status window by matching it against every
+    /// app's Accessibility items, falling back to the last proof while the app is still running.
+    /// - Parameters:
+    ///   - windowID: Status window.
+    ///   - frame: Its current frame.
+    ///   - items: Accessibility items of all apps, BarTidy included.
+    ///   - running: Running apps by PID.
+    /// - Returns: The source app's PID, or nil when it cannot be proven.
+    private func resolveSourcePID(
+        of windowID: CGWindowID,
+        frame: CGRect,
+        items: [HostedMenuBarReader.Entry],
+        running: [pid_t: NSRunningApplication]
+    ) -> pid_t? {
+        if let index = HostedMenuBarReader.indexOfItem(drawnBy: frame, in: items.map(\.frame)) {
+            sourcePIDsByWindow[windowID] = items[index].pid
+            return items[index].pid
+        }
+        guard let cached = sourcePIDsByWindow[windowID], running[cached] != nil else {
+            return nil
+        }
+        return cached
+    }
+
+    /// Resolves an item's current on-screen frame right before it is clicked or dragged.
+    /// - Parameter item: Snapshot from an earlier scan.
+    /// - Returns: The live frame; for macOS 27+ hosted items nil when the item is no longer visible,
+    ///   so callers never act on a stale position.
+    public static func resolveLiveFrame(for item: MenuBarItemSnapshot) -> CGRect? {
+        guard HostedMenuBarReader.isSynthetic(item.windowID) else {
+            return CGSBridge.shared.screenRect(for: item.windowID) ?? item.frame
+        }
+        let ownerKey = item.identity.ownerKey
+        let entries = HostedMenuBarReader.readVisibleEntries(excluding: ProcessInfo.processInfo.processIdentifier)
+            .filter { ($0.bundleID ?? $0.ownerName) == ownerKey }
+        let snapshots = buildSnapshots(from: entries.map(Self.rawItem(from:)), language: .system) { _ in .shown }
+        return snapshots.first { $0.windowID == item.windowID }?.frame
+    }
+
+    /// macOS 27+ scan: visible items come from Accessibility, folded ones from the last scan that saw them.
+    /// Zones come from MenuBarAgent's saved positions, which stay valid while an item is folded away.
+    /// - Parameters:
+    ///   - geometry: Current spacer geometry, the fallback when no position is saved.
+    ///   - language: UI language for friendly names.
+    ///   - ownPID: BarTidy's process, excluded from the scan.
+    ///   - anchors: BarTidy's spacer keys in the saved positions.
+    /// - Returns: Snapshots ordered right to left.
+    private func scanHosted(
+        geometry: SpacerGeometry,
+        language: AppLanguage,
+        ownPID: pid_t,
+        anchors: MenuBarAgentLayout.ZoneAnchors?
+    ) -> [MenuBarItemSnapshot] {
+        let positions = MenuBarAgentLayout.readPositions()
+        let section: (CGRect, String?) -> MenuBarSection = { frame, key in
+            if let anchors, let key, let position = positions[key],
+               let section = MenuBarAgentLayout.section(ofPosition: position, positions: positions, anchors: anchors) {
+                return section
+            }
+            return SectionClassifier.classifyHosted(itemFrame: frame, geometry: geometry)
+        }
+        let raw = Self.assigningAgentKeys(
+            to: HostedMenuBarReader.readVisibleEntries(excluding: ownPID).map(Self.rawItem(from:)),
+            positions: positions
+        )
+        let visible = Self.buildSnapshots(from: raw, language: language) { section($0.frame, $0.agentKey) }
+        let visibleKeys = Set(visible.map(\.id))
+        let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        // Collapsed zones fold their items away entirely; Shown items only fold behind a « button, so without
+        // one a Shown item that is not visible is really gone.
+        let hasOverflow = HostedMenuBarReader.hasOverflow()
+
+        var known: [String: MenuBarItemSnapshot] = [:]
+        for (key, item) in concealedHostedItems where !visibleKeys.contains(key) && runningPIDs.contains(item.pid) {
+            let current = section(item.frame, item.menuBarAgentKey)
+            if hasOverflow || current != .shown {
+                known[key] = Self.foldedCopy(of: item, section: current)
+            }
+        }
+        let folded = Array(known.values)
+        for item in visible {
+            known[item.id] = item
+        }
+        concealedHostedItems = known
+
+        let all = visible + folded
+        if all.allSatisfy({ $0.menuBarAgentKey.flatMap { positions[$0] } != nil }) {
+            // Instances of one app share a key, hence a position; keep their on-screen order among themselves.
+            return all.sorted { lhs, rhs in
+                let left = positions[lhs.menuBarAgentKey!]!
+                let right = positions[rhs.menuBarAgentKey!]!
+                return left != right ? left < right : lhs.frame.maxX > rhs.frame.maxX
+            }
+        }
+        return all.sorted { $0.frame.maxX > $1.frame.maxX }
+    }
+
+    /// Pairs hosted items with their MenuBarAgent keys. An app's items and its saved keys are both matched
+    /// right to left, because folding into the « overflow always removes an app's leftmost items first.
+    /// - Parameters:
+    ///   - items: Visible raw items.
+    ///   - positions: Result of `MenuBarAgentLayout.readPositions()`.
+    /// - Returns: The items with `agentKey` set where a key exists.
+    private static func assigningAgentKeys(to items: [RawItem], positions: [String: Int]) -> [RawItem] {
+        var keysByBundle: [String: [String]] = [:]
+        var nextIndexByBundle: [String: Int] = [:]
+        let rightToLeft = items.indices.sorted { items[$0].frame.maxX > items[$1].frame.maxX }
+        var result = items
+        for index in rightToLeft {
+            let item = items[index]
+            if item.bundleID == HostedMenuBarReader.menuBarAgentBundleID {
+                result[index].agentKey = MenuBarAgentLayout.moduleKey(forIdentifier: item.title)
+                continue
+            }
+            guard let bundleID = item.bundleID else {
+                continue
+            }
+            let keys = keysByBundle[bundleID] ?? MenuBarAgentLayout.statusKeys(forBundleID: bundleID, in: positions)
+            keysByBundle[bundleID] = keys
+            let next = nextIndexByBundle[bundleID] ?? 0
+            nextIndexByBundle[bundleID] = next + 1
+            // Instances of the same app share their autosave names, hence their keys.
+            if !keys.isEmpty {
+                result[index].agentKey = keys[min(next, keys.count - 1)]
+            }
+        }
+        return result
+    }
+
+    /// Converts an Accessibility entry into the shared raw item form.
+    /// - Parameter entry: Visible hosted status item.
+    /// - Returns: Raw item without a window ID.
+    private static func rawItem(from entry: HostedMenuBarReader.Entry) -> RawItem {
+        let isSystem = entry.bundleID == HostedMenuBarReader.menuBarAgentBundleID
+        return RawItem(
+            windowID: nil,
+            pid: entry.pid,
+            bundleID: entry.bundleID,
+            ownerName: entry.ownerName,
+            title: entry.identifier,
+            accessibilityDescription: entry.accessibilityDescription,
+            frame: entry.frame,
+            isOffscreen: false,
+            isSystemImmovable: isSystem && hostedImmovableIdentifiers.contains(entry.identifier),
+            isControlCenter: isSystem
+        )
+    }
+
+    /// Copies a snapshot that is currently folded into the system overflow, flagged as offscreen.
+    /// - Parameters:
+    ///   - item: Snapshot captured while the item was visible.
+    ///   - section: Its current zone.
+    /// - Returns: The same item with `isOffscreen == true`.
+    private static func foldedCopy(of item: MenuBarItemSnapshot, section: MenuBarSection) -> MenuBarItemSnapshot {
+        MenuBarItemSnapshot(
+            windowID: item.windowID,
+            pid: item.pid,
+            bundleIdentifier: item.bundleIdentifier,
+            ownerName: item.ownerName,
+            windowTitle: item.windowTitle,
+            identity: item.identity,
+            frame: item.frame,
+            isOffscreen: true,
+            isSystemImmovable: item.isSystemImmovable,
+            currentSection: section,
+            customDisplayName: item.customDisplayName,
+            fallbackSymbolName: item.fallbackSymbolName,
+            menuBarAgentKey: item.menuBarAgentKey
+        )
+    }
+
+    /// Assigns stable identities, friendly names and sections to raw items.
+    /// - Parameters:
+    ///   - collected: Raw items from either scan path.
+    ///   - language: UI language for friendly names.
+    ///   - section: Section classifier for one item.
+    /// - Returns: Snapshots ordered right to left.
+    private static func buildSnapshots(
+        from collected: [RawItem],
+        language: AppLanguage,
+        section classify: (RawItem) -> MenuBarSection
+    ) -> [MenuBarItemSnapshot] {
         // Count occurrences per display base name so multi-icon / multi-instance apps (e.g. dual QQ, MenubarX) get clear #1/#2 labels.
         var baseNameCounts: [String: Int] = [:]
         for item in collected where !item.isControlCenter {
@@ -176,7 +441,7 @@ public final class MenuBarScanner {
                 if lhs.frame.maxX != rhs.frame.maxX {
                     return lhs.frame.maxX > rhs.frame.maxX
                 }
-                return lhs.windowID < rhs.windowID
+                return (lhs.windowID ?? 0) < (rhs.windowID ?? 0)
             }
             // Multi-instance apps can expose the same window title twice; a shared hint would collapse
             // both items onto one persistenceKey, so fall back to the index key for duplicated titles.
@@ -190,15 +455,18 @@ public final class MenuBarScanner {
                     itemIndex: idx,
                     hintTitle: (titleCounts[item.title] ?? 0) > 1 ? nil : item.title
                 )
-                let section = SectionClassifier.classify(itemFrame: item.frame, geometry: geometry)
+                let section = classify(item)
 
                 var friendlyName: String? = nil
                 var symbolName: String? = nil
 
                 if item.isControlCenter {
-                    if let meta = Self.controlCenterMeta[item.title] {
+                    if let meta = Self.controlCenterMeta[item.title] ?? Self.hostedSystemMeta[item.title] {
                         friendlyName = L10n.text(meta.key, lang: language)
                         symbolName = meta.symbol
+                    } else if let description = item.accessibilityDescription {
+                        friendlyName = description.isEmpty ? item.title : description
+                        symbolName = Self.genericSystemSymbol
                     } else if !item.title.isEmpty {
                         friendlyName = "\(L10n.text(.sysControlCenter, lang: language)) · \(item.title)"
                         symbolName = "switch.2"
@@ -222,7 +490,7 @@ public final class MenuBarScanner {
                 }
 
                 snapshots.append(MenuBarItemSnapshot(
-                    windowID: item.windowID,
+                    windowID: item.windowID ?? HostedMenuBarReader.syntheticWindowID(pid: item.pid, persistenceKey: identity.persistenceKey),
                     pid: item.pid,
                     bundleIdentifier: item.bundleID,
                     ownerName: item.ownerName,
@@ -233,7 +501,8 @@ public final class MenuBarScanner {
                     isSystemImmovable: item.isSystemImmovable,
                     currentSection: section,
                     customDisplayName: friendlyName,
-                    fallbackSymbolName: symbolName
+                    fallbackSymbolName: symbolName,
+                    menuBarAgentKey: item.agentKey
                 ))
             }
         }

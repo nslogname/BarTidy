@@ -16,6 +16,14 @@ public final class StatusBarController: NSObject {
     /// Toggle content width: the ~17pt dot row keeps ~2.4pt per side, matching system items like Wi-Fi.
     /// macOS adds the system status item spacing on top of this, just as for every other item.
     public static let toggleLength: CGFloat = 22
+    /// Clearance below the hosted menu bar's width limit for a single item (half the screen width on macOS 27).
+    public static let hostedSpacerLimitMargin: CGFloat = 8
+    /// Assumed per-item selection padding when it cannot be measured (the toggle itself is folded away).
+    public static let fallbackHostedItemPadding: CGFloat = 32
+
+    public static let toggleAutosaveName = "BarTidy.Toggle"
+    public static let hiddenSpacerAutosaveName = "BarTidy.HiddenSpacer"
+    public static let alwaysHiddenSpacerAutosaveName = "BarTidy.AlwaysHiddenSpacer"
 
     private let statusBar = NSStatusBar.system
     private var toggleItem: NSStatusItem!
@@ -27,6 +35,8 @@ public final class StatusBarController: NSObject {
 
     public private(set) var isHiddenExpanded: Bool = false
     public private(set) var isAlwaysHiddenExpanded: Bool = false
+    /// The Popup Bar counts as expanded for the toggle icon, though the spacers stay collapsed.
+    private var isPopupBarShown = false
 
     public var onToggleClick: ((_ includeAlwaysHidden: Bool) -> Void)?
     public var onRightClickMenu: ((_ sender: NSStatusBarButton) -> Void)?
@@ -38,7 +48,7 @@ public final class StatusBarController: NSObject {
 
     public func setup(alwaysHiddenEnabled: Bool, hoverEnabled: Bool, language: AppLanguage = .system) {
         let toggle = statusBar.statusItem(withLength: Self.toggleLength)
-        toggle.autosaveName = "BarTidy.Toggle"
+        toggle.autosaveName = Self.toggleAutosaveName
         if let button = toggle.button {
             button.target = self
             button.action = #selector(handleToggleClicked(_:))
@@ -48,7 +58,7 @@ public final class StatusBarController: NSObject {
         self.toggleItem = toggle
 
         let hiddenSpacer = statusBar.statusItem(withLength: Self.collapsedSpacerLength)
-        hiddenSpacer.autosaveName = "BarTidy.HiddenSpacer"
+        hiddenSpacer.autosaveName = Self.hiddenSpacerAutosaveName
         if let btn = hiddenSpacer.button {
             btn.appearsDisabled = true
             btn.title = ""
@@ -68,7 +78,7 @@ public final class StatusBarController: NSObject {
         if enabled {
             if alwaysHiddenSpacerItem == nil {
                 let spacer = statusBar.statusItem(withLength: Self.collapsedSpacerLength)
-                spacer.autosaveName = "BarTidy.AlwaysHiddenSpacer"
+                spacer.autosaveName = Self.alwaysHiddenSpacerAutosaveName
                 if let btn = spacer.button {
                     btn.appearsDisabled = true
                     btn.title = ""
@@ -111,6 +121,12 @@ public final class StatusBarController: NSObject {
         applyExpansionVisuals()
     }
 
+    /// Switches the toggle between ••• and ○○○ while the Popup Bar is open.
+    public func setPopupBarShown(_ shown: Bool) {
+        isPopupBarShown = shown
+        updateToggleIcon()
+    }
+
     /// Resets all spacers to 0pt prior to app quit so macOS immediately reveals all items.
     public func resetAllSpacersForTermination() {
         hoverMonitorTimer?.invalidate()
@@ -123,8 +139,9 @@ public final class StatusBarController: NSObject {
     public func ownWindowIDs() -> Set<CGWindowID> {
         var ids: Set<CGWindowID> = []
         for item in [toggleItem, hiddenSpacerItem, alwaysHiddenSpacerItem] {
-            if let num = item?.button?.window?.windowNumber, num > 0 {
-                ids.insert(CGWindowID(num))
+            // macOS 27 hosts status items out of process and reports a sentinel windowNumber (2^32).
+            if let num = item?.button?.window?.windowNumber, num > 0, let id = CGWindowID(exactly: num) {
+                ids.insert(id)
             }
         }
         return ids
@@ -139,6 +156,48 @@ public final class StatusBarController: NSObject {
         toggleItem?.button?.window?.frame
     }
 
+    /// Whether the ••• toggle is actually visible to the user: not occluded (e.g. disallowed in the menu bar
+    /// or hidden by another menu bar manager), on some screen, and not sitting under a camera notch.
+    public func isToggleVisibleToUser() -> Bool {
+        guard let window = toggleItem?.button?.window else { return false }
+        // An auto-hidden menu bar reports its windows as occluded; only trust occlusion while it is shown.
+        if NSMenu.menuBarVisible() && !window.occlusionState.contains(.visible) {
+            return false
+        }
+        let frame = window.frame
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: frame.midX, y: frame.midY)) }) else {
+            return false
+        }
+        guard let left = screen.auxiliaryTopLeftArea, let right = screen.auxiliaryTopRightArea else {
+            return true
+        }
+        // Derive the notch from the widths of the unobscured corners, independent of their coordinate origin.
+        let notchRange = (screen.frame.minX + left.width)...(screen.frame.maxX - right.width)
+        return !(notchRange.contains(frame.minX) || notchRange.contains(frame.maxX))
+    }
+
+    /// macOS 27+ hosts status items in MenuBarAgent; they report a window number outside the 32-bit CGWindowID range.
+    public func isHostedMenuBar() -> Bool {
+        guard let number = toggleItem?.button?.window?.windowNumber else { return false }
+        return CGWindowID(exactly: number) == nil
+    }
+
+    /// macOS 27+: keys of BarTidy's spacers in MenuBarAgent's saved positions, i.e. the zone boundaries.
+    public func menuBarAgentAnchors() -> MenuBarAgentLayout.ZoneAnchors? {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return nil }
+        return MenuBarAgentLayout.ZoneAnchors(
+            hiddenSpacerKey: MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: Self.hiddenSpacerAutosaveName),
+            alwaysHiddenSpacerKey: alwaysHiddenSpacerItem == nil
+                ? nil
+                : MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: Self.alwaysHiddenSpacerAutosaveName)
+        )
+    }
+
+    /// macOS 27+: key of the ••• toggle in MenuBarAgent's saved positions.
+    public func menuBarAgentToggleKey() -> String? {
+        Bundle.main.bundleIdentifier.map { MenuBarAgentLayout.statusKey(bundleID: $0, autosaveName: Self.toggleAutosaveName) }
+    }
+
     public func currentGeometry() -> SpacerGeometry {
         let primaryScreen = NSScreen.screens.first
         let primaryBounds = primaryScreen?.frame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
@@ -147,7 +206,8 @@ public final class StatusBarController: NSObject {
         func liveCGRect(for item: NSStatusItem?) -> CGRect? {
             guard let window = item?.button?.window else { return nil }
             if window.windowNumber > 0,
-               let wsRect = CGSBridge.shared.screenRect(for: CGWindowID(window.windowNumber)) {
+               let id = CGWindowID(exactly: window.windowNumber),
+               let wsRect = CGSBridge.shared.screenRect(for: id) {
                 return wsRect
             }
             return appKitToCGRect(window.frame)
@@ -163,27 +223,53 @@ public final class StatusBarController: NSObject {
         )
     }
 
-    private func applyExpansionVisuals() {
-        // Bartender-style solid three dots (•••) when collapsed, hollow three circles (○○○) when expanded.
-        if let button = toggleItem?.button {
-            let expanded = isHiddenExpanded || isAlwaysHiddenExpanded
-            button.image = Self.makeThreeDotsIcon(hollow: expanded)
-            button.title = ""
+    /// Bartender-style solid three dots (•••) when collapsed, hollow three circles (○○○) when expanded.
+    private func updateToggleIcon() {
+        guard let button = toggleItem?.button else {
+            return
         }
+        button.image = Self.makeThreeDotsIcon(hollow: isHiddenExpanded || isAlwaysHiddenExpanded || isPopupBarShown)
+        button.title = ""
+    }
+
+    private func applyExpansionVisuals() {
+        updateToggleIcon()
 
         let openLen = isMovingAnchorActive ? Self.movingAnchorSpacerLength : Self.expandedSpacerLength
 
         // Hidden spacer: 0pt seamless invisible divider when expanded, 5000pt barrier when collapsed.
         if let hiddenBtn = hiddenSpacerItem?.button {
-            hiddenSpacerItem.length = isHiddenExpanded ? openLen : Self.collapsedSpacerLength
+            hiddenSpacerItem.length = isHiddenExpanded ? openLen : collapsedLength(for: hiddenSpacerItem)
             hiddenBtn.title = ""
         }
 
         // Always-hidden spacer
         if let alwaysSpacer = alwaysHiddenSpacerItem, let alwaysBtn = alwaysSpacer.button {
-            alwaysSpacer.length = isAlwaysHiddenExpanded ? openLen : Self.collapsedSpacerLength
+            alwaysSpacer.length = isAlwaysHiddenExpanded ? openLen : collapsedLength(for: alwaysSpacer)
             alwaysBtn.title = ""
         }
+    }
+
+    /// macOS 27 lays out status items in MenuBarAgent and drops any item whose slot (length plus the system
+    /// selection padding) is wider than half the screen, so a collapsed spacer there must stay just under that
+    /// limit: it then overflows into the system « menu together with every item to its left.
+    /// Older systems keep the 5000pt offscreen push.
+    private func collapsedLength(for item: NSStatusItem) -> CGFloat {
+        guard isHostedMenuBar(), let screen = item.button?.window?.screen ?? NSScreen.main else {
+            return Self.collapsedSpacerLength
+        }
+        let limit = (screen.frame.width / 2).rounded(.down) - Self.hostedSpacerLimitMargin - hostedItemPadding()
+        return min(Self.collapsedSpacerLength, limit)
+    }
+
+    /// Measures the padding MenuBarAgent adds around every item from the slot holding the ••• toggle.
+    private func hostedItemPadding() -> CGFloat {
+        guard let toggleFrame = toggleScreenFrameCG(),
+              let slot = HostedMenuBarReader.readBarLayout().slots.first(where: { $0.minX <= toggleFrame.midX && toggleFrame.midX < $0.maxX }),
+              slot.width > Self.toggleLength else {
+            return Self.fallbackHostedItemPadding
+        }
+        return slot.width - Self.toggleLength
     }
 
     /// Crisp vector template image: three horizontal dots (solid when collapsed, hollow rings when expanded).
