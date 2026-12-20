@@ -153,6 +153,59 @@ private struct GeneralPreferencesView: View {
                 }
             }
 
+            Section(appState.t(.sectionIconWatchHeading)) {
+                Text(appState.t(.iconWatchHelp))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                if !appState.permissions.accessibilityGranted || !appState.permissions.screenRecordingGranted {
+                    Text(appState.t(.iconWatchNeedsPermissions))
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
+
+                Picker(appState.t(.labelIconWatchMode), selection: $appState.preferences.iconWatchShowMode) {
+                    Text(appState.t(.iconWatchTimed)).tag(IconWatchShowMode.timed)
+                    Text(appState.t(.iconWatchAlways)).tag(IconWatchShowMode.always)
+                }
+                .pickerStyle(.radioGroup)
+
+                if appState.preferences.iconWatchShowMode == .timed {
+                    HStack {
+                        Text(appState.t(.labelIconWatchDuration))
+                        Spacer()
+                        Slider(
+                            value: Binding(
+                                get: { appState.preferences.iconWatchDurationSeconds },
+                                set: { appState.preferences.iconWatchDurationSeconds = IconWatchDuration.clamp($0) }
+                            ),
+                            in: IconWatchDuration.minimumSeconds...IconWatchDuration.maximumSeconds,
+                            step: IconWatchDuration.stepSeconds
+                        )
+                        .frame(width: 180)
+                        Text(iconWatchDurationLabel)
+                            .monospacedDigit()
+                            .frame(width: 72, alignment: .trailing)
+                    }
+                }
+
+                if appState.items.filter({ !$0.isSystemImmovable }).isEmpty {
+                    Text(appState.t(.iconWatchEmpty))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(appState.items.filter { !$0.isSystemImmovable }) { item in
+                        Toggle(appState.watchLabel(for: item), isOn: watchBinding(for: item.identity.persistenceKey))
+                    }
+                }
+
+                Button(appState.t(.btnRecaptureWatchBaseline)) {
+                    Task { await appState.recaptureWatchBaselines() }
+                }
+                .disabled(appState.preferences.watchedItemKeys.isEmpty)
+            }
+
             Section(appState.t(.sectionHealingHeading)) {
                 Toggle(appState.t(.toggleAutoHeal), isOn: $appState.preferences.autoHealOnAppLaunch)
 
@@ -202,6 +255,29 @@ private struct GeneralPreferencesView: View {
         .formStyle(.grouped)
         .padding(8)
         .onAppear { appState.refreshMenuBarSpacing() }
+    }
+
+    private var iconWatchDurationLabel: String {
+        let seconds = Int(appState.preferences.iconWatchDurationSeconds.rounded())
+        if seconds >= 60, seconds % 60 == 0 {
+            return appState.tf(.iconWatchMinutesFormat, seconds / 60)
+        }
+        return appState.tf(.secondsFormat, seconds)
+    }
+
+    private func watchBinding(for key: String) -> Binding<Bool> {
+        Binding(
+            get: { appState.preferences.watchedItemKeys.contains(key) },
+            set: { enabled in
+                var keys = appState.preferences.watchedItemKeys
+                if enabled {
+                    if !keys.contains(key) { keys.append(key) }
+                } else {
+                    keys.removeAll { $0 == key }
+                }
+                appState.preferences.watchedItemKeys = keys
+            }
+        )
     }
 
     /// Preset picker for the status item spacing keys; a value written by another tool shows as a disabled custom row.

@@ -87,6 +87,8 @@ public struct MenuBarItemIdentity: Hashable, Codable, Sendable {
         }
     }
 
+    public var isProcessScoped: Bool { hintTitle?.hasPrefix("instance:") == true }
+
     /// Canonical string key stored in preferences JSON.
     public var persistenceKey: String {
         if let hintTitle {
@@ -106,6 +108,8 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
     public let ownerName: String
     public let windowTitle: String
     public let identity: MenuBarItemIdentity
+    /// Right-to-left slot within this PID, independent of the owner-wide persistence index.
+    public let processItemIndex: Int
     /// Window frame in global CoreGraphics coordinates (origin at top-left of main display).
     public let frame: CGRect
     /// True when the item has been pushed off the visible screen bounds (e.g. by a collapsed spacer).
@@ -116,7 +120,22 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
     public let currentSection: MenuBarSection
 
     /// Optional friendly display override (e.g. "Wi-Fi", "声音", "QQ #2").
-    public let customDisplayName: String?
+    public private(set) var customDisplayName: String?
+
+    /// Cold scans can mix live entries with folded placeholders. Number only after merging both.
+    public static func distinguishingOwners(_ items: [Self]) -> [Self] {
+        var result = items
+        let groups = Dictionary(grouping: items.indices.filter { !items[$0].isSystemImmovable }) {
+            items[$0].ownerName
+        }
+        for (name, indices) in groups where indices.count > 1 {
+            let sorted = indices.sorted { items[$0].id < items[$1].id }
+            for (offset, index) in sorted.enumerated() {
+                result[index].customDisplayName = "\(name) #\(offset + 1)"
+            }
+        }
+        return result
+    }
     /// Optional SF Symbol fallback when Screen Recording permission is not granted (e.g. Control Center items).
     public let fallbackSymbolName: String?
     /// macOS 27+: the item's key in MenuBarAgent's `TrailingItemPreferredPositions`, used to move it.
@@ -135,6 +154,7 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         currentSection: MenuBarSection,
         customDisplayName: String? = nil,
         fallbackSymbolName: String? = nil,
+        processItemIndex: Int? = nil,
         menuBarAgentKey: String? = nil
     ) {
         self.windowID = windowID
@@ -143,6 +163,7 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         self.ownerName = ownerName
         self.windowTitle = windowTitle
         self.identity = identity
+        self.processItemIndex = processItemIndex ?? identity.itemIndex
         self.frame = frame
         self.isOffscreen = isOffscreen
         self.isSystemImmovable = isSystemImmovable
@@ -220,6 +241,12 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var collapseAfterPopupClick: Bool = true
     /// Automatically check GitHub Releases for newer versions on startup (non-intrusive).
     public var autoCheckForUpdates: Bool = true
+    /// Persistence keys of menu bar items whose glyph changes should be watched.
+    public var watchedItemKeys: [String] = []
+    /// Timed show versus always-show while the watched icon stays different from its baseline.
+    public var iconWatchShowMode: IconWatchShowMode = .timed
+    /// Timed reveal length in seconds. Clamped to tens of seconds through tens of minutes.
+    public var iconWatchDurationSeconds: Double = IconWatchDuration.defaultSeconds
 
     public init() {}
 
@@ -238,6 +265,10 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.autoHealOnAppLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoHealOnAppLaunch) ?? true
         self.collapseAfterPopupClick = try c.decodeIfPresent(Bool.self, forKey: .collapseAfterPopupClick) ?? true
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
+        self.watchedItemKeys = try c.decodeIfPresent([String].self, forKey: .watchedItemKeys) ?? []
+        self.iconWatchShowMode = try c.decodeIfPresent(IconWatchShowMode.self, forKey: .iconWatchShowMode) ?? .timed
+        let storedDuration = try c.decodeIfPresent(Double.self, forKey: .iconWatchDurationSeconds) ?? IconWatchDuration.defaultSeconds
+        self.iconWatchDurationSeconds = IconWatchDuration.clamp(storedDuration)
     }
 
     public func desiredSection(for identity: MenuBarItemIdentity) -> MenuBarSection {
@@ -250,6 +281,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
             return exact
         }
         // Fallback: match by ownerKey#index if hintTitle changed between app versions.
+        guard !identity.isProcessScoped else { return nil }
         return itemRules["\(identity.ownerKey)#\(identity.itemIndex)"]
     }
 }

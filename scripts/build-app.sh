@@ -97,8 +97,19 @@ elif [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
     # Notarization requires the hardened runtime and a secure timestamp.
     codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
 else
-    codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP_BUNDLE" 2>/dev/null || \
-    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+    # Self-signed identities otherwise get "certificate root", which is stable but not the
+    # identifier + certificate leaf requirement used for local rebuilds.
+    BUNDLE_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$APP_BUNDLE/Contents/Info.plist")"
+    CERT_HASH="$(security find-certificate -c "$SIGN_IDENTITY" -Z "$HOME/Library/Keychains/login.keychain-db" 2>/dev/null | awk '/SHA-1 hash:/ {print tolower($3); exit}')"
+    if [[ -n "$BUNDLE_ID" && -n "$CERT_HASH" ]]; then
+        LOCAL_REQ="designated => identifier \"$BUNDLE_ID\" and certificate leaf = H\"$CERT_HASH\""
+        # Hardened runtime blocks MenuBarAgent's group-container preferences, so local
+        # rebuilds sign without it. The designated requirement stays identifier + leaf.
+        codesign --force --deep --sign "$SIGN_IDENTITY" -r="$LOCAL_REQ" "$APP_BUNDLE"
+    else
+        codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP_BUNDLE" 2>/dev/null || \
+        codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+    fi
 fi
 
 codesign --verify --deep --strict "$APP_BUNDLE"

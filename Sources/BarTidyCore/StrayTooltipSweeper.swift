@@ -67,10 +67,15 @@ public enum StrayTooltipSweeper {
         statusItemOwners: Set<pid_t>,
         visibleItemFrames: [pid_t: [CGRect]],
         frontmostPID: pid_t?,
-        cursor: CGPoint? = nil
+        cursor: CGPoint? = nil,
+        screens: [CGRect] = []
     ) -> [TooltipWindow] {
         tooltips.filter { tooltip in
-            let icons = visibleItemFrames[tooltip.pid] ?? []
+            let screen = screens.first { $0.contains(CGPoint(x: tooltip.frame.midX, y: tooltip.frame.minY)) }
+            guard screens.isEmpty || screen != nil else { return false }
+            let top = tooltip.frame.minY - (screen?.minY ?? 0)
+            guard top >= 0 else { return false }
+            let icons = (visibleItemFrames[tooltip.pid] ?? []).filter { screen?.intersects($0) ?? true }
             let isUnderOwnIcon = icons.contains { icon in
                 tooltip.frame.minX >= icon.minX - tooltipIconSlack && tooltip.frame.minX <= icon.maxX + tooltipIconSlack
             }
@@ -81,7 +86,7 @@ public enum StrayTooltipSweeper {
             return statusItemOwners.contains(tooltip.pid)
                 && (!isUnderOwnIcon || !isHoveredOwnIcon)
                 && tooltip.pid != frontmostPID
-                && tooltip.frame.minY <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom)
+                && top <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom)
         }
     }
 

@@ -59,7 +59,7 @@ public final class MenuBarScanner {
     private static let genericSystemSymbol = "switch.2"
 
     /// Raw status item gathered from either CGWindowList (macOS 14-26) or Accessibility (macOS 27+).
-    private struct RawItem {
+    struct RawItem {
         /// Real WindowServer window; nil for hosted items, which get a synthetic ID once their identity is known.
         let windowID: CGWindowID?
         let pid: pid_t
@@ -173,15 +173,22 @@ public final class MenuBarScanner {
                 CGRectMakeWithDictionaryRepresentation(boundsDict, &frame)
             }
 
-            // Must sit inside the top menu bar band (y near 0) and have realistic status-icon dimensions.
-            if frame.minY > 12 || frame.minY < -12 {
+            // Must sit in some attached display's menu bar band and have realistic status-icon dimensions.
+            let screens = DisplayGeometry.currentScreenBoundsCG()
+            if !screens.isEmpty {
+                if !DisplayGeometry.isInAnyMenuBarBand(frame, screens: screens) {
+                    continue
+                }
+            } else if frame.minY > 12 || frame.minY < -12 {
                 continue
             }
             if frame.width <= 1 || frame.height <= 1 || frame.height > 64 || frame.width > 500 {
                 continue
             }
 
-            let offscreen = SectionClassifier.isOffscreen(frame: frame, screenBounds: geometry.screenBounds)
+            let offscreen = screens.isEmpty
+                ? SectionClassifier.isOffscreen(frame: frame, screenBounds: geometry.screenBounds)
+                : DisplayGeometry.isOffscreenOnAllScreens(frame, screens: screens)
 
             // Skip ghost/inactive menu items that claim an on-screen coordinate yet WindowServer marks not onscreen
             // (e.g. disabled Control Center modules like FocusModes / AudioVideoModule, or inactive helper items at x=0).
@@ -270,13 +277,42 @@ public final class MenuBarScanner {
     /// - Returns: The live frame; for macOS 27+ hosted items nil when the item is no longer visible,
     ///   so callers never act on a stale position.
     public static func resolveLiveFrame(for item: MenuBarItemSnapshot) -> CGRect? {
+        resolveLiveFrame(for: item, onScreen: nil)
+    }
+
+    /// Resolves the replica of `item` on `screenBounds` when a trigger display is known.
+    /// Hosted items are drawn once per display, so a secondary-screen click must not reuse the main-screen frame.
+    public static func resolveLiveFrame(for item: MenuBarItemSnapshot, onScreen screenBounds: CGRect?) -> CGRect? {
         guard HostedMenuBarReader.isSynthetic(item.windowID) else {
-            return CGSBridge.shared.screenRect(for: item.windowID) ?? item.frame
+            let frame = CGSBridge.shared.screenRect(for: item.windowID) ?? item.frame
+            if let screenBounds, SectionClassifier.isOffscreen(frame: frame, onScreen: screenBounds) {
+                return nil
+            }
+            return frame
+        }
+        if let screenBounds {
+            let slots = HostedMenuBarReader.readHostedSlots()
+            let replicas = HostedMenuBarReader.frames(
+                forPID: item.pid,
+                itemIndex: item.processItemIndex,
+                slots: slots
+            )
+            if let match = replicas.first(where: { DisplayGeometry.itemBelongs(to: screenBounds, item: $0.frame) || DisplayGeometry.isInMenuBarBand($0.frame, screenCG: screenBounds) }) {
+                return match.frame
+            }
         }
         let ownerKey = item.identity.ownerKey
-        let entries = HostedMenuBarReader.readVisibleEntries(excluding: ProcessInfo.processInfo.processIdentifier)
-            .filter { ($0.bundleID ?? $0.ownerName) == ownerKey }
+        let entries = preferredBarEntries(
+            HostedMenuBarReader.readVisibleEntries(excluding: ProcessInfo.processInfo.processIdentifier)
+                .filter { ($0.bundleID ?? $0.ownerName) == ownerKey }
+        )
         let snapshots = buildSnapshots(from: entries.map(Self.rawItem(from:)), language: .system) { _ in .shown }
+        if let screenBounds {
+            return snapshots.first {
+                $0.pid == item.pid && $0.processItemIndex == item.processItemIndex
+                    && !SectionClassifier.isOffscreen(frame: $0.frame, onScreen: screenBounds)
+            }?.frame
+        }
         return snapshots.first { $0.windowID == item.windowID }?.frame
     }
 
@@ -303,12 +339,13 @@ public final class MenuBarScanner {
             return SectionClassifier.classifyHosted(itemFrame: frame, geometry: geometry)
         }
         let raw = Self.assigningAgentKeys(
-            to: HostedMenuBarReader.readVisibleEntries(excluding: ownPID).map(Self.rawItem(from:)),
+            to: Self.preferredBarEntries(HostedMenuBarReader.readVisibleEntries(excluding: ownPID)).map(Self.rawItem(from:)),
             positions: positions
         )
-        let visible = Self.buildSnapshots(from: raw, language: language) { section($0.frame, $0.agentKey) }
-        let visibleKeys = Set(visible.map(\.id))
         let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        let prior = concealedHostedItems.values.filter { runningPIDs.contains($0.pid) }
+        let visible = Self.buildSnapshots(from: raw, known: prior, language: language) { section($0.frame, $0.agentKey) }
+        let visibleKeys = Set(visible.map(\.id))
         // Collapsed zones fold their items away entirely; Shown items only fold behind a « button, so without
         // one a Shown item that is not visible is really gone.
         let hasOverflow = HostedMenuBarReader.hasOverflow()
@@ -345,8 +382,9 @@ public final class MenuBarScanner {
     ///   - positions: Result of `MenuBarAgentLayout.readPositions()`.
     /// - Returns: The items with `agentKey` set where a key exists.
     private static func assigningAgentKeys(to items: [RawItem], positions: [String: Int]) -> [RawItem] {
-        var keysByBundle: [String: [String]] = [:]
-        var nextIndexByBundle: [String: Int] = [:]
+        var keysByOwner: [String: [String]] = [:]
+        var nextIndexByOwner: [String: Int] = [:]
+        var claimed = Set<String>()
         let rightToLeft = items.indices.sorted { items[$0].frame.maxX > items[$1].frame.maxX }
         var result = items
         for index in rightToLeft {
@@ -355,19 +393,53 @@ public final class MenuBarScanner {
                 result[index].agentKey = MenuBarAgentLayout.moduleKey(forIdentifier: item.title)
                 continue
             }
-            guard let bundleID = item.bundleID else {
-                continue
+            let ownerToken = item.bundleID ?? item.ownerName
+            let keys: [String]
+            if let cached = keysByOwner[ownerToken] {
+                keys = cached
+            } else {
+                let bundleKeys = item.bundleID.map { MenuBarAgentLayout.statusKeys(forBundleID: $0, in: positions) } ?? []
+                if bundleKeys.isEmpty {
+                    keys = MenuBarAgentLayout.statusKeys(
+                        matching: MenuBarAgentLayout.identityAliases(bundleID: item.bundleID, ownerName: item.ownerName),
+                        in: positions,
+                        excluding: claimed
+                    )
+                } else {
+                    keys = bundleKeys
+                }
+                keysByOwner[ownerToken] = keys
             }
-            let keys = keysByBundle[bundleID] ?? MenuBarAgentLayout.statusKeys(forBundleID: bundleID, in: positions)
-            keysByBundle[bundleID] = keys
-            let next = nextIndexByBundle[bundleID] ?? 0
-            nextIndexByBundle[bundleID] = next + 1
+            let next = nextIndexByOwner[ownerToken] ?? 0
+            nextIndexByOwner[ownerToken] = next + 1
             // Instances of the same app share their autosave names, hence their keys.
             if !keys.isEmpty {
-                result[index].agentKey = keys[min(next, keys.count - 1)]
+                let key = keys[min(next, keys.count - 1)]
+                result[index].agentKey = key
+                claimed.insert(key)
             }
         }
         return result
+    }
+
+    /// Hosted extras are drawn once per display. Identity is assigned from one bar so a replica
+    /// on another screen is not treated as a second WeChat or a second copy of the same app.
+    private static func preferredBarEntries(_ entries: [HostedMenuBarReader.Entry]) -> [HostedMenuBarReader.Entry] {
+        let screens = DisplayGeometry.currentScreenBoundsCG()
+        guard screens.count > 1 else { return entries }
+        let grouped = Dictionary(grouping: entries) { entry -> String in
+            if let screen = DisplayGeometry.screenContaining(entry.frame, screens: screens) {
+                return "\(screen.minX),\(screen.minY),\(screen.width)"
+            }
+            return "unknown"
+        }
+        if let primary = screens.first {
+            let key = "\(primary.minX),\(primary.minY),\(primary.width)"
+            if let preferred = grouped[key], !preferred.isEmpty {
+                return preferred
+            }
+        }
+        return grouped.max(by: { $0.value.count < $1.value.count })?.value ?? entries
     }
 
     /// Converts an Accessibility entry into the shared raw item form.
@@ -408,6 +480,7 @@ public final class MenuBarScanner {
             currentSection: section,
             customDisplayName: item.customDisplayName,
             fallbackSymbolName: item.fallbackSymbolName,
+            processItemIndex: item.processItemIndex,
             menuBarAgentKey: item.menuBarAgentKey
         )
     }
@@ -418,8 +491,9 @@ public final class MenuBarScanner {
     ///   - language: UI language for friendly names.
     ///   - section: Section classifier for one item.
     /// - Returns: Snapshots ordered right to left.
-    private static func buildSnapshots(
+    static func buildSnapshots(
         from collected: [RawItem],
+        known: [MenuBarItemSnapshot] = [],
         language: AppLanguage,
         section classify: (RawItem) -> MenuBarSection
     ) -> [MenuBarItemSnapshot] {
@@ -436,8 +510,17 @@ public final class MenuBarScanner {
         }
 
         var snapshots: [MenuBarItemSnapshot] = []
-        for (ownerKey, items) in grouped {
+        // Duplicate display names such as two WeChat apps must keep the same #1/#2 labels
+        // across scans, so number them by bundle identity rather than dictionary order.
+        for ownerKey in grouped.keys.sorted() {
+            let items = grouped[ownerKey] ?? []
+            let previous = known.filter { $0.identity.ownerKey == ownerKey }
+            let multipleProcesses = Set(items.map(\.pid) + previous.map(\.pid)).count > 1
+                || previous.contains { $0.identity.isProcessScoped || $0.processItemIndex != $0.identity.itemIndex }
+            var used = Set(previous.map { $0.identity.itemIndex })
+            var processCounts: [pid_t: Int] = [:]
             let ordered = items.sorted { lhs, rhs in
+                if lhs.pid != rhs.pid { return lhs.pid < rhs.pid }
                 if lhs.frame.maxX != rhs.frame.maxX {
                     return lhs.frame.maxX > rhs.frame.maxX
                 }
@@ -449,11 +532,28 @@ public final class MenuBarScanner {
             for item in ordered {
                 titleCounts[item.title, default: 0] += 1
             }
-            for (idx, item) in ordered.enumerated() {
+            for (offset, item) in ordered.enumerated() {
+                let local = processCounts[item.pid, default: 0]
+                processCounts[item.pid] = local + 1
+                var idx = offset
+                var hint = (titleCounts[item.title] ?? 0) > 1 ? nil : item.title
+                if multipleProcesses {
+                    if let prior = previous.first(where: { $0.pid == item.pid && $0.processItemIndex == local }) {
+                        idx = prior.identity.itemIndex
+                        hint = prior.identity.hintTitle
+                    } else {
+                        idx = 0
+                        while used.contains(idx) { idx += 1 }
+                        used.insert(idx)
+                        // Never reassign a sibling's old owner-wide index on a cold scan.
+                        let launch = NSRunningApplication(processIdentifier: item.pid)?.launchDate?.timeIntervalSince1970 ?? 0
+                        hint = "instance:\(item.pid):\(Int64(launch * 1000)):\(local)"
+                    }
+                }
                 let identity = MenuBarItemIdentity(
                     ownerKey: ownerKey,
                     itemIndex: idx,
-                    hintTitle: (titleCounts[item.title] ?? 0) > 1 ? nil : item.title
+                    hintTitle: hint
                 )
                 let section = classify(item)
 
@@ -502,6 +602,7 @@ public final class MenuBarScanner {
                     currentSection: section,
                     customDisplayName: friendlyName,
                     fallbackSymbolName: symbolName,
+                    processItemIndex: local,
                     menuBarAgentKey: item.agentKey
                 ))
             }

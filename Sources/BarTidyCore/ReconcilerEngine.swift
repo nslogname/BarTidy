@@ -119,14 +119,17 @@ public final class ReconcilerEngine {
     }
 
     /// Evaluates current menu bar snapshots against user preferences and produces a safe reconciliation plan.
-    /// - Parameter rescueOnly: When true (used for all background/automatic Watchdog triggers), ONLY rescues
-    ///   items that should be `.shown` yet are genuinely trapped `isOffscreen == true`. Never touches hidden/alwaysHidden items.
+    /// - Parameter rescueOnly: When true (used for all background/automatic Watchdog triggers), rescues
+    ///   items that should be `.shown` yet are genuinely trapped `isOffscreen == true`, and puts Hidden /
+    ///   Always Hidden items back if a relaunch left them on the Shown side. Correctly folded hidden items
+    ///   are left alone so background passes cannot flicker the bar.
     public func planActions(
         items: [MenuBarItemSnapshot],
         preferences: BarTidyPreferences,
         geometry: SpacerGeometry,
         now: Date = Date(),
-        rescueOnly: Bool = false
+        rescueOnly: Bool = false,
+        revealedItemKeys: Set<String> = []
     ) -> ReconcilePlan {
         // Circuit breaker 1: never act on an inconsistent/mid-transition spacer layout.
         guard SectionClassifier.isGeometryConsistent(geometry) else {
@@ -153,18 +156,28 @@ public final class ReconcilerEngine {
                 continue
             }
 
-            let explicitRule = preferences.explicitRule(for: item.identity)
-            let desired = preferences.desiredSection(for: item.identity)
+            let revealed = revealedItemKeys.contains(item.identity.persistenceKey)
+            let explicitRule = revealed ? MenuBarSection.shown : preferences.explicitRule(for: item.identity)
+            let desired = revealed ? MenuBarSection.shown : preferences.desiredSection(for: item.identity)
             let isRelaunched = recentlyRelaunchedOwners[ownerKey] != nil
 
-            // Background Watchdog mode: strictly rescue items that WANT to be .shown but are trapped offscreen!
+            // Background Watchdog mode: rescue Shown items trapped offscreen, and immediately
+            // re-hide items whose saved rule is Hidden / Always Hidden but that relaunched onto Shown.
             if rescueOnly {
                 if desired == .shown && item.isOffscreen {
-                    if explicitRule == .shown || (preferences.autoHealOnAppLaunch && (isRelaunched || isBrandNewWindow)) {
+                    if explicitRule == .shown || revealed || (preferences.autoHealOnAppLaunch && (isRelaunched || isBrandNewWindow)) {
                         if explicitRule == nil { unruledRescueCount += 1 }
                         actions.append(ReconcileAction(item: item, destination: .shown, reason: .rescuedRelaunchedApp))
                         needsExpand = true
                     }
+                } else if !revealed,
+                          let explicitRule,
+                          explicitRule != .shown,
+                          item.currentSection == .shown {
+                    let destination: MenuBarSection = (explicitRule == .alwaysHidden && !preferences.alwaysHiddenEnabled)
+                        ? .hidden
+                        : explicitRule
+                    actions.append(ReconcileAction(item: item, destination: destination, reason: .enforcingUserRule))
                 }
                 continue
             }

@@ -10,6 +10,7 @@ public final class PopupBarPanel: NSPanel {
     private weak var appState: AppState?
     private var outsideClickMonitor: Any?
     private var localKeyMonitor: Any?
+    private var lockedScreenBoundsCG: CGRect?
 
     public init(appState: AppState) {
         self.appState = appState
@@ -35,30 +36,37 @@ public final class PopupBarPanel: NSPanel {
         contentView = hosting
     }
 
-    public func show(anchoredTo toggleRectAppKit: CGRect?) {
+    public func show(anchoredTo toggleRectAppKit: CGRect?, clickAt: CGPoint? = nil) {
         contentView?.layoutSubtreeIfNeeded()
         let fitting = contentView?.fittingSize ?? NSSize(width: 320, height: 40)
         let width = max(180, min(fitting.width, 760))
         let height: CGFloat = 40
 
-        let screen = NSScreen.main ?? NSScreen.screens.first
+        let mouse = clickAt ?? NSEvent.mouseLocation
+        let screen = NSScreen.screens.first(where: { NSMouseInRect(mouse, $0.frame, false) })
+            ?? toggleRectAppKit.flatMap { rect in NSScreen.screens.first(where: { $0.frame.intersects(rect) }) }
+            ?? NSScreen.main
+            ?? NSScreen.screens.first
+        let primaryMaxY = NSScreen.screens.first?.frame.maxY ?? 900
+        lockedScreenBoundsCG = screen.map { DisplayGeometry.cgRect(fromAppKit: $0.frame, primaryMaxY: primaryMaxY) }
         let visibleFrame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1440, height: 875)
-        let fullFrame = screen?.frame ?? visibleFrame
 
         let originX: CGFloat
         let originY: CGFloat
-        if let anchor = toggleRectAppKit {
+        if let anchor = toggleRectAppKit, screen?.frame.intersects(anchor) == true {
             // Right-edge biased around toggle, strictly clamped inside screen margins
             let preferredX = anchor.maxX - width + 40
             originX = max(visibleFrame.minX + 10, min(preferredX, visibleFrame.maxX - width - 10))
             originY = anchor.minY - height - 6
         } else {
-            originX = visibleFrame.maxX - width - 12
-            originY = fullFrame.maxY - 37 - height - 6
+            let preferredX = mouse.x - width / 2
+            originX = max(visibleFrame.minX + 10, min(preferredX, visibleFrame.maxX - width - 10))
+            originY = visibleFrame.maxY - height - 6
         }
 
         setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
         invalidateShadow()
+        alphaValue = 1
         orderFrontRegardless()
         _ = CGSBridge.shared.setStickyWindowTag(windowNumber: windowNumber, enabled: true)
         installDismissMonitors()
@@ -66,17 +74,39 @@ public final class PopupBarPanel: NSPanel {
 
     public func hidePanel() {
         removeDismissMonitors()
+        _ = CGSBridge.shared.setStickyWindowTag(windowNumber: windowNumber, enabled: false)
+        alphaValue = 0
         orderOut(nil)
+        setIsVisible(false)
+        if windowNumber > 0, let rect = CGSBridge.shared.screenRect(for: CGWindowID(windowNumber)) {
+            NSLog("BarTidy popup hide ws=%.0f,%.0f %.0fx%.0f visible=%d",
+                  rect.minX, rect.minY, rect.width, rect.height, isVisible ? 1 : 0)
+        } else {
+            NSLog("BarTidy popup hide ws=none visible=%d", isVisible ? 1 : 0)
+        }
+    }
+
+    /// CoreGraphics bounds of the display that opened this panel. Click forwarding stays on this screen
+    /// even if the cursor later moves.
+    public func triggerScreenBoundsCG() -> CGRect? {
+        lockedScreenBoundsCG
     }
 
     private func installDismissMonitors() {
         removeDismissMonitors()
-        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            // Capture the click location now. Reading it later can miss a ••• replica and dismiss the panel
+            // before the toggle handler moves the Popup Bar to the display that was clicked.
+            let mouseLoc: CGPoint
+            if let cg = event.cgEvent?.location {
+                let primaryHeight = NSScreen.screens.first?.frame.height ?? 900
+                mouseLoc = CGPoint(x: cg.x, y: primaryHeight - cg.y)
+            } else {
+                mouseLoc = NSEvent.mouseLocation
+            }
             Task { @MainActor [weak self] in
                 guard let self, self.isVisible else { return }
-                let mouseLoc = NSEvent.mouseLocation
-                if let toggleRect = self.appState?.statusBar.toggleScreenFrameAppKit(),
-                   toggleRect.insetBy(dx: -4, dy: -4).contains(mouseLoc) {
+                if self.appState?.statusBar.isToggleReplica(atAppKit: mouseLoc) == true {
                     return
                 }
                 if !self.frame.contains(mouseLoc) {
@@ -226,6 +256,10 @@ private struct PopupIconButton: View {
         )
         .onHover { isHovered = $0 }
         .help("\(item.displayName)\(L10n.text(.popupClickHint, lang: language))")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(item.displayName)
+        .accessibilityAddTraits(.isButton)
+        .accessibilityAction { onClick(.leftClick) }
         .onTapGesture {
             let optionHeld = NSEvent.modifierFlags.contains(.option)
             onClick(optionHeld ? .optionLeftClick : .leftClick)

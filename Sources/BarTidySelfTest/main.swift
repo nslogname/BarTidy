@@ -263,6 +263,59 @@ do {
     )
     let bgPlan = engine.planActions(items: [collapsedHiddenSnap], preferences: prefs, geometry: collapsedGeo, rescueOnly: true)
     check(bgPlan.actions.isEmpty, "Background rescueOnly never disturbs Hidden/AlwaysHidden items (zero flicker)")
+
+    let leakedHidden = MenuBarItemSnapshot(
+        windowID: 6002, pid: 8002, bundleIdentifier: "com.example.hiddenapp",
+        ownerName: "HiddenApp", windowTitle: "", identity: hiddenId,
+        frame: CGRect(x: 1106, y: 0, width: 36, height: 24),
+        isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+    )
+    let leakPlan = engine.planActions(items: [leakedHidden], preferences: prefs, geometry: collapsedGeo, rescueOnly: true)
+    check(leakPlan.actions.count == 1 && leakPlan.actions.first?.destination == .hidden,
+          "Background rescueOnly puts a relaunched Hidden item back if it landed on Shown")
+    check(!leakPlan.needsTemporaryExpand, "Rehiding a leaked Hidden item does not expand the bar")
+    check(HostedMenuBarMetrics.refreshedToggleReplicas(previous: [CGRect(x: 10, y: 0, width: 36, height: 24)], latest: []).isEmpty,
+          "An empty toggle replica scan drops stale hover frames")
+    check(!IconWatchProbePolicy.shouldEvaluate(launchedAt: Date(timeIntervalSince1970: 100), now: Date(timeIntervalSince1970: 103)),
+          "Watch comparisons wait out the startup settle window")
+    check(!IconWatchProbePolicy.shouldRevealMismatch(previousMismatch: false, currentlyMatchesBaseline: false),
+          "A single mismatch waits for one confirming sample")
+    check(IconWatchProbePolicy.shouldRevealMismatch(previousMismatch: true, currentlyMatchesBaseline: false),
+          "A second consecutive mismatch may reveal the watched icon")
+    check(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: false),
+          "A concealed watched icon without a live crop is sampled by a temporary reveal")
+    check(!IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: false, section: .shown, hasLiveGlyph: false),
+          "A shown watched icon is not moved just to sample it")
+    check(!IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: true),
+          "A concealed watched icon with a live crop is not revealed for sampling")
+}
+
+do {
+    var menu = MenuInteraction(pid: 42, key: "fixture", now: 0)
+    let screens = [CGRect(x: -1920, y: 0, width: 1920, height: 1080),
+                   CGRect(x: 0, y: 0, width: 1512, height: 982)]
+    let left = CGRect(x: -380, y: 0, width: 32, height: 30)
+    let main = CGRect(x: 1130, y: 0, width: 32, height: 33)
+    let point = CGPoint(x: -370, y: 15)
+    menu.refreshReplicas([main, left], screens: screens, now: 0)
+    let started = menu.generation
+    menu.refreshReplicas([main], screens: screens, now: 1.4)
+    menu.clicked(at: point, now: 1.4)
+    check(menu.isActive(menuVisible: false, now: 1.6),
+          "A missing left replica is kept for two seconds so a left-screen click still renews protection")
+    check(menu.needsRevealAfterRestore(started: started, observedPID: 42, section: .hidden),
+          "A second click during restore requires the same target to be shown again")
+    check(menu.needsRevealAfterRestore(started: started, observedPID: nil, section: nil),
+          "A missing post-write sample still requires the same target to be shown again")
+    check(!menu.needsRevealAfterRestore(started: started, observedPID: 43, section: .hidden),
+          "A replacement process does not inherit the previous restore compensation")
+    check(!menu.needsRevealAfterRestore(started: started, observedPID: 42, section: .shown),
+          "Restore compensation is skipped when the target is already shown")
+    let renewed = menu.generation
+    menu.refreshReplicas([main], screens: screens, now: 4)
+    menu.clicked(at: point, now: 4)
+    check(menu.generation == renewed,
+          "A left replica older than two seconds is not reused")
 }
 
 // 9. LayoutDiffPlanner minimal-diff (LCS) reordering test
@@ -639,15 +692,277 @@ do {
     let agentPositions = ["status:com.example::Item-1": 500, "status:com.example::Item-0": 300, "status:com.example.other::Item-0": 100]
     check(MenuBarAgentLayout.statusKeys(forBundleID: "com.example", in: agentPositions) == ["status:com.example::Item-0", "status:com.example::Item-1"],
           "MenuBarAgent: an app's keys are listed right to left without matching longer bundle IDs")
+    let namedPositions = [
+        "status:orca-menu-bar::Item-0": 62,
+        "status:Orca::Item-0": 501,
+        "status:Google Chrome::Item-0": 176
+    ]
+    check(MenuBarAgentLayout.statusKeys(
+        matching: MenuBarAgentLayout.identityAliases(bundleID: "com.stablyai.orca.menu-bar", ownerName: "Orca Menu Bar"),
+        in: namedPositions
+    ) == ["status:orca-menu-bar::Item-0"],
+          "MenuBarAgent: Orca Menu Bar matches its slug key when the bundle ID is absent")
+    check(MenuBarAgentLayout.statusKeys(
+        matching: MenuBarAgentLayout.identityAliases(bundleID: "com.google.Chrome", ownerName: "Google Chrome"),
+        in: namedPositions
+    ) == ["status:Google Chrome::Item-0"],
+          "MenuBarAgent: Chrome matches its app-name key when the bundle ID is absent")
     let agentAnchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
     check(MenuBarAgentLayout.order(moving: ["a": .hidden, "x": .shown, "y": .alwaysHidden], in: ["clock", "a", "HS", "x", "AHS", "y", "z"], anchors: agentAnchors)
           == ["clock", "x", "HS", "a", "AHS", "y", "z"],
           "MenuBarAgent: zone moves land next to the spacer they cross")
     check(MenuBarAgentLayout.order(
+            moving: ["wechat": .hidden],
+            in: ["toggle", "HS", "status:com.bartidy.app::BarTidy.HiddenFill.narrow", "wechat", "AHS"],
+            anchors: agentAnchors
+          ) == ["toggle", "HS", "status:com.bartidy.app::BarTidy.HiddenFill.narrow", "wechat", "AHS"],
+          "MenuBarAgent: a Hidden move lands left of overflow fillers")
+    check(MenuBarAgentLayout.order(
         draft: [.shown: ["p", "q"], .hidden: ["h1", "h2"], .alwaysHidden: ["z"]],
         agentKeys: ["p": "P", "q": "Q", "h1": "H1", "h2": "H2", "z": "Z"],
         anchors: agentAnchors, toggleKey: "T", positions: ["Q": 10, "T": 20, "P": 30]
     ) == ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"], "MenuBarAgent: a draft becomes a right-to-left order and the toggle keeps its neighbors")
+    check(MenuBarAgentLayout.missingAnchorPositions(
+        anchors: agentAnchors, toggleKey: "T", positions: ["T": 561, "AHS": 597, "WeChat": 247]
+    ) == ["HS": 581], "MenuBarAgent: a missing Hidden spacer is placed between the toggle and Always Hidden spacer")
+    check(MenuBarAgentLayout.missingAnchorPositions(
+        anchors: agentAnchors, toggleKey: "T", positions: ["T": 561, "HS": 579, "AHS": 597]
+    ).isEmpty, "MenuBarAgent: existing spacer positions are left unchanged")
+    check(MenuBarAgentLayout.section(ofPosition: 660, positions: ["HS": 644, "WeChat": 660], anchors: agentAnchors) == .hidden,
+          "MenuBarAgent: an item left of the Hidden spacer stays hidden")
+    check(MenuBarAgentLayout.section(ofPosition: 660, positions: ["HS": 668, "WeChat": 660], anchors: agentAnchors) == .shown,
+          "MenuBarAgent: if the Hidden spacer jumps past an item, that item is Shown again")
+}
+
+func paddedGlyph(height: Int, top: Int, red: UInt8, badge: Bool = false) -> CGImage? {
+    let width = 32
+    let count = width * height * 4
+    let pixels = UnsafeMutablePointer<UInt8>.allocate(capacity: count)
+    pixels.initialize(repeating: 0, count: count)
+    defer { pixels.deallocate() }
+    for y in 0..<height {
+        for x in 0..<width {
+            let dx = x - 14
+            let dy = y - (top + 8)
+            let offset = (y * width + x) * 4
+            if dx * dx + dy * dy <= 64 {
+                pixels[offset] = red
+                pixels[offset + 1] = 20
+                pixels[offset + 2] = 20
+                pixels[offset + 3] = 255
+            }
+            if badge {
+                let bx = x - 24
+                let by = y - top
+                if bx * bx + by * by <= 16 {
+                    pixels[offset] = 220
+                    pixels[offset + 1] = 32
+                    pixels[offset + 2] = 32
+                    pixels[offset + 3] = 255
+                }
+            }
+        }
+    }
+    guard let context = CGContext(
+        data: pixels,
+        width: width,
+        height: height,
+        bitsPerComponent: 8,
+        bytesPerRow: width * 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        return nil
+    }
+    return context.makeImage()
+}
+
+func solidImage(red: UInt8, green: UInt8, blue: UInt8) -> CGImage? {
+    var pixel: [UInt8] = [red, green, blue, 255]
+    guard let context = CGContext(
+        data: &pixel,
+        width: 1,
+        height: 1,
+        bitsPerComponent: 8,
+        bytesPerRow: 4,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+    ) else {
+        return nil
+    }
+    return context.makeImage()
+}
+
+check(IconWatchDuration.clamp(1) == 10, "Icon watch duration clamps up to 10 seconds")
+check(IconWatchDuration.clamp(600) == 600, "Icon watch duration keeps tens of minutes")
+check(IconWatchDuration.clamp(10_000) == 3_600, "Icon watch duration clamps down to 60 minutes")
+
+if let decoded = try? JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)) {
+    check(decoded.watchedItemKeys.isEmpty, "Missing watch keys decode as empty")
+    check(decoded.iconWatchShowMode == .timed, "Missing watch mode defaults to timed")
+    check(decoded.iconWatchDurationSeconds == IconWatchDuration.defaultSeconds, "Missing watch duration defaults to 30 seconds")
+} else {
+    check(false, "Empty preferences JSON still decodes")
+}
+
+if let baseline = solidImage(red: 20, green: 20, blue: 20),
+   let same = solidImage(red: 20, green: 20, blue: 20),
+   let changed = solidImage(red: 220, green: 40, blue: 40) {
+    check(IconImageComparator.matches(baseline, same), "Identical watched glyphs match")
+    check(!IconImageComparator.matches(baseline, changed), "Changed watched glyphs do not match")
+    if let shortBar = paddedGlyph(height: 30, top: 7, red: 20),
+       let tallBar = paddedGlyph(height: 33, top: 10, red: 20),
+       let tallBadge = paddedGlyph(height: 33, top: 10, red: 20, badge: true) {
+        check(IconImageComparator.matches(shortBar, tallBar),
+              "The same glyph still matches across 30pt and 33pt menu-bar crops")
+        check(!IconImageComparator.matches(shortBar, tallBadge),
+              "A badge on a taller menu-bar crop still counts as a change")
+    } else {
+        check(false, "Padded watched glyphs were created")
+    }
+    check(IconWatchObservation.matchesBaseline(liveImage: baseline, baselineImage: baseline, liveSignal: "10", baselineSignal: "3") == false,
+          "A changed pid title overrides a crop that still looks like the baseline")
+} else {
+    check(false, "Solid test glyphs were created")
+}
+
+do {
+    let started = Date(timeIntervalSince1970: 1_700_000_000)
+    let timed = IconWatchRevealSession(
+        itemKey: "com.tencent.xinWeChat#0",
+        previousSection: .hidden,
+        previousRule: .hidden,
+        startedAt: started,
+        expiresAt: started.addingTimeInterval(30)
+    )
+    check(!timed.shouldEnd(now: started.addingTimeInterval(10), currentlyMatchesBaseline: false, mode: .timed),
+          "Timed reveal stays up before expiry while the icon still differs")
+    check(timed.shouldEnd(now: started.addingTimeInterval(30), currentlyMatchesBaseline: false, mode: .timed),
+          "Timed reveal ends at the configured duration")
+    let always = IconWatchRevealSession(
+        itemKey: "com.tencent.xinWeChat#0",
+        previousSection: .hidden,
+        previousRule: .hidden,
+        startedAt: started,
+        expiresAt: nil
+    )
+    check(!always.shouldEnd(now: started.addingTimeInterval(3_600), currentlyMatchesBaseline: false, mode: .always),
+          "Always-show stays revealed while the icon still differs")
+    check(always.shouldEnd(now: started.addingTimeInterval(3_600), currentlyMatchesBaseline: true, mode: .always),
+          "Always-show ends after the icon matches the baseline again")
+    check(always.shouldRestorePreviousZone(currentRule: .hidden), "Reveal restores the previous zone when the rule is unchanged")
+    check(!always.shouldRestorePreviousZone(currentRule: .shown), "Reveal leaves the item if the owner changed its layout rule")
+    let wechatSlot = HostedMenuBarReader.HostedSlot(
+        pid: 3301,
+        frame: CGRect(x: -1609, y: 0, width: 54, height: 30),
+        barFrame: CGRect(x: -1920, y: 0, width: 1920, height: 30),
+        identifier: "",
+        role: "AXButton",
+        title: " 10"
+    )
+    let wechat2Slot = HostedMenuBarReader.HostedSlot(
+        pid: 3302,
+        frame: CGRect(x: -158, y: 0, width: 52, height: 30),
+        barFrame: CGRect(x: -1920, y: 0, width: 1920, height: 30),
+        identifier: "",
+        role: "AXButton",
+        title: " 1"
+    )
+    let namedOnlySlot = HostedMenuBarReader.HostedSlot(
+        pid: 3301,
+        frame: CGRect(x: 854, y: 0, width: 54, height: 33),
+        barFrame: CGRect(x: 0, y: 0, width: 1512, height: 33),
+        identifier: "",
+        role: "AXApplication",
+        title: "微信"
+    )
+    let watchedFrames = HostedMenuBarReader.frames(forPID: 3301, itemIndex: 0, slots: [wechatSlot, wechat2Slot])
+    check(watchedFrames.map(\.frame) == [wechatSlot.frame],
+          "Hidden watch capture matches the owning pid, not a lookalike icon")
+    check(HostedMenuBarReader.frames(forPID: 3302, itemIndex: 0, slots: [wechatSlot, wechat2Slot]).map(\.frame) == [wechat2Slot.frame],
+          "The sibling WeChat slot stays bound to its own pid")
+    check(HostedMenuBarReader.signal(forPID: 3301, itemIndex: 0, slots: [wechatSlot, wechat2Slot, namedOnlySlot]) == "10",
+          "Hidden watch title follows the watched pid, not the lookalike WeChat")
+    check(HostedMenuBarReader.signal(forPID: 3302, itemIndex: 0, slots: [wechatSlot, wechat2Slot, namedOnlySlot]) == "1",
+          "The sibling WeChat title stays bound to its own pid")
+    check(HostedMenuBarReader.signal(forPID: 3301, itemIndex: 0, slots: [namedOnlySlot]) == nil,
+          "An app-name wrapper is not treated as a drawn badge")
+    check(IconWatchObservation.matchesBaseline(liveImage: nil, baselineImage: nil, liveSignal: "10", baselineSignal: "3") == false,
+          "A folded icon can mismatch from its pid title when no crop is available")
+    check(HostedMenuBarMetrics.collapsedSpacerLength(screenWidths: [1512, 1920, 1080], padding: 32) == 472,
+          "Collapsed spacer stays under half the narrowest display")
+    check(HostedMenuBarMetrics.collapsedSpacerLength(screenWidths: [1512, 1920, 1080], padding: 32) + 32
+            <= (1080 / 2) - HostedMenuBarMetrics.hostedHalfWidthClearance,
+          "Collapsed spacer slot stays clear of half the narrowest display")
+    check(HostedMenuBarMetrics.overflowFillLengths(screenWidths: [1512, 1920, 1080], padding: 32) == [688, 892],
+          "Wider displays get their own near-half overflow spacers")
+    check((HostedMenuBarMetrics.narrowOverflowFillLength(screenWidths: [1512, 1920, 1080], padding: 32) ?? 0) + 32
+            <= (1080 / 2) - HostedMenuBarMetrics.hostedHalfWidthClearance,
+          "Narrow overflow fill survives on the narrowest display")
+    check(HostedMenuBarMetrics.isToggleReplicaWidth(54),
+          "A padded toggle replica is still treated as the hover target")
+    check(!HostedMenuBarMetrics.isToggleReplicaWidth(500),
+          "A collapsed spacer is not treated as the toggle")
+    check(SectionClassifier.isOffscreen(frame: CGRect(x: -158, y: 0, width: 24, height: 24), screenBounds: screenBounds),
+          "A landscape item is off the main screen bounds")
+    check(!SectionClassifier.isOffscreen(frame: CGRect(x: -158, y: 0, width: 24, height: 24), onScreen: CGRect(x: -1920, y: 0, width: 1920, height: 1080)),
+          "The same landscape item is on its own display")
+    check(HostedMenuBarReader.isVisibleInMenuBar(CGRect(x: 80, y: -982, width: 24, height: 24), barFrame: CGRect(x: 0, y: -982, width: 1512, height: 33)),
+          "A stacked display slot is kept when it belongs to its own bar")
+    check(!HostedMenuBarReader.isVisibleInMenuBar(CGRect(x: 80, y: -982, width: 24, height: 24), barFrame: CGRect(x: 0, y: 0, width: 1512, height: 33)),
+          "A stacked display slot is not mixed into the primary bar")
+    check(MenuBarAgentLayout.overflowFillAnchorPositions(
+            fillKeys: ["fill-a"],
+            hiddenSpacerPosition: 581,
+            alwaysHiddenSpacerPosition: 597,
+            existing: ["fill-a": 567]
+          )["fill-a"] == 582,
+          "Overflow fillers move to the hidden side of HiddenSpacer")
+    let pinnedFillers = MenuBarAgentLayout.positionsPinningHiddenFillers(
+        fillKeys: ["status:com.bartidy.app::BarTidy.HiddenFill.narrow"],
+        anchors: MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS"),
+        positions: ["HS": 581, "wechat": 582, "status:com.bartidy.app::BarTidy.HiddenFill.narrow": 584, "AHS": 597]
+    )
+    check(pinnedFillers["status:com.bartidy.app::BarTidy.HiddenFill.narrow"] == 582,
+          "Overflow fillers stay immediately left of HiddenSpacer")
+    check(pinnedFillers["wechat"] == 583,
+          "A Hidden item between the spacer and the filler is pushed further left")
+    check(IconWatchObservation.matchesBaseline(liveImage: nil, baselineImage: nil, liveSignal: "3", baselineSignal: "3") == true,
+          "A folded icon matches when its pid title is unchanged")
+    check(IconWatchObservation.matchesBaseline(liveImage: nil, baselineImage: nil, liveSignal: "10", baselineSignal: nil) == nil,
+          "A folded icon stays undecided until a baseline title or crop exists")
+    check(IconWatchRevealGate.shouldStartReveal(currentlyMatchesBaseline: false, suppressedUntilMatch: false, mode: .timed),
+          "Timed reveal starts for a new mismatch")
+    check(!IconWatchRevealGate.shouldStartReveal(currentlyMatchesBaseline: false, suppressedUntilMatch: true, mode: .timed),
+          "Timed reveal does not immediately restart for the same mismatch")
+    check(IconWatchRevealGate.shouldStartReveal(currentlyMatchesBaseline: false, suppressedUntilMatch: true, mode: .always),
+          "Always-show still reveals a suppressed timed mismatch")
+    check(IconWatchRevealGate.shouldSuppressUntilMatch(mode: .timed, currentlyMatchesBaseline: false),
+          "Timed expiry while still changed waits for the baseline to match again")
+    check(!IconWatchRevealGate.shouldSuppressUntilMatch(mode: .always, currentlyMatchesBaseline: false),
+          "Always-show does not suppress a still-changed icon")
+}
+
+do {
+    let engine = ReconcilerEngine()
+    var prefs = BarTidyPreferences()
+    prefs.itemRules["com.tencent.xinWeChat#0"] = .hidden
+    let wechat = MenuBarItemSnapshot(
+        windowID: 8801, pid: 3301, bundleIdentifier: "com.tencent.xinWeChat", ownerName: "WeChat", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "com.tencent.xinWeChat"),
+        frame: CGRect(x: -4100, y: 0, width: 22, height: 24),
+        isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+    )
+    _ = engine.planActions(items: [wechat], preferences: prefs, geometry: collapsedGeo, rescueOnly: true)
+    let plan = engine.planActions(
+        items: [wechat],
+        preferences: prefs,
+        geometry: collapsedGeo,
+        rescueOnly: true,
+        revealedItemKeys: ["com.tencent.xinWeChat#0"]
+    )
+    check(plan.actions.count == 1 && plan.actions.first?.destination == .shown,
+          "A revealed watched item is rescued onto the shown menu bar")
 }
 
 print("Summary: \(passed) passed, \(failed) failed.")

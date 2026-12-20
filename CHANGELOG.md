@@ -2,6 +2,34 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.6] - 2026-12-20
+
+Build 16: A second click during restoration can re-show the same target. Missing replica frames are retained per display for at most two seconds. Duplicate names are numbered after merging folded and visible icons. Standard menu windows protect a forwarded icon during interaction. Restoration checks the owner, click generation and resulting section. Timed alerts can expire without a screenshot; accessibility failures defer restoration. Title-only baselines are labeled.
+
+Removed the toggle tooltip, retained accessibility help, separated manual reveals from concurrent alerts, and scoped click deduplication and tooltip checks to their display. Per-process capture indices are independent of persistence keys. Small inset badges and neutral theme inversion have regression coverage.
+
+### Added
+- **Icon change alerts**: Settings → General → **Icon Change Alerts** can watch selected menu bar items. When a watched icon no longer matches its saved default look — including a red dot, color, shape, state, or unread badge — BarTidy puts that real icon back on the main menu bar without expanding the whole bar. **Show for a duration** keeps it visible from 10 seconds to 60 minutes (default 30 seconds) and then hides it again, even if the icon still looks different. **Keep showing until it looks default again** leaves it on the main bar until the icon matches the saved look. **Save current icons as the default look** records a new baseline. Each watched item is judged on its own identity.
+- **Identity-based watching**: Each watched item is tracked by its persistence key (`bundle id` plus item index or title hint), not by how the glyph looks. Two look-alike icons, such as two WeChat copies, stay separate: a change on the unwatched copy does not reveal it, and does not hide or show the watched copy by mistake.
+- **Hidden-item sampling without unfolding the bar**: Watch captures read MenuBarAgent slots by process ID and reject empty crops or neighbor slivers. If a folded icon has no usable crop, BarTidy compares the pid-specific accessibility title. When macOS no longer paints or titles that folded item, BarTidy briefly shows only the watched icons that still need a live crop, then hides each one again unless it no longer matches its default look. The rest of the Hidden zone stays collapsed.
+
+### Changed
+- **Screen Recording is required for icon change alerts**: Previews can still fall back to app icons, but watching a live glyph needs both Accessibility and Screen Recording.
+- **Local self-signed builds pin identifier and certificate leaf**: `build-app.sh` looks up the local signing certificate at build time and writes a designated requirement of bundle identifier plus that certificate leaf. The fingerprint is not stored in the repository. Local rebuilds omit the hardened runtime so MenuBarAgent preferences stay readable. A clone without this Mac's certificate still compiles and can sign ad-hoc or with another identity.
+
+### Fixed
+- **Hidden and Always Hidden items bouncing back to Shown**: Layout apply and reconcile now move the item that is actually on the bar, including aliases such as a hosted extra whose saved MenuBarAgent key differs from the bundle ID. HiddenSpacer is restored when it is missing, so Hidden and Always Hidden stay collapsed after Apply, after reopening Layout, and after relaunch.
+- **Watch capture flashing folded icons**: Periodic watch captures no longer expand the Hidden zone or open the overflow just to sample a glyph. Only watched items that still have no live crop are shown, and matching items return to their saved zone after the sample.
+- **Secondary display showed the native Hidden items**: The Hidden spacer stays at least 36pt under half of the narrowest attached display, so macOS does not drop it or paint the next Hidden item on top of it. A short second spacer sits on the Hidden side of that divider and still fits on the narrow display. Each wider display also gets its own near-half overflow spacer, placed further into the Hidden zone and dropped by macOS on narrower screens.
+- **Popup Bar opened on the wrong display**: Clicking or hovering `•••` on a secondary display now opens the Popup Bar on that display. Clicking `•••` on another display while the Popup Bar is open moves it to that display instead of leaving it behind or dismissing it. The click location is locked when the button goes down, so a later cursor move cannot send the panel to the wrong screen.
+- **Secondary-display Popup clicks missed the real icon**: Click forwarding now uses the display that opened the Popup Bar, picks that display's replica of the same item, and collapses again if the click cannot be delivered. A main-screen rectangle no longer rejects negative or off-primary coordinates.
+- **Popup clicks expanded the native Hidden zone**: Clicking an icon in the Popup Bar no longer lengthens every Hidden spacer. BarTidy reveals only that item if it was concealed, forwards the click on the trigger display, then puts the item back. Overflow fillers stay immediately left of HiddenSpacer, so a Hidden item cannot sit in the visible gap beside the divider.
+- **Hosted menu bar slots mixed across displays**: Slot visibility and icon crops now match the containing bar in both X and Y, so a stacked or secondary bar is not dropped by a global `y ≈ 0` check and is not cropped from another screen.
+- **Watch crop missed a badge**: A changed process-specific title now counts as a mismatch even when a partial crop still looks like the baseline.
+- **Small glyph changes were averaged away**: Pixel comparison now ignores transparent crop padding, so a red dot, recolor, or reshaped glyph is not diluted below the threshold. A tiny fill drift still matches.
+- **Hidden items flashed after launch or app restart**: Startup no longer expands Hidden just to refresh previews. Background rescue now puts a Hidden or Always Hidden item back if it reappears on the Shown side, including after a managed app relaunches. Unknown samples interrupt mismatch confirmation without extending a timed alert. Hover and `•••` clicks replace stale replica frames instead of keeping a previous display's slots. **Auto-collapse after clicking in Popup Bar** again controls whether the clicked hidden icon stays on the main bar.
+- **Watched icons revealed after restart even when they had not changed**: The same glyph captured from a 30pt secondary bar and a 33pt built-in bar is aligned before comparison, so bar-height padding is not treated as a new badge. A single mismatch waits for one confirming sample. Quitting BarTidy keeps Hidden spacers collapsed, so a relaunch does not expand every hidden icon first.
+
 ## [0.2.5] - 2026-12-19
 
 ### Added

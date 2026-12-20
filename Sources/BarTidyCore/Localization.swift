@@ -134,6 +134,18 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case labelAutoCollapseDelay
     case autoCollapseOff
     case secondsFormat
+    case sectionIconWatchHeading
+    case iconWatchHelp
+    case watchNeedsBaseline
+    case watchTitleOnly
+    case iconWatchEmpty
+    case iconWatchTimed
+    case iconWatchAlways
+    case labelIconWatchMode
+    case labelIconWatchDuration
+    case iconWatchMinutesFormat
+    case btnRecaptureWatchBaseline
+    case iconWatchNeedsPermissions
     case sectionHealingHeading
     case toggleAutoHeal
     case labelDefaultNewItemSection
@@ -1154,6 +1166,87 @@ public enum L10n {
             .en: "Update Check Failed",
             .ja: "アップデートの確認に失敗",
             .ko: "업데이트 확인 실패"
+        ],
+        .sectionIconWatchHeading: [
+            .zhHans: "图标变化提醒",
+            .zhHant: "圖示變化提醒",
+            .en: "Icon Change Alerts",
+            .ja: "アイコン変化の通知",
+            .ko: "아이콘 변경 알림"
+        ],
+        .watchNeedsBaseline: [
+            .zhHans: "等待默认外观", .zhHant: "等待預設外觀", .en: "Waiting for baseline",
+            .ja: "既定の画像を待機中", .ko: "기본 이미지 대기 중"
+        ],
+        .watchTitleOnly: [
+            .zhHans: "仅监视标题，请在图标正常可见时重录默认外观",
+            .zhHant: "僅監視標題，請在圖示正常可見時重錄預設外觀",
+            .en: "Title only. Record the normal icon while visible.",
+            .ja: "タイトルのみ。通常のアイコンが見える状態で再保存してください。",
+            .ko: "제목만 감시합니다. 정상 아이콘이 보일 때 다시 저장하세요."
+        ],
+        .iconWatchHelp: [
+            .zhHans: "勾选要监视的菜单栏图标。每个图标按应用身份单独监视，外观相同也不会串到另一个。红点、颜色、形状、状态或角标只要偏离默认外观，就会把这一枚真实图标放回主菜单栏，不会展开整栏。按时长显示会在到时后收回，即使图标仍未恢复；要等它先回到默认外观，下次再变化才会再次露出。一直显示则等到图标恢复默认外观。",
+            .zhHant: "勾選要監視的選單列圖示。每個圖示按應用身份單獨監視，外觀相同也不會串到另一個。紅點、顏色、形狀、狀態或角標只要偏離預設外觀，就會把這一枚真實圖示放回主選單列，不會展開整欄。依時長顯示會在到時後收回，即使圖示仍未恢復；要等它先回到預設外觀，下次再變化才會再次露出。一直顯示則等到圖示恢復預設外觀。",
+            .en: "Choose menu bar items to watch. Each item is watched by app identity, so look-alike icons stay separate. A red dot, color, shape, state, or badge change that leaves the saved default look puts that real icon back on the main menu bar without expanding the whole bar. Timed show hides it again when the duration ends, even if it still looks different; it can appear again only after it first matches the default look and then changes. Always-show keeps it visible until it matches the default look again.",
+            .ja: "監視するメニューバー項目を選びます。見た目が同じでも、アプリの識別子ごとに別々に監視します。赤い点、色、形、状態、バッジなど、保存した既定の見た目から変わると、その本物のアイコンだけをメインのメニューバーへ戻し、バー全体は展開しません。指定時間の表示は、見た目が戻っていなくても時間になるとしまいます。再び出すには、一度既定の見た目に戻ってから、また変化する必要があります。既定に戻るまで表示する場合は、見た目が戻るまで出したままにします。",
+            .ko: "감시할 메뉴 막대 항목을 고르세요. 모양이 같아도 앱 식별자별로 따로 감시합니다. 빨간 점, 색, 형태, 상태, 배지처럼 저장한 기본 모양과 달라지면 해당 실제 아이콘만 메인 메뉴 막대로 되돌리고 막대 전체는 펼치지 않습니다. 지정 시간 표시는 아이콘이 아직 달라도 시간이 끝나면 다시 숨깁니다. 다시 나타나려면 먼저 기본 모양으로 돌아간 뒤 다시 바뀌어야 합니다. 기본 모양으로 돌아올 때까지 표시는 아이콘이 원래대로 돌아올 때까지 유지됩니다."
+        ],
+        .iconWatchEmpty: [
+            .zhHans: "还没有可监视的菜单栏项目。打开布局管理并刷新图标后再回来。",
+            .zhHant: "還沒有可監視的選單列項目。打開佈局管理並重新整理圖示後再回來。",
+            .en: "No menu bar items are available to watch yet. Open Layout, refresh icons, then return here.",
+            .ja: "監視できるメニューバー項目がまだありません。レイアウトを開いてアイコンを更新してから戻ってください。",
+            .ko: "아직 감시할 메뉴 막대 항목이 없습니다. 레이아웃을 열고 아이콘을 새로 고친 뒤 다시 오세요."
+        ],
+        .iconWatchTimed: [
+            .zhHans: "按时长显示",
+            .zhHant: "依時長顯示",
+            .en: "Show for a duration",
+            .ja: "指定時間だけ表示",
+            .ko: "지정한 시간 동안 표시"
+        ],
+        .iconWatchAlways: [
+            .zhHans: "一直显示，直到恢复默认外观",
+            .zhHant: "一直顯示，直到恢復預設外觀",
+            .en: "Keep showing until it looks default again",
+            .ja: "既定の見た目に戻るまで表示し続ける",
+            .ko: "기본 모양으로 돌아올 때까지 계속 표시"
+        ],
+        .labelIconWatchMode: [
+            .zhHans: "显示方式",
+            .zhHant: "顯示方式",
+            .en: "Show mode",
+            .ja: "表示方法",
+            .ko: "표시 방식"
+        ],
+        .labelIconWatchDuration: [
+            .zhHans: "显示时长",
+            .zhHant: "顯示時長",
+            .en: "Show duration",
+            .ja: "表示時間",
+            .ko: "표시 시간"
+        ],
+        .iconWatchMinutesFormat: [
+            .zhHans: "%d 分钟",
+            .zhHant: "%d 分鐘",
+            .en: "%d min",
+            .ja: "%d 分",
+            .ko: "%d분"
+        ],
+        .btnRecaptureWatchBaseline: [
+            .zhHans: "把当前图标存为默认外观",
+            .zhHant: "把目前圖示存為預設外觀",
+            .en: "Save current icons as the default look",
+            .ja: "現在のアイコンを既定の見た目として保存",
+            .ko: "현재 아이콘을 기본 모양으로 저장"
+        ],
+        .iconWatchNeedsPermissions: [
+            .zhHans: "监视图标变化需要辅助功能和屏幕录制权限。",
+            .zhHant: "監視圖示變化需要輔助使用和螢幕錄製權限。",
+            .en: "Watching icon changes needs Accessibility and Screen Recording.",
+            .ja: "アイコン変化の監視にはアクセシビリティと画面収録が必要です。",
+            .ko: "아이콘 변경 감시에는 손쉬운 사용과 화면 기록 권한이 필요합니다."
         ]
     ]
 }

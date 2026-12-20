@@ -33,8 +33,8 @@ public final class ClickForwarder: @unchecked Sendable {
             return false
         }
 
-        guard let liveFrame = MenuBarScanner.resolveLiveFrame(for: item),
-              !SectionClassifier.isOffscreen(frame: liveFrame, screenBounds: screenBounds) else {
+        guard let liveFrame = MenuBarScanner.resolveLiveFrame(for: item, onScreen: screenBounds),
+              !SectionClassifier.isOffscreen(frame: liveFrame, onScreen: screenBounds) else {
             return false
         }
 
