@@ -4,6 +4,20 @@ import XCTest
 @testable import BarTidyCore
 
 final class BarTidyCoreTests: XCTestCase {
+    func testRepairDoesNotPushLiveItemsAcrossFixedSpacersForDormantKeys() throws {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "H", alwaysHiddenSpacerKey: "A")
+        let fill = "status:example::BarTidy.HiddenFill.narrow"
+        let positions = ["T": 10, "H": 13, fill: 14, "A": 17, "stale1": 11, "stale2": 12, "live": 16]
+        let keys = MenuBarAgentLayout.repairKeys(active: ["live"], anchors: anchors, toggle: "T", positions: positions)
+        let order = try XCTUnwrap(MenuBarAgentLayout.order(moving: ["live": .shown],
+            in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors))
+        XCTAssertEqual(order, ["T", "live", "H", fill, "A"])
+        let changes = MenuBarAgentLayout.plannedPositions(for: order.map {
+            .init(key: $0, position: positions[$0], isFixed: $0 != "live")
+        })
+        XCTAssertEqual(changes, ["live": 11])
+    }
+
     func testSavedHiddenOrderIgnoresDiscoveryOrderAndMissingKeys() {
         for live in [["c", "new", "a", "b"], ["b", "new", "c", "a"]] {
             XCTAssertEqual(LayoutDiffPlanner.savedOrder(live, keys: ["a", "missing", "b", "c", "a"], id: { $0 }),
@@ -313,11 +327,82 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(IconWatchProbePolicy.shouldRevealMismatch(previousMismatch: true, currentlyMatchesBaseline: true))
     }
 
-    func testIconWatchHiddenSamplePolicyRevealsOnlyConcealedItemsWithoutALiveGlyph() {
-        XCTAssertTrue(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: false))
-        XCTAssertTrue(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: false, section: .alwaysHidden, hasLiveGlyph: false))
+    func testDockBadgeWatchSeparatesOwnersAndIgnoresMissingReads() {
+        var watch = DockBadgeWatch()
+        XCTAssertEqual(watch.matches(key: "a", label: ""), true)
+        XCTAssertEqual(watch.matches(key: "b", label: "1"), true)
+        XCTAssertEqual(watch.matches(key: "a", label: "1"), false)
+        XCTAssertNil(watch.matches(key: "a", label: nil))
+        XCTAssertEqual(watch.matches(key: "a", label: "1"), false)
+        XCTAssertEqual(watch.matches(key: "b", label: "1"), true)
+        XCTAssertEqual(watch.matches(key: "a", label: ""), true)
+        watch.reset("a")
+        XCTAssertEqual(watch.matches(key: "a", label: "3"), true)
+    }
+
+    func testOnlyManualBaselineRecordingCanProbeConcealedItems() {
+        for section in MenuBarSection.allCases {
+            for offscreen in [true, false] {
+                XCTAssertFalse(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: offscreen, section: section, hasLiveGlyph: false))
+            }
+        }
+        XCTAssertTrue(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: false, manualBaseline: true))
+        XCTAssertTrue(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: false, section: .alwaysHidden, hasLiveGlyph: false, manualBaseline: true))
         XCTAssertFalse(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: true))
         XCTAssertFalse(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: false, section: .shown, hasLiveGlyph: false))
+    }
+
+    func testOwnedBitmapCopyKeepsGlyphsComparableAndSelfOwned() throws {
+        let glyph = try XCTUnwrap(solidImage(red: 24, green: 160, blue: 96))
+        let copy = try XCTUnwrap(IconImageComparator.ownedBitmapCopy(glyph))
+        XCTAssertEqual(copy.width, glyph.width)
+        XCTAssertEqual(copy.height, glyph.height)
+        XCTAssertEqual(copy.colorSpace?.model, .rgb)
+        XCTAssertTrue(IconImageComparator.matches(glyph, copy), "A copy compares identical to its source")
+
+        // A transparent menu-bar glyph must keep its alpha through the copy.
+        var pixels = [UInt8](repeating: 0, count: 8 * 4 * 4)
+        for row in 0..<4 {
+            for column in 0..<8 {
+                let offset = (row * 8 + column) * 4
+                pixels[offset] = 200
+                pixels[offset + 1] = 40
+                pixels[offset + 2] = 60
+                pixels[offset + 3] = UInt8(column < 3 ? 0 : 255)
+            }
+        }
+        let glyphWithPadding = try XCTUnwrap(CGImage(
+            width: 8, height: 4, bitsPerComponent: 8, bitsPerPixel: 32,
+            bytesPerRow: 8 * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.premultipliedLast.rawValue),
+            provider: CGDataProvider(data: Data(pixels) as CFData)!,
+            decode: nil, shouldInterpolate: false, intent: .defaultIntent
+        ))
+        let paddedCopy = try XCTUnwrap(IconImageComparator.ownedBitmapCopy(glyphWithPadding))
+        XCTAssertTrue(IconImageComparator.matches(glyphWithPadding, paddedCopy),
+                      "Transparent padding survives the owned copy")
+    }
+
+    func testFoldedRuleUsesMisplacedKeyWhenIndexedKeyAlreadySatisfiesZone() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "H", alwaysHiddenSpacerKey: "A")
+        // Saved positions grow leftward: below H is shown, H...A is hidden, above A always hidden.
+        let positions = ["T": 10, "H": 13, "A": 17, "stale": 12, "live": 20]
+        // The indexed key already sits shown while its app's other key is trapped in the
+        // always hidden zone — a stale key must not mask the folded item.
+        XCTAssertEqual(MenuBarAgentLayout.agentKey(forRule: .shown, itemIndex: 0,
+            keys: ["stale", "live"], positions: positions, anchors: anchors), "live")
+        // Nothing contradicts the destination: the indexed key stands.
+        XCTAssertEqual(MenuBarAgentLayout.agentKey(forRule: .shown, itemIndex: 0,
+            keys: ["stale"], positions: positions, anchors: anchors), "stale")
+        XCTAssertEqual(MenuBarAgentLayout.agentKey(forRule: .shown, itemIndex: 0,
+            keys: ["live"], positions: positions, anchors: anchors), "live")
+        // The indexed key itself is misplaced, so it stays chosen for the move.
+        XCTAssertEqual(MenuBarAgentLayout.agentKey(forRule: .hidden, itemIndex: 1,
+            keys: ["stale", "live"], positions: positions, anchors: anchors), "live")
+        XCTAssertEqual(MenuBarAgentLayout.agentKey(forRule: nil, itemIndex: 1,
+            keys: ["stale", "live"], positions: positions, anchors: anchors), "live")
+        XCTAssertNil(MenuBarAgentLayout.agentKey(forRule: .shown, itemIndex: 2,
+            keys: ["stale", "live"], positions: positions, anchors: anchors))
     }
 
     func testCircuitBreakerBlocksMassRunawayMoves() {
@@ -589,6 +674,73 @@ final class BarTidyCoreTests: XCTestCase {
             UpdateChecker.evaluate(currentVersion: "0.2.0", release: release),
             .upToDate(current: SemVer("0.2.0")!, latest: SemVer("0.2.0")!)
         )
+    }
+
+    func testUpToDateKeepsCurrentVersionWhenRemoteIsOlder() throws {
+        // nslogname/BarTidy's latest published release can trail a local build (e.g. remote v0.2.6
+        // while the app is 0.2.7). The result must stay "up to date" and keep the CURRENT version;
+        // UI surfaces show the bundle version, never `latest`.
+        let payload = """
+        {
+          "tag_name": "v0.2.6",
+          "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.6",
+          "body": "",
+          "assets": []
+        }
+        """.data(using: .utf8)!
+        let release = try UpdateChecker.parseRelease(data: payload)
+        XCTAssertEqual(
+            UpdateChecker.evaluate(currentVersion: "0.2.7", release: release),
+            .upToDate(current: SemVer("0.2.7")!, latest: SemVer("0.2.6")!)
+        )
+    }
+
+    func testDisplayVersionCombinesBundleVersionAndBuild() {
+        XCTAssertEqual(UpdateChecker.displayVersion(shortVersion: "0.2.7", buildNumber: "24"), "0.2.7 (24)")
+        XCTAssertEqual(UpdateChecker.displayVersion(shortVersion: "0.2.7", buildNumber: ""), "0.2.7")
+        XCTAssertEqual(UpdateChecker.displayVersion(shortVersion: "", buildNumber: "24"), "24")
+        XCTAssertEqual(UpdateChecker.displayVersion(shortVersion: " 0.2.7 ", buildNumber: " 24 "), "0.2.7 (24)")
+        XCTAssertEqual(UpdateChecker.displayVersion(shortVersion: "0.2.7 (24)", buildNumber: "24"), "0.2.7 (24)")
+    }
+
+    private func hostedEntry(_ bundleID: String, x: CGFloat, y: CGFloat) -> HostedMenuBarReader.Entry {
+        HostedMenuBarReader.Entry(
+            pid: pid_t(abs(bundleID.hashValue % 30000) + 100),
+            bundleID: bundleID,
+            ownerName: bundleID,
+            identifier: "",
+            accessibilityDescription: "",
+            frame: CGRect(x: x, y: y, width: 30, height: 24)
+        )
+    }
+
+    func testPreferredBarEntriesKeepsOwnersAnchoredToOtherDisplays() {
+        // Three displays; every app reports the landscape bar except lunarbar, whose extras bar
+        // momentarily points at the portrait bar. The scan must not silently lose lunarbar.
+        let screens = [
+            CGRect(x: 0, y: 0, width: 1512, height: 982),
+            CGRect(x: -1920, y: -246, width: 1920, height: 1080),
+            CGRect(x: -3360, y: -246, width: 1080, height: 1920)
+        ]
+
+        let landscape: [HostedMenuBarReader.Entry] = [
+            hostedEntry("com.apple.MenuBarAgent", x: -60, y: -222),
+            hostedEntry("net.domzilla.caffeine", x: -144, y: -222),
+            hostedEntry("com.clipy-app.Clipy", x: -325, y: -222)
+        ]
+        let stray = hostedEntry("app.cyan.lunarbar", x: -2134, y: -222) // portrait bar
+        let entries = landscape + [stray]
+
+        let result = MenuBarScanner.preferredBarEntries(entries, screens: screens)
+        let owners = result.map { $0.bundleID ?? $0.ownerName }
+        XCTAssertEqual(Set(owners).count, result.count, "no owner may appear twice")
+        XCTAssertTrue(owners.contains("app.cyan.lunarbar"), "an owner anchored to another display is kept, not dropped")
+        XCTAssertEqual(result.count, landscape.count + 1)
+
+        // Replicas on other displays stay deduplicated to the preferred bar's copies.
+        let replica = hostedEntry("net.domzilla.caffeine", x: -2170, y: -222)
+        let deduped = MenuBarScanner.preferredBarEntries(entries + [replica], screens: screens)
+        XCTAssertEqual(deduped.filter { ($0.bundleID ?? $0.ownerName) == "net.domzilla.caffeine" }.count, 1)
     }
 
     func testReleaseNotesParserHandlesGitHubReleaseMarkdown() {

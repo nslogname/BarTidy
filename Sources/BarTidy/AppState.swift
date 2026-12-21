@@ -30,6 +30,9 @@ public final class AppState: ObservableObject {
                     iconWatchSuppressedUntilMatch.removeAll()
                 }
                 iconWatchSuppressedUntilMatch.formIntersection(preferences.watchedItemKeys)
+                for key in oldValue.watchedItemKeys where !preferences.watchedItemKeys.contains(key) {
+                    dockBadgeWatch.reset(key)
+                }
                 iconWatchPendingMismatch.formIntersection(preferences.watchedItemKeys)
                 Task { @MainActor [weak self] in
                     await self?.evaluateIconWatches()
@@ -79,8 +82,14 @@ public final class AppState: ObservableObject {
         case error(String)
     }
 
+    /// Marketing version used for update comparison (CFBundleShortVersionString only).
     public var currentVersionString: String {
         UpdateChecker.currentAppVersion
+    }
+
+    /// Version shown in every UI surface, combining version and build from the running bundle's Info.plist.
+    public var currentVersionDisplay: String {
+        UpdateChecker.currentAppVersionDisplay
     }
 
     public var releasesPageURL: URL {
@@ -185,6 +194,7 @@ public final class AppState: ObservableObject {
     private var iconWatchSuppressedUntilMatch: Set<String> = []
     /// Watched items whose last usable sample differed from the baseline; a second mismatch confirms the reveal.
     private var iconWatchPendingMismatch: Set<String> = []
+    private var dockBadgeWatch = DockBadgeWatch()
     /// Hidden watched items temporarily shown so a live glyph can be captured, keyed by persistence key.
     private var iconWatchProbeRestore: [String: MenuBarSection] = [:]
     private var isEvaluatingIconWatches = false
@@ -418,7 +428,7 @@ public final class AppState: ObservableObject {
         switch result {
         case .upToDate(_, let latest):
             updateState = .upToDate(latest: latest.description)
-            log(.info, "检查更新：已是最新版本 v\(latest.description)")
+            log(.info, "检查更新：已是最新版本（当前 v\(currentVersionDisplay)，远端 v\(latest.description)）")
             if interactive {
                 presentUpdateAlert(result: result)
             }
@@ -1300,10 +1310,11 @@ public final class AppState: ObservableObject {
         if !pending.isEmpty, let anchors = statusBar.menuBarAgentAnchors() {
             ensureHostedZoneAnchors()
             let positions = MenuBarAgentLayout.readPositions()
-            // Order against every saved key, so a move lands right next to the spacer even when the zone's
-            // other items have not been seen since launch.
-            let keys = Set(positions.keys)
             let moves = Dictionary(pending.map { ($0.item.menuBarAgentKey!, $0.destination) }, uniquingKeysWith: { first, _ in first })
+            let keys = MenuBarAgentLayout.repairKeys(
+                active: Set(items.compactMap(\.menuBarAgentKey)).union(moves.keys),
+                anchors: anchors, toggle: statusBar.menuBarAgentToggleKey(), positions: positions
+            )
 
             let restoresActiveTarget = pending.count == 1 && pending[0].destination == .shown
                 && pending[0].item.id == menuInteraction?.key && pending[0].item.pid == menuInteraction?.pid
@@ -1326,7 +1337,8 @@ public final class AppState: ObservableObject {
                 } while true
                 for action in pending {
                     let live = items.first { $0.identity == action.item.identity }
-                    if let live, live.currentSection == action.destination {
+                    if let live, live.currentSection == action.destination,
+                       live.isOffscreen == (action.destination != .shown) {
                         reconciler.recordMoveOutcome(for: action.item.identity, outcome: .moved(newFrame: live.frame))
                         let verb = (action.reason == .rescuedRelaunchedApp) ? "自动捞回" : "已归位"
                         log(action.reason == .rescuedRelaunchedApp ? .healed : .info, "[\(trigger)] \(verb) \(action.item.displayName) → \(action.destination.displayTitle)")
@@ -1412,11 +1424,12 @@ public final class AppState: ObservableObject {
             log(.warning, "保存默认外观需要“屏幕录制”权限")
             return
         }
-        let glyphs = await captureWatchedLiveGlyphs()
+        let glyphs = await captureWatchedLiveGlyphs(manualBaseline: true)
         let slots = await Task.detached { HostedMenuBarReader.readHostedSlots() }.value
         var saved = 0
         for key in preferences.watchedItemKeys {
             guard let image = glyphs[key], iconWatchBaselines.saveImage(image, for: key) else { continue }
+            dockBadgeWatch.reset(key)
             if let signal = watchSignal(for: key, slots: slots) {
                 _ = iconWatchBaselines.saveSignal(signal, for: key)
             }
@@ -1467,7 +1480,12 @@ public final class AppState: ObservableObject {
             return
         }
         sessionsToRestore.removeAll()
-        let glyphs = await captureWatchedLiveGlyphs()
+        let glyphs = await captureWatchedLiveGlyphs(manualBaseline: false)
+        let owners = Dictionary(grouping: items, by: \.pid)
+        let candidates = items.filter { watched.contains($0.id) && owners[$0.pid]?.count == 1 }
+        let badges = await Task.detached(priority: .utility) {
+            HostedMenuBarReader.dockBadges(for: Set(candidates.map(\.pid)))
+        }.value
         let slots = await Task.detached(priority: .utility) { HostedMenuBarReader.readHostedSlots() }.value
         guard !isForwardingPopupClick, !isReconciling, !trackingMenu, !isPopupBarVisible,
               watched == Set(preferences.watchedItemKeys) else {
@@ -1480,23 +1498,26 @@ public final class AppState: ObservableObject {
         for key in watched {
             guard pendingWatchRestores[key] == nil else { continue }
             let liveSignal = watchSignal(for: key, slots: slots)
-            if iconWatchBaselines.loadImage(for: key) == nil, iconWatchBaselines.loadSignal(for: key) == nil {
-                guard iconWatchSessions[key] == nil, !iconWatchSuppressedUntilMatch.contains(key) else { continue }
+            let badge = dockBadgeWatch.matches(key: key, label: liveByKey[key].flatMap { badges[$0.pid] })
+            if iconWatchBaselines.loadImage(for: key) == nil, iconWatchBaselines.loadSignal(for: key) == nil,
+               iconWatchSessions[key] == nil, !iconWatchSuppressedUntilMatch.contains(key), badge != false {
                 if let image = glyphs[key] {
                     _ = iconWatchBaselines.saveImage(image, for: key)
                 }
                 if let liveSignal {
                     _ = iconWatchBaselines.saveSignal(liveSignal, for: key)
                 }
+                iconWatchPendingMismatch.remove(key)
                 continue
             }
             let baseline = iconWatchBaselines.loadImage(for: key)
-            let matches = IconWatchObservation.matchesBaseline(
+            let nativeMatch = IconWatchObservation.matchesBaseline(
                 liveImage: glyphs[key],
                 baselineImage: baseline,
                 liveSignal: liveSignal,
                 baselineSignal: iconWatchBaselines.loadSignal(for: key)
             )
+            let matches = badge == false ? false : nativeMatch ?? badge
             guard let matches else {
                 // Missing pixels and AX data are not evidence of a change.
                 iconWatchPendingMismatch.remove(key)
@@ -1607,9 +1628,7 @@ public final class AppState: ObservableObject {
     }
 
     /// Live menu bar glyphs for watched items. Only use slots the system still renders.
-    /// Folded items that macOS no longer paints are shown one identity at a time, then restored
-    /// unless a watch session keeps that icon on the main bar.
-    private func captureWatchedLiveGlyphs() async -> [String: CGImage] {
+    private func captureWatchedLiveGlyphs(manualBaseline: Bool) async -> [String: CGImage] {
         let watched = Set(preferences.watchedItemKeys)
         guard !watched.isEmpty else { return [:] }
 
@@ -1617,7 +1636,7 @@ public final class AppState: ObservableObject {
         guard !isReconciling, !isForwardingPopupClick, !trackingMenu, !isPopupBarVisible else { return [:] }
         self.items = fresh
         var glyphs = await captureLiveGlyphs(for: items.filter { watched.contains($0.identity.persistenceKey) })
-        await revealUnsampleableWatchedItems(glyphs: glyphs)
+        await revealUnsampleableWatchedItems(glyphs: glyphs, manualBaseline: manualBaseline)
         if !iconWatchProbeRestore.isEmpty {
             let probed = items.filter { iconWatchProbeRestore[$0.identity.persistenceKey] != nil }
             let probedGlyphs = await captureLiveGlyphs(for: probed)
@@ -1643,7 +1662,7 @@ public final class AppState: ObservableObject {
     }
 
     /// Shows watched items that are folded away and still have no live crop, without expanding Hidden.
-    private func revealUnsampleableWatchedItems(glyphs: [String: CGImage]) async {
+    private func revealUnsampleableWatchedItems(glyphs: [String: CGImage], manualBaseline: Bool) async {
         guard permissions.accessibilityGranted, !trackingMenu, !isForwardingPopupClick, !isPopupBarVisible, !isReconciling else { return }
         let watched = Set(preferences.watchedItemKeys)
         var keys: [String] = []
@@ -1653,7 +1672,8 @@ public final class AppState: ObservableObject {
             guard IconWatchHiddenSamplePolicy.needsTemporaryReveal(
                 isOffscreen: item.isOffscreen,
                 section: item.currentSection,
-                hasLiveGlyph: glyphs[key] != nil
+                hasLiveGlyph: glyphs[key] != nil,
+                manualBaseline: manualBaseline
             ) else { continue }
             var destination = preferences.explicitRule(for: item.identity) ?? item.currentSection
             if destination == .alwaysHidden && !preferences.alwaysHiddenEnabled {
@@ -1862,8 +1882,10 @@ public final class AppState: ObservableObject {
                 ownerName: app.localizedName ?? ownerKey
             )
             let keys = MenuBarAgentLayout.statusKeys(matching: aliases, in: positions)
-            guard itemIndex >= 0, itemIndex < keys.count else { continue }
-            let agentKey = keys[itemIndex]
+            guard let agentKey = MenuBarAgentLayout.agentKey(
+                forRule: preferences.itemRules[persistenceKey],
+                itemIndex: itemIndex, keys: keys, positions: positions, anchors: anchors
+            ) else { continue }
             guard let position = positions[agentKey],
                   let section = MenuBarAgentLayout.section(ofPosition: position, positions: positions, anchors: anchors) else {
                 continue

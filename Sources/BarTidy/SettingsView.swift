@@ -41,7 +41,7 @@ public struct SettingsRootView: View {
                     HStack(spacing: 6) {
                         Text("BarTidy")
                             .font(.title3.weight(.bold))
-                        Text("v\(appState.currentVersionString)")
+                        Text("v\(appState.currentVersionDisplay)")
                             .font(.caption.monospacedDigit())
                             .foregroundStyle(.secondary)
                             .padding(.horizontal, 6)
@@ -230,7 +230,7 @@ private struct GeneralPreferencesView: View {
                 HStack {
                     Text(appState.t(.labelCurrentVersion))
                     Spacer()
-                    Text("v\(appState.currentVersionString)")
+                    Text("v\(appState.currentVersionDisplay)")
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button {
@@ -361,11 +361,11 @@ private struct GeneralPreferencesView: View {
         case .idle, .checking:
             EmptyView()
 
-        case .upToDate(let latest):
+        case .upToDate:
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                Text(appState.tf(.updateUpToDateFormat, latest))
+                Text(appState.tf(.updateUpToDateFormat, appState.currentVersionDisplay))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

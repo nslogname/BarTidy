@@ -46,15 +46,29 @@ public enum IconWatchProbePolicy {
 
 }
 
-/// When a folded watched item has no live crop, sample it by showing only that item.
+/// Periodic reads must never move an item just to find out whether it changed.
 public enum IconWatchHiddenSamplePolicy {
-    /// True when the item is concealed and the last capture produced no live glyph.
     public static func needsTemporaryReveal(
         isOffscreen: Bool,
         section: MenuBarSection,
-        hasLiveGlyph: Bool
+        hasLiveGlyph: Bool,
+        manualBaseline: Bool = false
     ) -> Bool {
-        !hasLiveGlyph && (isOffscreen || section != .shown)
+        manualBaseline && !hasLiveGlyph && (isOffscreen || section != .shown)
+    }
+}
+
+/// A missing Dock item is unknown, not an empty badge. Never persist badge text.
+public struct DockBadgeWatch {
+    private var initial: [String: String] = [:]
+    public init() {}
+
+    public mutating func reset(_ key: String) { initial.removeValue(forKey: key) }
+
+    public mutating func matches(key: String, label: String?) -> Bool? {
+        guard let label else { return nil }
+        if initial[key] == nil || label.isEmpty { initial[key] = label }
+        return initial[key] == label
     }
 }
 
@@ -66,6 +80,33 @@ public enum IconImageComparator {
     /// True when the two images look the same within `threshold`.
     public static func matches(_ lhs: CGImage, _ rhs: CGImage, threshold: Double = defaultThreshold) -> Bool {
         difference(lhs, rhs) <= threshold
+    }
+
+    /// Renders `image` into a freshly allocated, self-owned bitmap.
+    /// ScreenCaptureKit results can share buffer memory that macOS recycles on its own
+    /// schedule; drawing such an image after an `await` has crashed the process with a
+    /// freed data provider (`rip_image_data_key_is_equal`, SIGSEGV). Copying at capture
+    /// time keeps every later draw on storage this process owns. The source color space
+    /// is kept for RGB images, so a copy still compares identical to its source.
+    public static func ownedBitmapCopy(_ image: CGImage) -> CGImage? {
+        let width = image.width
+        let height = image.height
+        guard width > 0, height > 0 else { return nil }
+        let colorSpace = image.colorSpace.flatMap { $0.model == .rgb ? $0 : nil }
+            ?? CGColorSpaceCreateDeviceRGB()
+        guard let context = CGContext(
+            data: nil,
+            width: width,
+            height: height,
+            bitsPerComponent: 8,
+            bytesPerRow: width * 4,
+            space: colorSpace,
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else {
+            return nil
+        }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage()
     }
 
     /// Mean absolute channel difference after aligning both glyphs.
@@ -124,10 +165,11 @@ public enum IconImageComparator {
     }
 
     private static func rgbaBytes(_ image: CGImage, width: Int, height: Int) -> [UInt8]? {
-        var bytes = [UInt8](repeating: 0, count: width * height * 4)
         let colorSpace = CGColorSpaceCreateDeviceRGB()
+        // `data: nil` + `context.data` (not `&array`): an inout-to-pointer conversion is only
+        // valid for the duration of the call, and a CGContext must outlive it.
         guard let context = CGContext(
-            data: &bytes,
+            data: nil,
             width: width,
             height: height,
             bitsPerComponent: 8,
@@ -139,7 +181,9 @@ public enum IconImageComparator {
         }
         context.interpolationQuality = .medium
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
-        return bytes
+        guard let data = context.data else { return nil }
+        let pixels = data.bindMemory(to: UInt8.self, capacity: width * height * 4)
+        return Array(UnsafeBufferPointer(start: pixels, count: width * height * 4))
     }
 
     /// Crops to the opaque glyph and letterboxes it so bar-height padding cannot shift the comparison.
@@ -201,9 +245,11 @@ public enum IconImageComparator {
     }
 
     private static func letterbox(_ image: CGImage, size: Int) -> CGImage? {
-        var bytes = [UInt8](repeating: 0, count: size * size * 4)
+        // `data: nil` (not `&bytes`): an inout-to-pointer conversion is only valid for the
+        // duration of the call, and this CGContext is used after init returns. A nil buffer
+        // is allocated and zeroed by CoreGraphics itself.
         guard let context = CGContext(
-            data: &bytes,
+            data: nil,
             width: size,
             height: size,
             bitsPerComponent: 8,
@@ -348,10 +394,16 @@ public final class IconWatchBaselineStore {
     public func loadImage(for key: String) -> CGImage? {
         guard let url = fileURL(for: key),
               let data = try? Data(contentsOf: url),
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let decoded = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
             return nil
         }
-        return CGImageSourceCreateImageAtIndex(source, 0, nil)
+        // Materialize a plain, self-owned bitmap right away. The ImageIO result decodes
+        // lazily and keeps a decode-cache entry that dies independently of the image;
+        // drawing such an image later has crashed the process in the RIP data cache
+        // (rip_image_data_key_is_equal, SIGSEGV). An owned copy draws only from memory
+        // this process owns. Same pixels: the copy renders 1:1.
+        return IconImageComparator.ownedBitmapCopy(decoded)
     }
 
     /// Saved badge or label for a watched item. Nil when none has been recorded yet.

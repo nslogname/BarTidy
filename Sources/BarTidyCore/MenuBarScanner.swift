@@ -426,8 +426,8 @@ public final class MenuBarScanner {
 
     /// Hosted extras are drawn once per display. Identity is assigned from one bar so a replica
     /// on another screen is not treated as a second WeChat or a second copy of the same app.
-    private static func preferredBarEntries(_ entries: [HostedMenuBarReader.Entry]) -> [HostedMenuBarReader.Entry] {
-        let screens = DisplayGeometry.currentScreenBoundsCG()
+    static func preferredBarEntries(_ entries: [HostedMenuBarReader.Entry], screens: [CGRect]? = nil) -> [HostedMenuBarReader.Entry] {
+        let screens = screens ?? DisplayGeometry.currentScreenBoundsCG()
         guard screens.count > 1 else { return entries }
         let grouped = Dictionary(grouping: entries) { entry -> String in
             if let screen = DisplayGeometry.screenContaining(entry.frame, screens: screens) {
@@ -438,10 +438,24 @@ public final class MenuBarScanner {
         if let primary = screens.first {
             let key = "\(primary.minX),\(primary.minY),\(primary.width)"
             if let preferred = grouped[key], !preferred.isEmpty {
-                return preferred
+                // An app whose extras bar is currently anchored to another display has no copy in the
+                // preferred group. Keeping one entry for such owners stops the scan from silently losing
+                // an item; owners already present stay deduplicated to their preferred-bar replicas.
+                return Self.completingWithAbsentOwners(preferred, entries: entries)
             }
         }
-        return grouped.max(by: { $0.value.count < $1.value.count })?.value ?? entries
+        let majority = grouped.max(by: { $0.value.count < $1.value.count })?.value ?? entries
+        return Self.completingWithAbsentOwners(majority, entries: entries)
+    }
+
+    /// Pairs one bar's deduplicated entries with the single entry of every owner that bar does not list.
+    private static func completingWithAbsentOwners(
+        _ base: [HostedMenuBarReader.Entry],
+        entries: [HostedMenuBarReader.Entry]
+    ) -> [HostedMenuBarReader.Entry] {
+        let baseOwners = Set(base.map { $0.bundleID ?? $0.ownerName })
+        let extras = entries.filter { !baseOwners.contains($0.bundleID ?? $0.ownerName) }
+        return extras.isEmpty ? base : base + extras
     }
 
     /// Converts an Accessibility entry into the shared raw item form.

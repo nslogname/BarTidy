@@ -147,6 +147,18 @@ public enum MenuBarAgentLayout {
         key.contains("::BarTidy.HiddenFill")
     }
 
+    /// Inactive applications can exhaust the small gap between fixed spacers.
+    /// Leave their historical positions untouched when repairing the live layout.
+    public static func repairKeys(active: Set<String>, anchors: ZoneAnchors, toggle: String?,
+                                  positions: [String: Int]) -> Set<String> {
+        var keys = active
+        keys.insert(anchors.hiddenSpacerKey)
+        if let always = anchors.alwaysHiddenSpacerKey { keys.insert(always) }
+        if let toggle { keys.insert(toggle) }
+        keys.formUnion(positions.keys.filter(isHiddenFillKey))
+        return keys
+    }
+
     /// Pins overflow fillers to the Hidden side of HiddenSpacer and pushes any item that landed
     /// between the spacer and those fillers further left, so a Hidden item is not painted in the gap.
     public static func positionsPinningHiddenFillers(
@@ -263,6 +275,42 @@ public enum MenuBarAgentLayout {
     /// Current right-to-left order of the given keys by saved position; keys without one are left out.
     public static func currentOrder(of keys: Set<String>, positions: [String: Int]) -> [String] {
         keys.filter { positions[$0] != nil }.sorted { (positions[$0]!, $0) < (positions[$1]!, $1) }
+    }
+
+    /// Saved key a rule's folded item should use. macOS can keep a previous key after an app
+    /// re-registers its status item, so several saved keys can match one rule while the folded
+    /// item exposes no slot naming the live one. When the key picked by index already sits in
+    /// the destination zone but another matching key does not, prefer the misplaced key:
+    /// moving the indexed key would be a no-op while the real item stays folded, and moving
+    /// a stale key is harmless.
+    /// - Parameters:
+    ///   - destination: The item's rule, or nil when unruled.
+    ///   - itemIndex: Right-to-left index of the item among its app's keys.
+    ///   - keys: Matching saved keys, right to left.
+    ///   - positions: Result of `readPositions()`.
+    ///   - anchors: BarTidy's spacer keys.
+    /// - Returns: The plist key to move and read sections against, or nil when none matches.
+    public static func agentKey(
+        forRule destination: MenuBarSection?,
+        itemIndex: Int,
+        keys: [String],
+        positions: [String: Int],
+        anchors: ZoneAnchors
+    ) -> String? {
+        guard itemIndex >= 0, itemIndex < keys.count else { return nil }
+        var selected = keys[itemIndex]
+        if let destination,
+           let selectedPosition = positions[selected],
+           let selectedSection = section(ofPosition: selectedPosition, positions: positions, anchors: anchors),
+           selectedSection == destination,
+           let misplaced = keys.first(where: { key in
+               guard let position = positions[key],
+                     let keySection = section(ofPosition: position, positions: positions, anchors: anchors) else { return false }
+               return keySection != destination
+           }) {
+            selected = misplaced
+        }
+        return selected
     }
 
     /// Moves keys to the edge of their destination zone next to the spacer they cross, like a Cmd+drag would:

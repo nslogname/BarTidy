@@ -133,12 +133,38 @@ public struct UpdateChecker: Sendable {
         URL(string: "https://github.com/\(owner)/\(repo)/releases")!
     }
 
+    /// Marketing version from the running bundle's `CFBundleShortVersionString` (e.g. `0.2.7`).
+    /// Falls back to `0.1.0` only when the bundle carries no version at all.
     public static var currentAppVersion: String {
         if let v = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String,
            !v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             return v
         }
         return "0.1.0"
+    }
+
+    /// Build number from the running bundle's `CFBundleVersion` (e.g. `24`).
+    public static var currentAppBuildNumber: String {
+        if let b = Bundle.main.infoDictionary?["CFBundleVersion"] as? String {
+            let trimmed = b.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { return trimmed }
+        }
+        return "1"
+    }
+
+    /// Combines the marketing version and build number into a UI display string (e.g. `0.2.7 (24)`).
+    /// The build part is omitted when the build number is empty or merely repeats inside the version.
+    public static func displayVersion(shortVersion: String, buildNumber: String) -> String {
+        let v = shortVersion.trimmingCharacters(in: .whitespacesAndNewlines)
+        let b = buildNumber.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !v.isEmpty else { return b }
+        if b.isEmpty || v.hasSuffix("(\(b))") { return v }
+        return "\(v) (\(b))"
+    }
+
+    /// Version string every UI surface should present, sourced from the running bundle's Info.plist.
+    public static var currentAppVersionDisplay: String {
+        displayVersion(shortVersion: currentAppVersion, buildNumber: currentAppBuildNumber)
     }
 
     private struct GitHubReleasePayload: Decodable {

@@ -78,23 +78,23 @@ public struct UpdateWindowView: View {
 
     public var body: some View {
         switch result {
-        case .updateAvailable(let current, let release):
+        case .updateAvailable(_, let release):
             UpdateAvailableContentView(
-                current: current,
+                currentDisplay: appState.currentVersionDisplay,
                 release: release,
                 appState: appState,
                 onDismiss: onDismiss
             )
             .frame(width: 476)
 
-        case .upToDate(_, let latest):
+        case .upToDate:
             CompactUpdateStatusView(
                 badgeSystemName: "checkmark.circle.fill",
                 badgeColor: .green,
                 title: appState.t(.updateUpToDateHeading),
                 subtitle: nil,
                 versionLabel: appState.t(.labelCurrentVersion),
-                versionBadge: "v\(latest.description)",
+                versionBadge: "v\(appState.currentVersionDisplay)",
                 secondaryButtonTitle: nil,
                 primaryButtonTitle: appState.t(.btnOK),
                 onSecondary: nil,
@@ -126,7 +126,8 @@ public struct UpdateWindowView: View {
 // MARK: - Update Available Layout
 
 private struct UpdateAvailableContentView: View {
-    let current: SemVer
+    /// Current version read from the running bundle's Info.plist (version + build).
+    let currentDisplay: String
     let release: ReleaseInfo
     @ObservedObject var appState: AppState
     let onDismiss: () -> Void
@@ -168,7 +169,7 @@ private struct UpdateAvailableContentView: View {
                         .foregroundStyle(.primary)
 
                     HStack(spacing: 6) {
-                        VersionPill(text: "v\(current.description)", isAccent: false)
+                        VersionPill(text: "v\(currentDisplay)", isAccent: false)
                         Image(systemName: "arrow.right")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.tertiary)

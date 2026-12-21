@@ -211,6 +211,29 @@ public enum HostedMenuBarReader {
         return titles.sorted { $0.barMinX < $1.barMinX }.first?.title
     }
 
+    /// A Dock badge belongs to an app, not a status item. Reject shared application
+    /// paths instead of attributing another process's unread count to a watched item.
+    public static func dockBadges(for pids: Set<pid_t>) -> [pid_t: String] {
+        guard !pids.isEmpty else { return [:] }
+        let apps = NSWorkspace.shared.runningApplications
+        guard let dock = apps.first(where: { $0.bundleIdentifier == "com.apple.dock" }) else { return [:] }
+        let byURL = Dictionary(grouping: apps, by: { $0.bundleURL?.standardizedFileURL })
+        let root = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, messagingTimeout)
+        var result: [pid_t: String] = [:]
+        for item in children(of: root).flatMap({ children(of: $0) }) {
+            guard string(item, kAXSubroleAttribute) == "AXApplicationDockItem",
+                  let url = attribute(item, kAXURLAttribute) as? URL,
+                  let owners = byURL[url.standardizedFileURL], owners.count == 1,
+                  let pid = owners.first?.processIdentifier, pids.contains(pid) else { continue }
+            var value: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(item, "AXStatusLabel" as CFString, &value)
+            if error == .noValue { result[pid] = "" }
+            if error == .success, let label = value as? String { result[pid] = label }
+        }
+        return result
+    }
+
     /// Reads MenuBarAgent's slot and Live Activity frames.
     /// - Returns: The layout in global CoreGraphics coordinates; empty when unavailable.
     public static func readBarLayout() -> BarLayout {

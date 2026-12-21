@@ -282,8 +282,10 @@ do {
           "A single mismatch waits for one confirming sample")
     check(IconWatchProbePolicy.shouldRevealMismatch(previousMismatch: true, currentlyMatchesBaseline: false),
           "A second consecutive mismatch may reveal the watched icon")
-    check(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: false),
-          "A concealed watched icon without a live crop is sampled by a temporary reveal")
+    check(!IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: false),
+          "Periodic sampling never reveals a concealed icon with missing pixels")
+    check(IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: false, manualBaseline: true),
+          "Manual baseline recording may temporarily show a concealed icon")
     check(!IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: false, section: .shown, hasLiveGlyph: false),
           "A shown watched icon is not moved just to sample it")
     check(!IconWatchHiddenSamplePolicy.needsTemporaryReveal(isOffscreen: true, section: .hidden, hasLiveGlyph: true),
@@ -407,6 +409,32 @@ do {
         } else {
             check(false, "UpdateChecker reports upToDate when remote == local")
         }
+        // A remote older than the local build stays "up to date" and keeps the CURRENT version,
+        // so the UI must read the displayed version from the bundle, never from `latest`.
+        if let older = try? UpdateChecker.parseRelease(data: """
+        {
+          "tag_name": "v0.2.6",
+          "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.6",
+          "body": "",
+          "assets": []
+        }
+        """.data(using: .utf8)!) {
+            if case .upToDate(let current, let latest) = UpdateChecker.evaluate(currentVersion: "0.2.7", release: older) {
+                check(current.description == "0.2.7", "UpToDate keeps the current version when the remote release is older")
+                check(latest.description == "0.2.6", "UpToDate still reports the remote version separately")
+            } else {
+                check(false, "UpToDate keeps the current version when the remote release is older")
+            }
+        } else {
+            check(false, "UpdateChecker parsed older-release JSON")
+        }
+
+        check(UpdateChecker.displayVersion(shortVersion: "0.2.7", buildNumber: "24") == "0.2.7 (24)", "displayVersion combines marketing version and build number")
+        check(UpdateChecker.displayVersion(shortVersion: "0.2.7", buildNumber: "") == "0.2.7", "displayVersion omits an empty build number")
+        check(UpdateChecker.displayVersion(shortVersion: "", buildNumber: "24") == "24", "displayVersion falls back to the build number when the version is empty")
+        check(UpdateChecker.displayVersion(shortVersion: " 0.2.7 ", buildNumber: " 24 ") == "0.2.7 (24)", "displayVersion trims whitespace from both parts")
+        check(UpdateChecker.displayVersion(shortVersion: "0.2.7 (24)", buildNumber: "24") == "0.2.7 (24)", "displayVersion does not duplicate an embedded build number")
+        check(!UpdateChecker.currentAppVersion.isEmpty, "currentAppVersion reads a version from the bundle Info.plist")
     } else {
         check(false, "UpdateChecker parsed valid GitHub release JSON")
     }
@@ -825,6 +853,25 @@ if let baseline = solidImage(red: 20, green: 20, blue: 20),
 } else {
     check(false, "Solid test glyphs were created")
 }
+
+if let baseline = solidImage(red: 20, green: 20, blue: 20),
+   let copy = IconImageComparator.ownedBitmapCopy(baseline),
+   let changed = solidImage(red: 220, green: 40, blue: 40),
+   let changedCopy = IconImageComparator.ownedBitmapCopy(changed) {
+    check(IconImageComparator.matches(baseline, copy), "An owned copy of a capture still matches its source")
+    check(!IconImageComparator.matches(copy, changedCopy), "Comparing owned copies still detects a changed glyph")
+} else {
+    check(false, "Owned bitmap copies were created")
+}
+
+let keyRuleAnchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "H", alwaysHiddenSpacerKey: "A")
+let keyRulePositions = ["T": 10, "H": 13, "A": 17, "stale": 12, "live": 20]
+check(MenuBarAgentLayout.agentKey(forRule: .shown, itemIndex: 0,
+      keys: ["stale", "live"], positions: keyRulePositions, anchors: keyRuleAnchors) == "live",
+      "A folded rule follows the matching key trapped outside its destination zone")
+check(MenuBarAgentLayout.agentKey(forRule: .shown, itemIndex: 0,
+      keys: ["stale"], positions: keyRulePositions, anchors: keyRuleAnchors) == "stale",
+      "A rule with no contradicting key keeps the indexed key")
 
 do {
     let started = Date(timeIntervalSince1970: 1_700_000_000)

@@ -180,9 +180,13 @@ public final class IconCaptureEngine {
                 if let cgImage = try? await SCScreenshotManager.captureImage(
                     contentFilter: filter,
                     configuration: config
-                ) {
+                ),
+                   // Copy out of ScreenCaptureKit's buffer before keeping the image across awaits.
+                   // A failed copy must not fall back to the shared image: macOS recycles that
+                   // buffer later and any redraw then crashes the process (freed data provider).
+                   let owned = IconImageComparator.ownedBitmapCopy(cgImage) {
                     let size = NSSize(width: scWindow.frame.width, height: scWindow.frame.height)
-                    let nsImage = NSImage(cgImage: cgImage, size: size)
+                    let nsImage = NSImage(cgImage: owned, size: size)
                     let captured = CapturedMenuItemIcon(
                         image: nsImage,
                         isLiveMenuBarCapture: true,
@@ -335,7 +339,13 @@ public final class IconCaptureEngine {
             ) else {
                 continue
             }
-            captured.append((image, bar.frame))
+            // The next loop iteration's capture can recycle this image's ScreenCaptureKit
+            // buffer before any crop reads it. Copy here, before the next `await`, or the
+            // whole-bar image shares buffer memory that macOS frees on its own schedule.
+            guard let owned = IconImageComparator.ownedBitmapCopy(image) else {
+                continue
+            }
+            captured.append((owned, bar.frame))
         }
         return captured
     }
@@ -425,7 +435,12 @@ public final class IconCaptureEngine {
               isUsableMenuBarGlyph(cropped) else {
             return nil
         }
+        // The crop can share buffer memory with the whole-bar capture; keep an owned copy.
+        // Never return the shared crop: a later draw of it crashes on macOS's recycled buffer.
+        guard let owned = IconImageComparator.ownedBitmapCopy(cropped) else {
+            return nil
+        }
         let size = NSSize(width: itemFrame.width, height: barFrame.height)
-        return CapturedMenuItemIcon(image: NSImage(cgImage: cropped, size: size), isLiveMenuBarCapture: true, logicalSize: size)
+        return CapturedMenuItemIcon(image: NSImage(cgImage: owned, size: size), isLiveMenuBarCapture: true, logicalSize: size)
     }
 }
