@@ -83,11 +83,16 @@ public final class AppState: ObservableObject {
     /// macOS 27+: whether one full scan (zones expanded, « opened) has listed every item since launch.
     private var hasPeekedOverflow = false
 
+    private var lastMenuBarAgentRestart: Date?
+
     /// Time for the « overflow to lay out its items after opening.
     private static let overflowPeekDelay: UInt64 = 600_000_000
 
     /// Time for MenuBarAgent to re-lay out the bar after its saved positions change.
     private static let menuBarAgentSettleDelay: UInt64 = 450_000_000
+
+    /// Minimum time between two MenuBarAgent restarts, so a burst of reconciles cannot make the bar flicker.
+    private static let menuBarAgentRestartCooldown: TimeInterval = 8
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
@@ -915,6 +920,9 @@ public final class AppState: ObservableObject {
             log(.warning, "写入系统菜单栏位置失败，布局未应用")
             return
         }
+        if changed > 0 {
+            await restartMenuBarAgentToApplyLayout()
+        }
         try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
 
         items = scanCurrentItems()
@@ -946,7 +954,10 @@ public final class AppState: ObservableObject {
             let moves = Dictionary(pending.map { ($0.item.menuBarAgentKey!, $0.destination) }, uniquingKeysWith: { first, _ in first })
 
             if let order = MenuBarAgentLayout.order(moving: moves, in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors),
-               writeMenuBarAgentOrder(order, positions: positions) != nil {
+               let changed = writeMenuBarAgentOrder(order, positions: positions) {
+                if changed > 0 {
+                    await restartMenuBarAgentToApplyLayout()
+                }
                 try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
                 items = scanCurrentItems()
                 for action in pending {
@@ -969,6 +980,22 @@ public final class AppState: ObservableObject {
             await performPreviewRefresh()
         } else {
             syncDraftFromLive(force: false)
+        }
+    }
+
+    /// macOS 27+: MenuBarAgent reads its saved positions only when it starts, so rewritten positions have no
+    /// effect on the live bar until it restarts. Skipped when it was restarted moments ago.
+    private func restartMenuBarAgentToApplyLayout() async {
+        if let last = lastMenuBarAgentRestart, Date().timeIntervalSince(last) < Self.menuBarAgentRestartCooldown {
+            log(.warning, "系统菜单栏代理刚刚重启过，新布局将在下次重启代理后生效")
+            return
+        }
+        lastMenuBarAgentRestart = Date()
+        applyProgressText = t(.progressPreparing)
+        if await HostedMenuBarReader.restartMenuBarAgent() {
+            log(.info, "已重启系统菜单栏代理，新布局生效")
+        } else {
+            log(.warning, "重启系统菜单栏代理失败，新布局需要注销后重新登录才会生效")
         }
     }
 

@@ -40,6 +40,13 @@ public enum HostedMenuBarReader {
 
     private static let extrasMenuBarAttribute = "AXExtrasMenuBar"
 
+    /// How long to wait for a restarted MenuBarAgent, how often to poll, and how long items need to reconnect.
+    private static let restartTimeout: TimeInterval = 10
+
+    private static let restartPollInterval: UInt64 = 250_000_000
+
+    private static let restartSettleDelay: UInt64 = 3_000_000_000
+
     /// FNV-1a 32-bit offset basis and prime.
     private static let fnvOffsetBasis: UInt32 = 0x811C_9DC5
 
@@ -113,6 +120,32 @@ public enum HostedMenuBarReader {
             return false
         }
         return AXUIElementPerformAction(indicator, kAXPressAction as CFString) == .success
+    }
+
+    /// Restarts MenuBarAgent. It reads its saved item positions only when it starts, so a rewritten layout
+    /// shows up after a restart. launchd relaunches the agent and every running app's items reconnect.
+    /// - Returns: True when a new agent is running and exposes its extras bar again.
+    public static func restartMenuBarAgent() async -> Bool {
+        guard let old = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }),
+              kill(old.processIdentifier, SIGTERM) == 0 else {
+            return false
+        }
+        let deadline = Date().addingTimeInterval(restartTimeout)
+        while Date() < deadline {
+            try? await Task.sleep(nanoseconds: restartPollInterval)
+            guard let current = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }),
+                  current.processIdentifier != old.processIdentifier else {
+                continue
+            }
+            let appElement = AXUIElementCreateApplication(current.processIdentifier)
+            AXUIElementSetMessagingTimeout(appElement, messagingTimeout)
+            if element(appElement, extrasMenuBarAttribute) != nil {
+                // Let the apps' items reconnect before anyone scans the bar.
+                try? await Task.sleep(nanoseconds: restartSettleDelay)
+                return true
+            }
+        }
+        return false
     }
 
     /// Whether MenuBarAgent currently shows the « button, i.e. some items are folded away.
