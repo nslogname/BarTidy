@@ -2,7 +2,9 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
-## [0.2.6] - 2026-12-21
+## [0.2.7] - Unreleased
+
+Build 23: Retain the upstream macOS 27 MenuBarAgent restart for explicit layout changes, with an eight-second cooldown. Temporary reveals, background reconciliation and watch updates use readiness checks without restarting the system menu bar.
 
 Build 22: Keep the hosted Popup Bar and hidden layout draft in saved order across startup scans. Resize the open panel when the first item list arrives.
 
@@ -33,6 +35,11 @@ Removed the toggle tooltip, retained accessibility help, separated manual reveal
 - **Small glyph changes were averaged away**: Pixel comparison now ignores transparent crop padding, so a red dot, recolor, or reshaped glyph is not diluted below the threshold. A tiny fill drift still matches.
 - **Hidden items flashed after launch or app restart**: Startup no longer expands Hidden just to refresh previews. Background rescue now puts a Hidden or Always Hidden item back if it reappears on the Shown side, including after a managed app relaunches. Unknown samples interrupt mismatch confirmation without extending a timed alert. Hover and `•••` clicks replace stale replica frames instead of keeping a previous display's slots. **Auto-collapse after clicking in Popup Bar** again controls whether the clicked hidden icon stays on the main bar.
 - **Watched icons revealed after restart even when they had not changed**: The same glyph captured from a 30pt secondary bar and a 33pt built-in bar is aligned before comparison, so bar-height padding is not treated as a new badge. A single mismatch waits for one confirming sample. Quitting BarTidy keeps Hidden spacers collapsed, so a relaunch does not expand every hidden icon first.
+
+## [0.2.6] - 2026-12-21
+
+### Fixed
+- **Layout changes did not take effect on macOS 27**: MenuBarAgent reads saved item positions only when it starts, so moving an icon into the Hidden zone and applying the layout updated the saved positions but left the icon where it was. BarTidy now restarts MenuBarAgent after it writes positions that changed. The menu bar flickers for a few seconds on apply, and repeated restarts are limited to one every 8 seconds. If the restart fails, the log asks you to log out and back in.
 
 ## [0.2.5] - 2026-12-19
 
