@@ -102,10 +102,11 @@ public final class MenuBarScanner {
         ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
         ownWindowIDs: Set<CGWindowID> = [],
         hostedMenuBar: Bool = false,
-        hostedAnchors: MenuBarAgentLayout.ZoneAnchors? = nil
+        hostedAnchors: MenuBarAgentLayout.ZoneAnchors? = nil,
+        hostedEntries: [HostedMenuBarReader.Entry]? = nil
     ) -> [MenuBarItemSnapshot] {
         if hostedMenuBar {
-            return scanHosted(geometry: geometry, language: language, ownPID: ownPID, anchors: hostedAnchors)
+            return scanHosted(geometry: geometry, language: language, ownPID: ownPID, anchors: hostedAnchors, entries: hostedEntries)
         }
         // Use .optionAll so we still detect status items pushed offscreen by collapsed spacers,
         // while filtering out inactive/hidden in-screen ghost windows (`!isOnscreen && !isOffscreen`).
@@ -328,7 +329,8 @@ public final class MenuBarScanner {
         geometry: SpacerGeometry,
         language: AppLanguage,
         ownPID: pid_t,
-        anchors: MenuBarAgentLayout.ZoneAnchors?
+        anchors: MenuBarAgentLayout.ZoneAnchors?,
+        entries: [HostedMenuBarReader.Entry]?
     ) -> [MenuBarItemSnapshot] {
         let positions = MenuBarAgentLayout.readPositions()
         let section: (CGRect, String?) -> MenuBarSection = { frame, key in
@@ -339,7 +341,7 @@ public final class MenuBarScanner {
             return SectionClassifier.classifyHosted(itemFrame: frame, geometry: geometry)
         }
         let raw = Self.assigningAgentKeys(
-            to: Self.preferredBarEntries(HostedMenuBarReader.readVisibleEntries(excluding: ownPID)).map(Self.rawItem(from:)),
+            to: Self.preferredBarEntries(entries ?? HostedMenuBarReader.readVisibleEntries(excluding: ownPID)).map(Self.rawItem(from:)),
             positions: positions
         )
         let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))

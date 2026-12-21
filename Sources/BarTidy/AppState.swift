@@ -38,7 +38,12 @@ public final class AppState: ObservableObject {
         }
     }
 
-    @Published public var items: [MenuBarItemSnapshot] = []
+    @Published public var items: [MenuBarItemSnapshot] = [] {
+        didSet { scanRevision &+= 1 }
+    }
+    private var scanRevision: UInt64 = 0
+    private var pendingRefresh: Task<Void, Never>?
+    private var hoverOpenedAt: TimeInterval?
     @Published public var itemIcons: [String: CapturedMenuItemIcon] = [:]
     @Published public var permissions: PermissionManager.Status = PermissionManager.currentStatus()
     @Published public var isHiddenExpanded: Bool = false
@@ -104,8 +109,6 @@ public final class AppState: ObservableObject {
     /// Time for the « overflow to lay out its items after opening.
     private static let overflowPeekDelay: UInt64 = 600_000_000
 
-    /// Time for MenuBarAgent to re-lay out the bar after its saved positions change.
-    private static let menuBarAgentSettleDelay: UInt64 = 450_000_000
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
@@ -121,6 +124,7 @@ public final class AppState: ObservableObject {
     private var revealedWatchKeys: Set<String> { popupReveal.protectedKeys(watches: Set(iconWatchSessions.keys)) }
     /// Hidden items left on the main bar because Popup clicks are not set to collapse again.
     private var popupReveal = PopupReveal()
+    private var originalPopupOrder: [String] = []
     private var menuInteraction: MenuInteraction?
     private var menuCloseTask: Task<Void, Never>?
     private var forceManualRestore = false
@@ -215,7 +219,6 @@ public final class AppState: ObservableObject {
                   DisplayGeometry.currentScreenBoundsCG().contains(where: {
                       $0.contains(point) && point.y - $0.minY < 64
                   }) else { return }
-            self.refreshMenuReplicas()
             self.menuInteraction?.clicked(at: point, now: ProcessInfo.processInfo.systemUptime)
         }
         statusBar.onToggleClick = { [weak self] includeAlwaysHidden, clickAppKit in
@@ -224,13 +227,12 @@ public final class AppState: ObservableObject {
             // and after icon capture has occupied the main actor.
             if !includeAlwaysHidden, self.preferences.expandMode == .popupBar {
                 let changed = self.popupTriggerScreenChanged(clickAt: clickAppKit)
-                NSLog("BarTidy popup toggle visible=%d changed=%d x=%.1f y=%.1f",
-                      self.isPopupBarVisible ? 1 : 0, changed ? 1 : 0,
-                      clickAppKit?.x ?? -1, clickAppKit?.y ?? -1)
+                let justHovered = self.hoverOpenedAt.map { ProcessInfo.processInfo.systemUptime - $0 < 0.35 } ?? false
+                self.hoverOpenedAt = nil
                 if self.isPopupBarVisible {
                     if changed {
                         self.showPopupBarInstant(clickAt: clickAppKit)
-                    } else {
+                    } else if !justHovered {
                         self.hidePopupBar()
                     }
                 } else {
@@ -244,15 +246,17 @@ public final class AppState: ObservableObject {
         }
 
         statusBar.onHoverEnter = { [weak self] clickAppKit in
-            guard let self, !self.isHiddenExpanded else { return false }
+            guard let self, !self.isHiddenExpanded, !self.isForwardingPopupClick, !self.trackingMenu else { return false }
             if self.preferences.expandMode == .popupBar {
                 if self.isPopupBarVisible {
                     if self.popupTriggerScreenChanged(clickAt: clickAppKit) {
                         self.showPopupBarInstant(clickAt: clickAppKit)
+                        self.hoverOpenedAt = ProcessInfo.processInfo.systemUptime
                     }
                     return true
                 }
                 self.showPopupBarInstant(clickAt: clickAppKit)
+                self.hoverOpenedAt = ProcessInfo.processInfo.systemUptime
                 return true
             }
             guard !self.isReconciling else { return false }
@@ -509,7 +513,16 @@ public final class AppState: ObservableObject {
         for sec in MenuBarSection.allCases {
             map[sec] = orderedItems(in: sec).map { $0.identity.persistenceKey }
         }
-        return map
+        var temporary = iconWatchProbeRestore
+        for session in Array(iconWatchSessions.values) + Array(pendingWatchRestores.values) {
+            temporary[session.itemKey] = session.previousSection
+        }
+        if let key = popupReveal.key { temporary[key] = .hidden }
+        for item in items where temporary[item.id] != nil {
+            let zone = preferences.explicitRule(for: item.identity) ?? temporary[item.id]
+            temporary[item.id] = zone == .alwaysHidden && !preferences.alwaysHiddenEnabled ? .hidden : zone
+        }
+        return LayoutDiffPlanner.draftBaseline(live: map, temporary: temporary, saved: preferences.sectionOrder)
     }
 
     public func moveDraftItem(key: String, toSection destination: MenuBarSection, beforeKey: String? = nil) {
@@ -791,9 +804,9 @@ public final class AppState: ObservableObject {
     }
 
     public func hidePopupBar() {
+        hoverOpenedAt = nil
         popupPanel?.hidePanel()
         isPopupBarVisible = false
-        NSLog("BarTidy popup hide panelVisible=%d", popupPanel?.isVisible == true ? 1 : 0)
         DispatchQueue.main.async { [weak self] in
             guard let self, !self.isPopupBarVisible else { return }
             self.popupPanel?.hidePanel()
@@ -813,22 +826,32 @@ public final class AppState: ObservableObject {
     // MARK: - Click Forwarding from Popup Bar
 
     public func forwardPopupClick(to item: MenuBarItemSnapshot, clickType: ForwardedClickType = .leftClick) async {
+        guard !isForwardingPopupClick else { return }
+        let triggerBounds = popupPanel?.triggerScreenBoundsCG()
+            ?? popupTriggerScreenBounds
+            ?? DisplayGeometry.screenBoundsCGContainingCursor()
+            ?? statusBar.currentGeometry().screenBounds
+        isForwardingPopupClick = true
+        defer { isForwardingPopupClick = false }
+        hidePopupBar()
+
+        // A watched-icon probe can still be settling when the panel accepts a click.
+        // Reserve this gesture before yielding; never replay a posted click.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while isReconciling {
+            guard !Task.isCancelled, !isPopupBarVisible, ContinuousClock.now < deadline else {
+                log(.warning, "菜单栏布局仍在变化，已取消本次点击")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard !Task.isCancelled, !isPopupBarVisible else { return }
         refreshPermissions()
         guard permissions.accessibilityGranted else {
             log(.warning, "点击转发需要“辅助功能”权限，请先在设置中授权")
             PermissionManager.requestAccessibility()
             return
         }
-
-        guard !isForwardingPopupClick, !isReconciling else { return }
-        let triggerBounds = popupPanel?.triggerScreenBoundsCG()
-            ?? popupTriggerScreenBounds
-            ?? DisplayGeometry.screenBoundsCGContainingCursor()
-            ?? statusBar.currentGeometry().screenBounds
-        hidePopupBar()
-
-        isForwardingPopupClick = true
-        defer { isForwardingPopupClick = false }
 
         let originallyConcealed = item.currentSection != .shown || item.isOffscreen
         let key = item.identity.persistenceKey
@@ -840,18 +863,23 @@ public final class AppState: ObservableObject {
         // Reveal only the clicked item. Expanding the whole Hidden zone would paint every
         // concealed icon on every native bar.
         if originallyConcealed {
+            if statusBar.isHostedMenuBar(), popupReveal.key == key {
+                let positions = MenuBarAgentLayout.readPositions()
+                originalPopupOrder = MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions)
+            }
             await moveWatchedItem(key: item.identity.persistenceKey, to: .shown, trigger: "悬浮条点击")
-            try? await Task.sleep(nanoseconds: 180_000_000)
         }
 
-        let freshItems = scanCurrentItems()
-        self.items = freshItems
+        let freshItems = items
         // Prefer the exact window so multi-instance apps never receive a click meant for a sibling instance.
-        let target = freshItems.first(where: { $0.pid == item.pid && $0.windowID == item.windowID })
-            ?? freshItems.first(where: { $0.pid == item.pid && $0.identity == item.identity })
-            ?? item
-
-        if originallyConcealed { trackForwardedMenu(target) }
+        guard let target = freshItems.first(where: {
+            $0.pid == item.pid && $0.identity == item.identity && $0.windowID == item.windowID
+        }) ?? freshItems.first(where: {
+            $0.pid == item.pid && $0.identity == item.identity && $0.processItemIndex == item.processItemIndex
+        }), !isPopupBarVisible, !Task.isCancelled else {
+            _ = await switchManualReveal(to: nil)
+            return
+        }
         let forwarderRef = self.clickForwarder
         let bounds = triggerBounds
         let ok = await Task.detached(priority: .userInitiated) {
@@ -866,6 +894,8 @@ public final class AppState: ObservableObject {
 
 
         if ok {
+            // Start the grace period at delivery, not before potentially slow AX lookups.
+            if originallyConcealed { trackForwardedMenu(target) }
             log(.info, "已转发点击至 \(target.displayName)")
         } else {
             log(.warning, "无法转发点击至 \(target.displayName)（图标可能不在屏幕可视范围内）")
@@ -900,7 +930,7 @@ public final class AppState: ObservableObject {
     private func captureHostedPreviewsWithoutExpand() async {
         refreshPermissions()
         guard statusBar.isHostedMenuBar(), permissions.screenRecordingGranted else { return }
-        let scanned = scanCurrentItems()
+        let scanned = await readItems()
         self.items = scanned
         let captured = await captureEngine.captureLiveIcons(for: scanned)
         for (k, v) in captured {
@@ -963,11 +993,17 @@ public final class AppState: ObservableObject {
     }
 
     public func refreshItemsOnly() {
-        self.items = scanCurrentItems()
-        for item in items where itemIcons[item.identity.persistenceKey] == nil {
-            itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
+        guard pendingRefresh == nil else { return }
+        pendingRefresh = Task { @MainActor in
+            defer { pendingRefresh = nil }
+            let fresh = await readItems(discover: true)
+            guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
+            items = fresh
+            for item in items where itemIcons[item.identity.persistenceKey] == nil {
+                itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
+            }
+            syncDraftFromLive(force: false)
         }
-        syncDraftFromLive(force: false)
     }
 
     // MARK: - Self-Healing Reconciler Loop
@@ -985,7 +1021,7 @@ public final class AppState: ObservableObject {
         refreshPermissions()
         ensureHostedZoneAnchors()
         let initialGeometry = statusBar.currentGeometry()
-        let initialItems = scanCurrentItems()
+        let initialItems = await readItems(discover: true)
         self.items = initialItems
 
         for item in initialItems where itemIcons[item.identity.persistenceKey] == nil {
@@ -1141,28 +1177,17 @@ public final class AppState: ObservableObject {
         guard statusBar.isHostedMenuBar(), !statusBar.isHiddenExpanded else { return }
         guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
         guard let anchors = statusBar.menuBarAgentAnchors() else { return }
-        for attempt in 0..<2 {
+        for _ in 0..<2 {
             ensureHostedZoneAnchors()
-            let previewPositions = MenuBarAgentLayout.readPositions()
-            let previewItems = scanCurrentItems()
-            let previewLeaked = hostedLeakedItems(
-                items: previewItems,
-                positions: previewPositions,
-                anchors: anchors
-            )
-            if previewLeaked.isEmpty {
-                return
-            }
-            if attempt == 0 {
-                try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
-            }
-            ensureHostedZoneAnchors()
-            guard !isForwardingPopupClick, !isReconciling, !trackingMenu else { return }
+            let fresh = await readItems()
+            guard !isForwardingPopupClick, !isReconciling, !trackingMenu, !statusBar.isHiddenExpanded else { return }
             let positions = MenuBarAgentLayout.readPositions()
-            self.items = scanCurrentItems()
-            let leaked = hostedLeakedItems(items: items, positions: positions, anchors: anchors)
+            let leaked = hostedLeakedItems(items: fresh, positions: positions, anchors: anchors)
             guard !leaked.isEmpty else { return }
+            items = fresh
+            isReconciling = true
             await reconcileThroughMenuBarAgent(leaked, trigger: trigger, forceCapturePreviews: false)
+            isReconciling = false
         }
     }
 
@@ -1227,9 +1252,7 @@ public final class AppState: ObservableObject {
             log(.warning, "写入系统菜单栏位置失败，布局未应用")
             return
         }
-        try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
-
-        items = scanCurrentItems()
+        items = await readItems()
         let misplaced = items.filter { item in
             agentKeys[item.identity.persistenceKey] != nil
                 && draftOrder[item.currentSection]?.contains(item.identity.persistenceKey) == false
@@ -1268,11 +1291,23 @@ public final class AppState: ObservableObject {
 
             let restoresActiveTarget = pending.count == 1 && pending[0].destination == .shown
                 && pending[0].item.id == menuInteraction?.key && pending[0].item.pid == menuInteraction?.pid
-            if let order = MenuBarAgentLayout.order(moving: moves, in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors),
-               writeMenuBarAgentOrder(order, positions: positions, restoresActiveTarget: restoresActiveTarget) != nil {
+            var planned = MenuBarAgentLayout.order(moving: moves, in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors)
+            if let order = planned, pending.count == 1, pending[0].destination == .hidden,
+               pending[0].item.id == popupReveal.key, let key = pending[0].item.menuBarAgentKey {
+                planned = MenuBarAgentLayout.restoring(key, original: originalPopupOrder, moved: order, anchors: anchors)
+            }
+            if let planned, writeMenuBarAgentOrder(planned, positions: positions, restoresActiveTarget: restoresActiveTarget) != nil {
                 ensureHostedZoneAnchors()
-                try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
-                items = scanCurrentItems()
+                let deadline = ContinuousClock.now + .seconds(2)
+                repeat {
+                    items = await readItems()
+                    let ready = pending.allSatisfy { action in
+                        items.contains { $0.pid == action.item.pid && $0.id == action.item.id &&
+                            $0.currentSection == action.destination && $0.isOffscreen == (action.destination != .shown) }
+                    }
+                    if ready || trackingMenu || Task.isCancelled || ContinuousClock.now >= deadline { break }
+                    try? await Task.sleep(for: .milliseconds(60))
+                } while true
                 for action in pending {
                     let live = items.first { $0.identity == action.item.identity }
                     if let live, live.currentSection == action.destination {
@@ -1313,7 +1348,9 @@ public final class AppState: ObservableObject {
         let updates = MenuBarAgentLayout.plannedPositions(for: order.map {
             MenuBarAgentLayout.Slot(key: $0, position: positions[$0], isFixed: fixed.contains($0))
         })
-        return MenuBarAgentLayout.writePositions(updates) ? updates.count : nil
+        guard MenuBarAgentLayout.writePositions(updates) else { return nil }
+        scanRevision &+= 1
+        return updates.count
     }
 
     // MARK: - Icon Change Watch
@@ -1344,7 +1381,7 @@ public final class AppState: ObservableObject {
             return
         }
         let glyphs = await captureWatchedLiveGlyphs()
-        let slots = HostedMenuBarReader.readHostedSlots()
+        let slots = await Task.detached { HostedMenuBarReader.readHostedSlots() }.value
         var saved = 0
         for key in preferences.watchedItemKeys {
             guard let image = glyphs[key], iconWatchBaselines.saveImage(image, for: key) else { continue }
@@ -1399,11 +1436,12 @@ public final class AppState: ObservableObject {
         }
         sessionsToRestore.removeAll()
         let glyphs = await captureWatchedLiveGlyphs()
-        guard !isForwardingPopupClick, !isReconciling, !trackingMenu, watched == Set(preferences.watchedItemKeys) else {
+        let slots = await Task.detached(priority: .utility) { HostedMenuBarReader.readHostedSlots() }.value
+        guard !isForwardingPopupClick, !isReconciling, !trackingMenu, !isPopupBarVisible,
+              watched == Set(preferences.watchedItemKeys) else {
             await restoreIconWatchProbes()
             return
         }
-        let slots = HostedMenuBarReader.readHostedSlots()
         let now = Date()
         let liveByKey = Dictionary(items.map { ($0.identity.persistenceKey, $0) }, uniquingKeysWith: { first, _ in first })
 
@@ -1511,7 +1549,7 @@ public final class AppState: ObservableObject {
     private func restoreWatchSessions(_ sessions: [IconWatchRevealSession]) async {
         for session in sessions { pendingWatchRestores[session.itemKey] = session }
         guard !pendingWatchRestores.isEmpty, permissions.accessibilityGranted else { return }
-        self.items = scanCurrentItems()
+        self.items = await readItems()
         for (key, session) in pendingWatchRestores {
             guard !trackingMenu, !isForwardingPopupClick, !isReconciling else { return }
             guard let item = items.first(where: { $0.id == key }) else { continue }
@@ -1524,7 +1562,7 @@ public final class AppState: ObservableObject {
                 destination = .hidden
             }
             await moveWatchedItem(key: session.itemKey, to: destination, trigger: "图标变化提醒结束")
-            if scanCurrentItems().contains(where: { $0.id == key && $0.currentSection == destination }) {
+            if items.contains(where: { $0.id == key && $0.currentSection == destination }) {
                 pendingWatchRestores.removeValue(forKey: key)
             }
         }
@@ -1543,11 +1581,12 @@ public final class AppState: ObservableObject {
         let watched = Set(preferences.watchedItemKeys)
         guard !watched.isEmpty else { return [:] }
 
-        self.items = scanCurrentItems()
+        let fresh = await readItems()
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu, !isPopupBarVisible else { return [:] }
+        self.items = fresh
         var glyphs = await captureLiveGlyphs(for: items.filter { watched.contains($0.identity.persistenceKey) })
         await revealUnsampleableWatchedItems(glyphs: glyphs)
         if !iconWatchProbeRestore.isEmpty {
-            self.items = scanCurrentItems()
             let probed = items.filter { iconWatchProbeRestore[$0.identity.persistenceKey] != nil }
             let probedGlyphs = await captureLiveGlyphs(for: probed)
             for (key, image) in probedGlyphs {
@@ -1573,8 +1612,7 @@ public final class AppState: ObservableObject {
 
     /// Shows watched items that are folded away and still have no live crop, without expanding Hidden.
     private func revealUnsampleableWatchedItems(glyphs: [String: CGImage]) async {
-        guard permissions.accessibilityGranted, !trackingMenu, !isForwardingPopupClick else { return }
-        self.items = scanCurrentItems()
+        guard permissions.accessibilityGranted, !trackingMenu, !isForwardingPopupClick, !isPopupBarVisible, !isReconciling else { return }
         let watched = Set(preferences.watchedItemKeys)
         var keys: [String] = []
         for item in items where watched.contains(item.identity.persistenceKey) {
@@ -1595,14 +1633,6 @@ public final class AppState: ObservableObject {
         }
         guard !keys.isEmpty else { return }
         await moveWatchedItems(keys, to: .shown, trigger: "图标监视采样")
-        for _ in 0..<8 {
-            self.items = scanCurrentItems()
-            let ready = keys.allSatisfy { key in
-                items.contains { $0.identity.persistenceKey == key && !$0.isOffscreen && $0.currentSection == .shown }
-            }
-            if ready { break }
-            try? await Task.sleep(nanoseconds: 100_000_000)
-        }
     }
 
     /// Puts probe-revealed items back unless a watch session or popup click still needs them shown.
@@ -1644,7 +1674,7 @@ public final class AppState: ObservableObject {
         var candidate = popupReveal
         let generation = menuInteraction?.generation
         if let key = candidate.replace(with: next, watches: Set(iconWatchSessions.keys)) {
-            items = scanCurrentItems()
+            items = await readItems()
             let ownerExited = menuInteraction.map { NSRunningApplication(processIdentifier: $0.pid) == nil } ?? false
             if !ownerExited {
                 guard let item = items.first(where: { $0.id == key }),
@@ -1654,9 +1684,10 @@ public final class AppState: ObservableObject {
                 if destination == .alwaysHidden && !preferences.alwaysHiddenEnabled { destination = .hidden }
                 if destination != .shown {
                     refreshMenuReplicas()
-                    guard !trackingMenu else { return false }
+                    // AXMenu children can persist after dismissal. Only live windows prove visibility.
+                    guard generation == menuInteraction?.generation, !trackingMenu else { return false }
                     await moveWatchedItem(key: key, to: destination, trigger: "悬浮条点击后收回")
-                    let live = scanCurrentItems().first { $0.id == key }
+                    let live = items.first { $0.id == key }
                     let ownerRunning = menuInteraction.map { NSRunningApplication(processIdentifier: $0.pid) != nil } ?? false
                     if let current = menuInteraction, current.key == key, ownerRunning,
                        current.needsRevealAfterRestore(started: generation, observedPID: live?.pid, section: live?.currentSection),
@@ -1678,6 +1709,7 @@ public final class AppState: ObservableObject {
         }
         guard generation == menuInteraction?.generation else { return false }
         if next != popupReveal.key {
+            originalPopupOrder = []
             menuInteraction = nil
             menuCloseTask?.cancel()
             forceManualRestore = false
@@ -1694,7 +1726,7 @@ public final class AppState: ObservableObject {
     /// Moves watched items that share a destination. Hosted bars rewrite MenuBarAgent once for the batch.
     private func moveWatchedItems(_ keys: [String], to destination: MenuBarSection, trigger: String) async {
         guard permissions.accessibilityGranted, !keys.isEmpty else { return }
-        self.items = scanCurrentItems()
+        if !statusBar.isHostedMenuBar() { self.items = scanCurrentItems() }
         let moving = keys.compactMap { key -> MenuBarItemSnapshot? in
             guard let item = items.first(where: { $0.identity.persistenceKey == key }), !item.isSystemImmovable else {
                 return nil
@@ -1823,14 +1855,30 @@ public final class AppState: ObservableObject {
         return result
     }
 
-    private func scanCurrentItems() -> [MenuBarItemSnapshot] {
+    /// Full discovery on launch/reconcile. For a position change only query known owners.
+    /// AX reads may block for the entire per-app timeout, so never run them on the event tap.
+    private func readItems(discover: Bool = false) async -> [MenuBarItemSnapshot] {
+        guard statusBar.isHostedMenuBar() else { return scanCurrentItems() }
+        let revision = scanRevision
+        let screens = DisplayGeometry.currentScreenBoundsCG()
+        let owners = discover || items.isEmpty ? nil : Set(items.map(\.pid))
+        let entries = await Task.detached(priority: .userInitiated) {
+            HostedMenuBarReader.readVisibleEntries(excluding: ProcessInfo.processInfo.processIdentifier,
+                                                   owners: owners, screens: screens)
+        }.value
+        guard revision == scanRevision, screens == DisplayGeometry.currentScreenBoundsCG() else { return items }
+        return scanCurrentItems(entries: entries)
+    }
+
+    private func scanCurrentItems(entries: [HostedMenuBarReader.Entry]? = nil) -> [MenuBarItemSnapshot] {
         let geometry = statusBar.currentGeometry()
         let scanned = scanner.scan(
             geometry: geometry,
             language: preferences.language,
             ownWindowIDs: statusBar.ownWindowIDs(),
             hostedMenuBar: statusBar.isHostedMenuBar(),
-            hostedAnchors: statusBar.menuBarAgentAnchors()
+            hostedAnchors: statusBar.menuBarAgentAnchors(),
+            hostedEntries: entries
         )
         guard statusBar.isHostedMenuBar(), let anchors = statusBar.menuBarAgentAnchors() else { return scanned }
         let known = Set(scanned.map(\.id))
@@ -1891,7 +1939,7 @@ public final class AppState: ObservableObject {
     }
 
     private func sweepStrayTooltips() {
-        guard !trackingMenu else { return }
+        guard !isForwardingPopupClick, !trackingMenu else { return }
         guard statusBar.isHostedMenuBar() else {
             return
         }
@@ -1977,7 +2025,13 @@ public final class AppState: ObservableObject {
         menu.addItem(.separator())
         menu.addItem(quitItem)
 
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        if statusBar.isHostedMenuBar() {
+            let cursor = NSEvent.mouseLocation
+            let anchor = statusBar.toggleScreenFrameAppKit(containing: cursor)
+            menu.popUp(positioning: nil, at: CGPoint(x: cursor.x, y: (anchor?.minY ?? cursor.y) - 2), in: nil)
+        } else {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        }
     }
 }
 

@@ -301,6 +301,26 @@ public enum MenuBarAgentLayout {
         return result
     }
 
+    /// Restore just the temporary item. Never undo a concurrent reorder of other items.
+    public static func restoring(_ key: String, original: [String], moved: [String],
+                                 anchors: ZoneAnchors) -> [String] {
+        guard let old = original.firstIndex(of: key), let index = moved.firstIndex(of: key),
+              let boundary = moved.firstIndex(of: anchors.hiddenSpacerKey), index > boundary else { return moved }
+        let end = anchors.alwaysHiddenSpacerKey.flatMap { moved.firstIndex(of: $0) } ?? moved.count
+        guard index < end else { return moved }
+        let eligible = Set(moved[(index + 1)..<end])
+        var result = moved
+        result.remove(at: index)
+        if let next = original.dropFirst(old + 1).first(where: eligible.contains),
+           let at = result.firstIndex(of: next) {
+            result.insert(key, at: at)
+        } else if let prior = original.prefix(old).last(where: eligible.contains),
+                  let at = result.firstIndex(of: prior) {
+            result.insert(key, at: at + 1)
+        } else { return moved }
+        return result
+    }
+
     /// Right-to-left order for a Layout Manager draft. The toggle keeps the number of Shown items on its right.
     /// - Parameters:
     ///   - draft: Persistence keys per zone, left to right.

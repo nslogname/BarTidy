@@ -48,10 +48,14 @@ public enum HostedMenuBarReader {
     /// Reads every visible status item of every running app except `ownPID`.
     /// - Parameter ownPID: BarTidy's own process, whose sentinels must not be listed.
     /// - Returns: Visible items in no particular order; empty without Accessibility permission.
-    public static func readVisibleEntries(excluding ownPID: pid_t) -> [Entry] {
+    public static func readVisibleEntries(excluding ownPID: pid_t, owners: Set<pid_t>? = nil,
+                                          screens: [CGRect]? = nil) -> [Entry] {
         var entries: [Entry] = []
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier > 0 && app.processIdentifier != ownPID {
-            entries.append(contentsOf: readEntries(of: app))
+            if let owners, !owners.contains(app.processIdentifier), app.bundleIdentifier != menuBarAgentBundleID {
+                continue
+            }
+            entries.append(contentsOf: readEntries(of: app, screens: screens))
         }
         return entries
     }
@@ -105,7 +109,7 @@ public enum HostedMenuBarReader {
 
     /// - Parameter includingWideSlots: When true, collapsed spacers wider than an app icon are kept.
     ///   Geometry and hide repair need those frames; icon identity still ignores them.
-    public static func readHostedSlots(includingWideSlots: Bool) -> [HostedSlot] {
+    public static func readHostedSlots(includingWideSlots: Bool, owner: pid_t? = nil) -> [HostedSlot] {
         guard let agent = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }) else {
             return []
         }
@@ -123,6 +127,12 @@ public enum HostedMenuBarReader {
                 }
                 let nested = children(of: child)
                 let target = nested.first ?? child
+                var pid: pid_t = 0
+                AXUIElementGetPid(target, &pid)
+                if pid == 0 || pid == agent.processIdentifier {
+                    AXUIElementGetPid(child, &pid)
+                }
+                guard pid > 0, pid != agent.processIdentifier, owner == nil || owner == pid else { continue }
                 let identifier = string(target, kAXIdentifierAttribute) ?? string(child, kAXIdentifierAttribute) ?? ""
                 if identifier.hasPrefix(overflowIndicatorIdentifier) {
                     continue
@@ -131,12 +141,6 @@ public enum HostedMenuBarReader {
                     || string(target, kAXSubroleAttribute) == liveActivitySubrole {
                     continue
                 }
-                var pid: pid_t = 0
-                AXUIElementGetPid(target, &pid)
-                if pid == 0 || pid == agent.processIdentifier {
-                    AXUIElementGetPid(child, &pid)
-                }
-                guard pid > 0, pid != agent.processIdentifier else { continue }
                 let role = string(target, kAXRoleAttribute) ?? ""
                 let title = string(target, kAXTitleAttribute) ?? ""
                 slots.append(HostedSlot(
@@ -304,7 +308,7 @@ public enum HostedMenuBarReader {
     /// Reads the visible status items exposed by one app.
     /// - Parameter app: Running application to query.
     /// - Returns: Its visible items, or an empty array when it has no extras menu bar.
-    private static func readEntries(of app: NSRunningApplication) -> [Entry] {
+    private static func readEntries(of app: NSRunningApplication, screens: [CGRect]? = nil) -> [Entry] {
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(appElement, messagingTimeout)
         guard let bar = element(appElement, extrasMenuBarAttribute) else {
@@ -312,7 +316,8 @@ public enum HostedMenuBarReader {
         }
         let ownerName = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
         return menuBarItems(in: bar).compactMap { item in
-            guard let frame = frame(of: item), isVisibleInMenuBar(frame) else {
+            guard let frame = frame(of: item),
+                  screens.map({ DisplayGeometry.isInAnyMenuBarBand(frame, screens: $0) }) ?? isVisibleInMenuBar(frame) else {
                 return nil
             }
             return Entry(

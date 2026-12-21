@@ -99,6 +99,8 @@ public final class StatusBarController: NSObject {
     }
 
     @objc private func screenParametersChanged() {
+        replicaRefresh?.cancel()
+        replicaRefresh = nil
         cachedToggleReplicasCG.removeAll()
         applyExpansionVisuals()
         refreshToggleReplicaCache()
@@ -219,10 +221,6 @@ public final class StatusBarController: NSObject {
         if !cachedToggleReplicasCG.isEmpty {
             return cachedToggleReplicasCG
         }
-        refreshToggleReplicaCache()
-        if !cachedToggleReplicasCG.isEmpty {
-            return cachedToggleReplicasCG
-        }
         if let rect = toggleScreenFrameCG() {
             return [rect]
         }
@@ -234,36 +232,35 @@ public final class StatusBarController: NSObject {
         refreshToggleReplicaCache()
         replicaCacheTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in
             Task { @MainActor [weak self] in
-                guard let self, !self.isPopupBarShown else {
-                    self?.reenableHostedToggleEventTapIfNeeded()
-                    return
-                }
+                guard let self else { return }
                 self.refreshToggleReplicaCache()
                 self.reenableHostedToggleEventTapIfNeeded()
             }
         }
     }
 
+    private var replicaRefresh: Task<Void, Never>?
+
     private func refreshToggleReplicaCache() {
+        guard replicaRefresh == nil else { return }
         let pid = ProcessInfo.processInfo.processIdentifier
-        let replicas = HostedMenuBarReader.readHostedSlots(includingWideSlots: true).compactMap { slot -> CGRect? in
-            guard slot.pid == pid,
-                  HostedMenuBarMetrics.isToggleReplicaWidth(slot.frame.width),
-                  slot.frame.height > 0 else {
-                return nil
-            }
-            return slot.frame
+        replicaRefresh = Task { [weak self] in
+            let replicas = await Task.detached(priority: .utility) {
+                HostedMenuBarReader.readHostedSlots(includingWideSlots: true, owner: pid)
+                    .filter { HostedMenuBarMetrics.isToggleReplicaWidth($0.frame.width) }
+                    .map(\.frame)
+            }.value
+            guard let self, !Task.isCancelled else { return }
+            self.replicaRefresh = nil
+            self.cachedToggleReplicasCG = HostedMenuBarMetrics.refreshedToggleReplicas(
+                previous: self.cachedToggleReplicasCG, latest: replicas
+            )
         }
-        cachedToggleReplicasCG = HostedMenuBarMetrics.refreshedToggleReplicas(
-            previous: cachedToggleReplicasCG,
-            latest: replicas
-        )
     }
 
     /// True when `point` in AppKit coordinates sits on any hosted ••• replica.
     public func isToggleReplica(atAppKit point: CGPoint) -> Bool {
         guard NSScreen.screens.contains(where: { abs($0.frame.maxY - point.y) <= 64 }) else { return false }
-        refreshToggleReplicaCache()
         return toggleHoverRectsAppKit().contains { $0.insetBy(dx: -6, dy: -6).contains(point) }
     }
 
@@ -324,15 +321,13 @@ public final class StatusBarController: NSObject {
                 guard type == .leftMouseDown, !event.flags.contains(.maskControl) else { return Unmanaged.passUnretained(event) }
                 let location = event.location
                 let timestamp = ProcessInfo.processInfo.systemUptime
-                let sourcePID = event.getIntegerValueField(.eventSourceUnixProcessID)
                 let optionHeld = event.flags.contains(.maskAlternate)
                 let commandHeld = event.flags.contains(.maskCommand)
                 let handle = {
                     controller.handleHostedToggleCGClick(
                         locationCG: location, timestamp: timestamp,
                         optionHeld: optionHeld,
-                        commandHeld: commandHeld,
-                        sourcePID: sourcePID
+                        commandHeld: commandHeld
                     )
                 }
                 if Thread.isMainThread {
@@ -369,13 +364,12 @@ public final class StatusBarController: NSObject {
         }
     }
 
-    private func handleHostedToggleCGClick(locationCG: CGPoint, timestamp: TimeInterval, optionHeld: Bool, commandHeld: Bool, sourcePID: Int64 = 0) {
+    private func handleHostedToggleCGClick(locationCG: CGPoint, timestamp: TimeInterval, optionHeld: Bool, commandHeld: Bool) {
         guard !commandHeld else { return }
         onMenuBarMouseDown?(locationCG)
         let primaryHeight = NSScreen.screens.first?.frame.height ?? 900
         let point = CGPoint(x: locationCG.x, y: primaryHeight - locationCG.y)
         let hit = isToggleReplica(atAppKit: point)
-        NSLog("BarTidy tap click x=%.1f y=%.1f hit=%d src=%lld", locationCG.x, locationCG.y, hit ? 1 : 0, sourcePID)
         guard hit else { return }
         fireToggleClick(optionHeld: optionHeld, clickAppKit: point, eventTimestamp: timestamp)
     }
@@ -404,7 +398,6 @@ public final class StatusBarController: NSObject {
         if let eventTimestamp, let clickAppKit,
            !clickGate.accept(timestamp: eventTimestamp, point: clickAppKit) { return }
         pendingNativeEcho = ProcessInfo.processInfo.systemUptime
-        NSLog("BarTidy fire toggle x=%.1f y=%.1f", clickAppKit?.x ?? -1, clickAppKit?.y ?? -1)
         // Event-tap callbacks can run on the main thread. Ordering the Popup Bar
         // while that callback is still on the stack can leave the panel on screen.
         DispatchQueue.main.async { [weak self] in

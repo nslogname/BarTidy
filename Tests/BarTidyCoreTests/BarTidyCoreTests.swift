@@ -249,6 +249,44 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertTrue(menu.needsRevealAfterRestore(started: renewed, observedPID: 42, section: .hidden))
     }
 
+    func testReclick100msAfterWriteWithOnlyMainReplicaReported() {
+        var menu = MenuInteraction(pid: 42, key: "target", now: 0)
+        let left = CGRect(x: -3360, y: -224, width: 1440, height: 2560)
+        let screens = [screenBounds, left]
+        let replica = CGRect(x: -2200, y: -224, width: 32, height: 28)
+        menu.refreshReplicas([replica], screens: screens, now: 0)
+        let write = menu.generation
+        menu.refreshReplicas([CGRect(x: 500, y: 0, width: 32, height: 28)], screens: screens, now: 1.8)
+        menu.clicked(at: CGPoint(x: -2184, y: -210), now: 1.9)
+        XCTAssertTrue(menu.needsRevealAfterRestore(started: write, observedPID: 42, section: .hidden))
+        XCTAssertFalse(menu.confirmsRestore(started: write, ownerRunning: true, observedPID: 42,
+                                           section: .hidden, destination: .hidden))
+        XCTAssertTrue(menu.isActive(menuVisible: false, now: 2.5))
+    }
+
+    func testPopupRestorePreservesNeighborsAndUnrelatedMoves() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "H", alwaysHiddenSpacerKey: "A")
+        let original = ["H", "B", "T", "C", "A"]
+        for (moved, expected) in [
+            (["H", "T", "B", "C", "A"], original),
+            (["H", "T", "D", "B", "C", "A"], ["H", "D", "B", "T", "C", "A"]),
+            (["H", "T", "B", "A", "C"], ["H", "B", "T", "A", "C"]),
+            (["H", "T", "A"], ["H", "T", "A"])
+        ] {
+            XCTAssertEqual(MenuBarAgentLayout.restoring("T", original: original, moved: moved, anchors: anchors), expected)
+        }
+    }
+
+    func testDraftDoesNotPersistTemporaryWatchOrPopupPositions() {
+        let draft = LayoutDiffPlanner.draftBaseline(
+            live: [.shown: ["new", "popup", "watch", "private"], .hidden: ["left", "right"]],
+            temporary: ["popup": .hidden, "watch": .hidden, "private": .alwaysHidden, "gone": .hidden],
+            saved: ["hidden": ["left", "watch", "gone", "popup", "right"]])
+        XCTAssertEqual(draft[.shown], ["new"])
+        XCTAssertEqual(draft[.hidden], ["left", "watch", "popup", "right"])
+        XCTAssertEqual(draft[.alwaysHidden], ["private"])
+    }
+
     func testTooltipUsesLocalBarHeight() {
         let displays = [-980, 0, 980].map { CGRect(x: 0, y: $0, width: 1200, height: 980) }
         let tips = [-450, 1014, -946].map {

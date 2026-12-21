@@ -21,6 +21,26 @@ public final class ClickForwarder: @unchecked Sendable {
 
     public init() {}
 
+    private func clickFrame(for item: MenuBarItemSnapshot, screen: CGRect) -> CGRect? {
+        guard HostedMenuBarReader.isSynthetic(item.windowID) else {
+            return MenuBarScanner.resolveLiveFrame(for: item, onScreen: screen)
+        }
+        var previous: CGRect?
+        let deadline = ContinuousClock.now + .seconds(2)
+        repeat {
+            let replicas = HostedMenuBarReader.frames(forPID: item.pid, itemIndex: item.processItemIndex,
+                                                      slots: HostedMenuBarReader.readHostedSlots(includingWideSlots: false, owner: item.pid))
+            let frame = replicas.first {
+                DisplayGeometry.isInMenuBarBand($0.frame, screenCG: screen) &&
+                DisplayGeometry.itemBelongs(to: $0.barFrame, item: $0.frame)
+            }?.frame
+            if let frame, frame == previous { return frame }
+            previous = frame
+            usleep(40_000)
+        } while ContinuousClock.now < deadline
+        return nil
+    }
+
     /// Synthesizes a click at the live center of `item`.
     /// Returns false if Accessibility permission is missing or the item is off-screen.
     @discardableResult
@@ -33,7 +53,7 @@ public final class ClickForwarder: @unchecked Sendable {
             return false
         }
 
-        guard let liveFrame = MenuBarScanner.resolveLiveFrame(for: item, onScreen: screenBounds),
+        guard let liveFrame = clickFrame(for: item, screen: screenBounds),
               !SectionClassifier.isOffscreen(frame: liveFrame, onScreen: screenBounds) else {
             return false
         }
@@ -77,6 +97,8 @@ public final class ClickForwarder: @unchecked Sendable {
 
             down.flags = flags
             up.flags = flags
+            down.setIntegerValueField(.mouseEventClickState, value: 1)
+            up.setIntegerValueField(.mouseEventClickState, value: 1)
             down.setIntegerValueField(.eventSourceUserData, value: Self.syntheticClickTag)
             up.setIntegerValueField(.eventSourceUserData, value: Self.syntheticClickTag)
 

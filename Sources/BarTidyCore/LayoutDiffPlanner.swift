@@ -16,6 +16,26 @@ public struct LayoutMoveStep: Equatable, Sendable {
 }
 
 public enum LayoutDiffPlanner {
+    /// A watch or popup reveal is not a user edit. Reinsert only temporary items,
+    /// preserving the order of all other icons, including newly launched apps.
+    public static func draftBaseline(live: [MenuBarSection: [String]], temporary: [String: MenuBarSection],
+                                     saved: [String: [String]]) -> [MenuBarSection: [String]] {
+        let present = Set(live.values.joined())
+        var result = live.mapValues { $0.filter { temporary[$0] == nil } }
+        for section in MenuBarSection.allCases {
+            let order = saved[section.rawValue] ?? []
+            let returning = temporary.keys.filter { temporary[$0] == section && present.contains($0) }
+            var keys = result[section] ?? []
+            for key in returning.sorted() where !order.contains(key) { keys.append(key) }
+            for (index, key) in order.enumerated().reversed() where returning.contains(key) && !keys.contains(key) {
+                let next = order.dropFirst(index + 1).first(where: keys.contains)
+                keys.insert(key, at: next.flatMap { keys.firstIndex(of: $0) } ?? keys.endIndex)
+            }
+            result[section] = keys
+        }
+        return result
+    }
+
     /// Computes the Longest Common Subsequence (LCS) of keys shared in the same relative order.
     /// Items inside the LCS do NOT need to be dragged when reordering within a section!
     public static func longestCommonSubsequence(_ a: [String], _ b: [String]) -> Set<String> {
