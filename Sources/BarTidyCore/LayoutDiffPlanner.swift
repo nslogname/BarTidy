@@ -16,6 +16,17 @@ public struct LayoutMoveStep: Equatable, Sendable {
 }
 
 public enum LayoutDiffPlanner {
+    /// Folded replicas may be discovered in arbitrary order during startup.
+    /// Preserve live membership and leave unsaved items in their original slots.
+    public static func savedOrder<T>(_ live: [T], keys: [String], id: (T) -> String) -> [T] {
+        let rank = Dictionary(keys.enumerated().map { ($1, $0) }, uniquingKeysWith: min)
+        let slots = live.indices.filter { rank[id(live[$0])] != nil }
+        var result = live
+        let sorted = slots.map { live[$0] }.sorted { rank[id($0)]! < rank[id($1)]! }
+        for (index, item) in zip(slots, sorted) { result[index] = item }
+        return result
+    }
+
     /// A watch or popup reveal is not a user edit. Reinsert only temporary items,
     /// preserving the order of all other icons, including newly launched apps.
     public static func draftBaseline(live: [MenuBarSection: [String]], temporary: [String: MenuBarSection],

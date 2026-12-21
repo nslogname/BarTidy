@@ -4,6 +4,8 @@ All notable changes to **BarTidy** will be documented in this file.
 
 ## [0.2.6] - 2026-12-21
 
+Build 22: Keep the hosted Popup Bar and hidden layout draft in saved order across startup scans. Resize the open panel when the first item list arrives.
+
 Build 21: One click in the Popup Bar temporarily reveals the chosen icon and forwards one click to its stable replica on the same display. The native menu opens from the menu bar, not from a copy. When auto-collapse is enabled, the item returns near its original neighbors after standard menus and submenus close. The panel resizes as previews load and shifts to fit the display. Hosted layout changes now check readiness instead of waiting fixed intervals. Background accessibility reads keep the click handler independent of full discovery scans. Layout drafts exclude temporary reveals so applying an unrelated change does not pin those items.
 
 Build 16: A second click during restoration can re-show the same target. Missing replica frames are retained per display for at most two seconds. Duplicate names are numbered after merging folded and visible icons. Standard menu windows protect a forwarded icon during interaction. Restoration checks the owner, click generation and resulting section. Timed alerts can expire without a screenshot; accessibility failures defer restoration. Title-only baselines are labeled.

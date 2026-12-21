@@ -4,6 +4,13 @@ import XCTest
 @testable import BarTidyCore
 
 final class BarTidyCoreTests: XCTestCase {
+    func testSavedHiddenOrderIgnoresDiscoveryOrderAndMissingKeys() {
+        for live in [["c", "new", "a", "b"], ["b", "new", "c", "a"]] {
+            XCTAssertEqual(LayoutDiffPlanner.savedOrder(live, keys: ["a", "missing", "b", "c", "a"], id: { $0 }),
+                           ["a", "new", "b", "c"])
+        }
+    }
+
     private let screenBounds = CGRect(x: 0, y: 0, width: 1512, height: 982)
 
     private func makeExpandedGeometry() -> SpacerGeometry {

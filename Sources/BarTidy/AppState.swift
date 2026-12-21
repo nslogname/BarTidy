@@ -39,7 +39,10 @@ public final class AppState: ObservableObject {
     }
 
     @Published public var items: [MenuBarItemSnapshot] = [] {
-        didSet { scanRevision &+= 1 }
+        didSet {
+            scanRevision &+= 1
+            popupPanel?.resizeIfVisible()
+        }
     }
     private var scanRevision: UInt64 = 0
     private var pendingRefresh: Task<Void, Never>?
@@ -461,6 +464,11 @@ public final class AppState: ObservableObject {
                 || (item.bundleIdentifier?.lowercased().contains(q) ?? false)
         }
         if statusBar.isHostedMenuBar() {
+            if section == .hidden, let saved = preferences.sectionOrder[section.rawValue] {
+                return LayoutDiffPlanner.savedOrder(Array(matching.reversed()), keys: saved) {
+                    $0.identity.persistenceKey
+                }
+            }
             // Hosted scans come ordered right to left by MenuBarAgent's saved positions; folded items only
             // carry the frame they were last seen at, so their frames cannot order them.
             return matching.reversed()

@@ -33,8 +33,7 @@ public final class PopupBarPanel: NSPanel {
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
         let hosting = NSHostingView(rootView: PopupBarContentView(appState: appState) { [weak self] in
-            guard let self, isVisible, let triggerPoint else { return }
-            position(anchoredTo: triggerAnchor, mouse: triggerPoint)
+            self?.resizeIfVisible()
         })
         hosting.sizingOptions = []
         hosting.wantsLayer = true
@@ -51,6 +50,11 @@ public final class PopupBarPanel: NSPanel {
         orderFrontRegardless()
         _ = CGSBridge.shared.setStickyWindowTag(windowNumber: windowNumber, enabled: true)
         installDismissMonitors()
+    }
+
+    func resizeIfVisible() {
+        guard isVisible, let triggerPoint else { return }
+        position(anchoredTo: triggerAnchor, mouse: triggerPoint)
     }
 
     private func position(anchoredTo toggleRectAppKit: CGRect?, mouse: CGPoint) {
@@ -78,7 +82,9 @@ public final class PopupBarPanel: NSPanel {
             originY = visibleFrame.maxY - height - 6
         }
 
-        setFrame(NSRect(x: originX, y: originY, width: width, height: height), display: true)
+        let target = NSRect(x: originX, y: originY, width: width, height: height)
+        guard target != frame else { return }
+        setFrame(target, display: true)
         invalidateShadow()
     }
 

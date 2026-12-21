@@ -202,7 +202,7 @@ Baselines live under `~/Library/Application Support/BarTidy/IconWatchBaselines/`
 - Icon change alerts have been exercised on macOS 27. The same settings exist on older systems, but those paths have not been verified on hardware.
 - macOS can stop exposing both pixels and titles for fully folded icons. BarTidy then samples those watched icons by briefly showing only them. A cached preview is not a live signal. Instances sharing a system position key cannot reliably move independently. Ambiguous instances use process and launch-time keys on cold scans. Reselect them after relaunching. Title-only monitoring misses visual changes without a title change; record a normal visible icon.
 - The comparator ignores uniform border backgrounds and near-black/white template inversion. Intentional monochrome inversion may also be ignored; complex backgrounds can still trigger alerts.
-- 0.2.6 (build 21): Click a hidden icon once. BarTidy temporarily reveals it on the native bar, waits for a stable position on the same display, and sends one click. If no stable replica is found, it cancels rather than clicking a neighbor. Standard menus and submenus keep the item visible. With auto-collapse on, the item returns near its original neighbors on dismissal. With it off, selecting another icon restores the previous manual target, not active watch alerts. The Popup Bar resizes as previews load and scrolls horizontally when necessary.
+- 0.2.6 (build 22): Click a hidden icon once. BarTidy temporarily reveals it on the native bar, waits for a stable position on the same display, and sends one click. If no stable replica is found, it cancels rather than clicking a neighbor. Standard menus and submenus keep the item visible. With auto-collapse on, the item returns near its original neighbors on dismissal. With it off, selecting another icon restores the previous manual target, not active watch alerts. The Popup Bar resizes as previews load and scrolls horizontally when necessary. The hosted hidden section follows saved order across restarts.
 - Always Hidden items need the Always Hidden zone enabled. If that zone is off when an alert ends, the item returns to Hidden.
 - Quitting BarTidy keeps Hidden spacers collapsed until the process exits. After BarTidy is gone, macOS may show those icons again until BarTidy is launched.
 
@@ -338,7 +338,7 @@ Bug fixes in classification, reconciliation or move planning add a regression ch
 
 ## Permissions & Privacy
 
-BarTidy has **no telemetry**. The only network request it makes is an update check against GitHub Releases on launch, which can be turned off under **Settings → General → Software Updates**.
+BarTidy has **no telemetry**. Its only network requests check GitHub Releases for updates, automatically or on demand. Disable automatic checks under **Settings → General → Software Updates**.
 
 - **Accessibility** (required for moving icons, Popup Bar clicks, reading items on macOS 26 and 27, and icon change alerts): used to synthesize `⌘`+drag moves and clicks, read the menu bar layout, rescue offscreen icons, and move a watched item when its icon changes.
 - **Screen Recording** (required for icon change alerts; otherwise optional): used by ScreenCaptureKit for previews of menu bar icons and for comparing a watched glyph with its saved default look. Without it, BarTidy shows app icons or SF Symbols, and icon change alerts stay idle.
