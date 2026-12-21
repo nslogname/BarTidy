@@ -2,6 +2,11 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [0.2.6] - 2026-12-21
+
+### Fixed
+- **Layout changes did not take effect on macOS 27**: MenuBarAgent reads saved item positions only when it starts, so moving an icon into the Hidden zone and applying the layout updated the saved positions but left the icon where it was. BarTidy now restarts MenuBarAgent after it writes positions that changed. The menu bar flickers for a few seconds on apply, and repeated restarts are limited to one every 8 seconds. If the restart fails, the log asks you to log out and back in.
+
 ## [0.2.5] - 2026-12-19
 
 ### Added
