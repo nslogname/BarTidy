@@ -15,6 +15,14 @@ public enum SectionClassifier {
         return frame.maxX <= screenBounds.minX + 1.0 || frame.minX >= screenBounds.maxX - 1.0
     }
 
+    /// True when `frame` is outside `screenBounds` on X, or sits on a different display's Y band.
+    public static func isOffscreen(frame: CGRect, onScreen screenBounds: CGRect) -> Bool {
+        if isOffscreen(frame: frame, screenBounds: screenBounds) {
+            return true
+        }
+        return abs(frame.minY - screenBounds.minY) > DisplayGeometry.menuBarBandTolerance + 28
+    }
+
     /// Validates that sentinel spacers have settled into a consistent right-to-left order:
     /// `[alwaysHiddenSpacer] <= [hiddenSpacer]`.
     /// Note: `toggleItem` (•••) may be freely positioned anywhere inside the Shown section (e.g. next to Wi-Fi).

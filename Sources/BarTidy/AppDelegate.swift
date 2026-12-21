@@ -35,7 +35,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func applicationWillTerminate(_ notification: Notification) {
-        // Always reset spacer lengths so zero icons remain pushed offscreen after BarTidy quits.
+        // Keep Hidden spacers collapsed through quit so a relaunch does not flash every hidden icon.
         appState.shutdown()
     }
 

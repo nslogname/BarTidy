@@ -55,10 +55,14 @@ public enum HostedMenuBarReader {
     /// Reads every visible status item of every running app except `ownPID`.
     /// - Parameter ownPID: BarTidy's own process, whose sentinels must not be listed.
     /// - Returns: Visible items in no particular order; empty without Accessibility permission.
-    public static func readVisibleEntries(excluding ownPID: pid_t) -> [Entry] {
+    public static func readVisibleEntries(excluding ownPID: pid_t, owners: Set<pid_t>? = nil,
+                                          screens: [CGRect]? = nil) -> [Entry] {
         var entries: [Entry] = []
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier > 0 && app.processIdentifier != ownPID {
-            entries.append(contentsOf: readEntries(of: app))
+            if let owners, !owners.contains(app.processIdentifier), app.bundleIdentifier != menuBarAgentBundleID {
+                continue
+            }
+            entries.append(contentsOf: readEntries(of: app, screens: screens))
         }
         return entries
     }
@@ -81,6 +85,155 @@ public enum HostedMenuBarReader {
         public let liveActivities: [CGRect]
     }
 
+    /// One MenuBarAgent slot, including items BarTidy has folded behind a collapsed spacer.
+    /// The owning app's extras bar may already be gone, but the slot still carries that app's pid.
+    public struct HostedSlot: Sendable, Equatable {
+        public let pid: pid_t
+        public let frame: CGRect
+        public let barFrame: CGRect
+        public let identifier: String
+        public let role: String
+        public let title: String
+
+        public init(pid: pid_t, frame: CGRect, barFrame: CGRect, identifier: String, role: String, title: String) {
+            self.pid = pid
+            self.frame = frame
+            self.barFrame = barFrame
+            self.identifier = identifier
+            self.role = role
+            self.title = title
+        }
+    }
+
+    /// Status items wider than this are BarTidy spacers, not app icons.
+    private static let hostedSlotMaxWidth: CGFloat = 200
+
+    /// Reads every MenuBarAgent slot on every display, including items hidden by a collapsed spacer.
+    /// - Returns: Slots whose pid is the owning app, not MenuBarAgent.
+    public static func readHostedSlots() -> [HostedSlot] {
+        readHostedSlots(includingWideSlots: false)
+    }
+
+    /// - Parameter includingWideSlots: When true, collapsed spacers wider than an app icon are kept.
+    ///   Geometry and hide repair need those frames; icon identity still ignores them.
+    public static func readHostedSlots(includingWideSlots: Bool, owner: pid_t? = nil) -> [HostedSlot] {
+        guard let agent = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }) else {
+            return []
+        }
+        let agentElement = AXUIElementCreateApplication(agent.processIdentifier)
+        AXUIElementSetMessagingTimeout(agentElement, messagingTimeout)
+        let windows = (attribute(agentElement, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        var slots: [HostedSlot] = []
+        for window in windows {
+            guard let barFrame = frame(of: window) else { continue }
+            for child in children(of: window) {
+                guard let slotFrame = frame(of: child),
+                      isVisibleInMenuBar(slotFrame, barFrame: barFrame),
+                      includingWideSlots || slotFrame.width <= hostedSlotMaxWidth else {
+                    continue
+                }
+                let nested = children(of: child)
+                let target = nested.first ?? child
+                var pid: pid_t = 0
+                AXUIElementGetPid(target, &pid)
+                if pid == 0 || pid == agent.processIdentifier {
+                    AXUIElementGetPid(child, &pid)
+                }
+                guard pid > 0, pid != agent.processIdentifier, owner == nil || owner == pid else { continue }
+                let identifier = string(target, kAXIdentifierAttribute) ?? string(child, kAXIdentifierAttribute) ?? ""
+                if identifier.hasPrefix(overflowIndicatorIdentifier) {
+                    continue
+                }
+                if string(child, kAXSubroleAttribute) == liveActivitySubrole
+                    || string(target, kAXSubroleAttribute) == liveActivitySubrole {
+                    continue
+                }
+                let role = string(target, kAXRoleAttribute) ?? ""
+                let title = string(target, kAXTitleAttribute) ?? ""
+                slots.append(HostedSlot(
+                    pid: pid,
+                    frame: slotFrame,
+                    barFrame: barFrame,
+                    identifier: identifier,
+                    role: role,
+                    title: title
+                ))
+            }
+        }
+        return slots
+    }
+
+    /// Frames of one app's status items, right to left, on each menu bar that still hosts them.
+    /// Identity is the owning pid, so two apps with the same icon stay distinct.
+    /// - Parameters:
+    ///   - pid: Owning process of the watched item.
+    ///   - itemIndex: Right-to-left index among that process's items.
+    ///   - slots: Result of `readHostedSlots()`.
+    /// - Returns: Candidate frames paired with the menu bar window that contains them.
+    public static func frames(forPID pid: pid_t, itemIndex: Int, slots: [HostedSlot]) -> [(frame: CGRect, barFrame: CGRect)] {
+        let grouped = Dictionary(grouping: slots.filter { $0.pid == pid }) { slot in
+            "\(slot.barFrame.minX),\(slot.barFrame.minY),\(slot.barFrame.width),\(slot.barFrame.height)"
+        }
+        return grouped.values.compactMap { group in
+            let ordered = group.sorted { lhs, rhs in
+                if lhs.frame.maxX != rhs.frame.maxX {
+                    return lhs.frame.maxX > rhs.frame.maxX
+                }
+                return lhs.frame.minX > rhs.frame.minX
+            }
+            guard itemIndex >= 0, itemIndex < ordered.count else { return nil }
+            let slot = ordered[itemIndex]
+            return (slot.frame, slot.barFrame)
+        }
+    }
+
+    /// Badge or label drawn on the hosted item, taken from the active bar's button rather than the app name.
+    /// Two processes with the same icon keep separate signals because the lookup is by pid.
+    public static func signal(forPID pid: pid_t, itemIndex: Int, slots: [HostedSlot]) -> String? {
+        let grouped = Dictionary(grouping: slots.filter { $0.pid == pid }) { slot in
+            "\(slot.barFrame.minX),\(slot.barFrame.minY),\(slot.barFrame.width),\(slot.barFrame.height)"
+        }
+        let titles = grouped.values.compactMap { group -> (barMinX: CGFloat, title: String)? in
+            let ordered = group.sorted { lhs, rhs in
+                if lhs.frame.maxX != rhs.frame.maxX {
+                    return lhs.frame.maxX > rhs.frame.maxX
+                }
+                return lhs.frame.minX > rhs.frame.minX
+            }
+            guard itemIndex >= 0, itemIndex < ordered.count else { return nil }
+            let slot = ordered[itemIndex]
+            let title = slot.title.trimmingCharacters(in: .whitespacesAndNewlines)
+            // Inactive displays often report the app name on an AXApplication wrapper.
+            // The active bar's AXButton title is the badge or label actually drawn on the icon.
+            guard slot.role == "AXButton", !title.isEmpty else { return nil }
+            return (slot.barFrame.minX, title)
+        }
+        return titles.sorted { $0.barMinX < $1.barMinX }.first?.title
+    }
+
+    /// A Dock badge belongs to an app, not a status item. Reject shared application
+    /// paths instead of attributing another process's unread count to a watched item.
+    public static func dockBadges(for pids: Set<pid_t>) -> [pid_t: String] {
+        guard !pids.isEmpty else { return [:] }
+        let apps = NSWorkspace.shared.runningApplications
+        guard let dock = apps.first(where: { $0.bundleIdentifier == "com.apple.dock" }) else { return [:] }
+        let byURL = Dictionary(grouping: apps, by: { $0.bundleURL?.standardizedFileURL })
+        let root = AXUIElementCreateApplication(dock.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, messagingTimeout)
+        var result: [pid_t: String] = [:]
+        for item in children(of: root).flatMap({ children(of: $0) }) {
+            guard string(item, kAXSubroleAttribute) == "AXApplicationDockItem",
+                  let url = attribute(item, kAXURLAttribute) as? URL,
+                  let owners = byURL[url.standardizedFileURL], owners.count == 1,
+                  let pid = owners.first?.processIdentifier, pids.contains(pid) else { continue }
+            var value: CFTypeRef?
+            let error = AXUIElementCopyAttributeValue(item, "AXStatusLabel" as CFString, &value)
+            if error == .noValue { result[pid] = "" }
+            if error == .success, let label = value as? String { result[pid] = label }
+        }
+        return result
+    }
+
     /// Reads MenuBarAgent's slot and Live Activity frames.
     /// - Returns: The layout in global CoreGraphics coordinates; empty when unavailable.
     public static func readBarLayout() -> BarLayout {
@@ -92,15 +245,18 @@ public enum HostedMenuBarReader {
         let windows = (attribute(agentElement, kAXWindowsAttribute) as? [AXUIElement]) ?? []
         var slots: [CGRect] = []
         var liveActivities: [CGRect] = []
-        for element in windows.flatMap(children(of:)) {
-            guard let frame = frame(of: element), isVisibleInMenuBar(frame) else {
-                continue
-            }
-            if string(element, kAXSubroleAttribute) == liveActivitySubrole {
-                // The pill's expanded image is drawn wider than the pill element itself.
-                liveActivities.append(children(of: element).compactMap(Self.frame(of:)).reduce(frame) { $0.union($1) })
-            } else if string(element, kAXRoleAttribute) == (kAXGroupRole as String) {
-                slots.append(frame)
+        for window in windows {
+            guard let barFrame = frame(of: window) else { continue }
+            for element in children(of: window) {
+                guard let frame = frame(of: element), isVisibleInMenuBar(frame, barFrame: barFrame) else {
+                    continue
+                }
+                if string(element, kAXSubroleAttribute) == liveActivitySubrole {
+                    // The pill's expanded image is drawn wider than the pill element itself.
+                    liveActivities.append(children(of: element).compactMap(Self.frame(of:)).reduce(frame) { $0.union($1) })
+                } else if string(element, kAXRoleAttribute) == (kAXGroupRole as String) {
+                    slots.append(frame)
+                }
             }
         }
         return BarLayout(slots: slots, liveActivities: liveActivities)
@@ -208,7 +364,7 @@ public enum HostedMenuBarReader {
     /// Reads the visible status items exposed by one app.
     /// - Parameter app: Running application to query.
     /// - Returns: Its visible items, or an empty array when it has no extras menu bar.
-    private static func readEntries(of app: NSRunningApplication) -> [Entry] {
+    private static func readEntries(of app: NSRunningApplication, screens: [CGRect]? = nil) -> [Entry] {
         let appElement = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(appElement, messagingTimeout)
         guard let bar = element(appElement, extrasMenuBarAttribute) else {
@@ -216,7 +372,8 @@ public enum HostedMenuBarReader {
         }
         let ownerName = app.localizedName ?? app.bundleIdentifier ?? "Unknown"
         return menuBarItems(in: bar).compactMap { item in
-            guard let frame = frame(of: item), isVisibleInMenuBar(frame) else {
+            guard let frame = frame(of: item),
+                  screens.map({ DisplayGeometry.isInAnyMenuBarBand(frame, screens: $0) }) ?? isVisibleInMenuBar(frame) else {
                 return nil
             }
             return Entry(
@@ -248,11 +405,23 @@ public enum HostedMenuBarReader {
         }
     }
 
-    /// Whether an AX frame lies in the top menu bar band with realistic status item dimensions.
-    /// - Parameter frame: Frame in global CoreGraphics coordinates.
+    /// Whether an AX frame lies in a menu bar band with realistic status item dimensions.
+    /// Uses the containing bar when known, otherwise any attached display, so a secondary
+    /// bar at y = ±13 or y = ±982 is kept and a slot from another bar is not mixed in.
+    /// - Parameters:
+    ///   - frame: Frame in global CoreGraphics coordinates.
+    ///   - barFrame: Menu bar window that should contain the item, if known.
     /// - Returns: False for overflowed or degenerate items.
-    private static func isVisibleInMenuBar(_ frame: CGRect) -> Bool {
-        abs(frame.minY) <= menuBarBandTolerance && frame.width > 1 && frame.height > 1
+    public static func isVisibleInMenuBar(_ frame: CGRect, barFrame: CGRect? = nil) -> Bool {
+        guard frame.width > 1, frame.height > 1 else { return false }
+        if let barFrame {
+            return DisplayGeometry.itemBelongs(to: barFrame, item: frame)
+        }
+        let screens = DisplayGeometry.currentScreenBoundsCG()
+        if !screens.isEmpty {
+            return DisplayGeometry.isInAnyMenuBarBand(frame, screens: screens)
+        }
+        return abs(frame.minY) <= menuBarBandTolerance
     }
 
     /// Reads an element's frame from its position and size attributes.

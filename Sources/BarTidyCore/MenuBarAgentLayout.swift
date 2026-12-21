@@ -83,6 +83,116 @@ public enum MenuBarAgentLayout {
         return updates.allSatisfy { stored[$0.key] == max(0, $0.value) }
     }
 
+    /// Positions to write when a spacer was removed and MenuBarAgent dropped its saved slot.
+    /// The Hidden spacer sits just left of the toggle, or just right of the Always Hidden spacer when that one is already saved.
+    /// - Parameters:
+    ///   - anchors: BarTidy's spacer keys.
+    ///   - toggleKey: The ••• toggle's key, used when the Hidden spacer has to be placed from scratch.
+    ///   - positions: Result of `readPositions()`.
+    /// - Returns: Only the missing spacer keys and the positions they should take.
+    public static func missingAnchorPositions(
+        anchors: ZoneAnchors,
+        toggleKey: String?,
+        positions: [String: Int]
+    ) -> [String: Int] {
+        var updates: [String: Int] = [:]
+        var working = positions
+        if working[anchors.hiddenSpacerKey] == nil {
+            let hidden: Int
+            if let alwaysKey = anchors.alwaysHiddenSpacerKey, let always = working[alwaysKey] {
+                let candidate = max(0, always - renumberStep)
+                if let toggleKey, let toggle = working[toggleKey], candidate <= toggle {
+                    hidden = toggle + max(1, (always - toggle) / 2)
+                } else {
+                    hidden = candidate
+                }
+            } else if let toggleKey, let toggle = working[toggleKey] {
+                hidden = toggle + renumberStep
+            } else {
+                hidden = (working.values.max() ?? 0) + renumberStep
+            }
+            updates[anchors.hiddenSpacerKey] = hidden
+            working[anchors.hiddenSpacerKey] = hidden
+        }
+        if let alwaysKey = anchors.alwaysHiddenSpacerKey, working[alwaysKey] == nil {
+            let hidden = working[anchors.hiddenSpacerKey] ?? 0
+            updates[alwaysKey] = hidden + renumberStep
+        }
+        return updates
+    }
+
+    /// Overflow fillers belong immediately left of the Hidden spacer. A filler sitting on the Shown
+    /// side leaks Hidden items and can paint a wide empty gap on a secondary display.
+    public static func overflowFillAnchorPositions(
+        fillKeys: [String],
+        hiddenSpacerPosition: Int,
+        alwaysHiddenSpacerPosition: Int?,
+        existing: [String: Int]
+    ) -> [String: Int] {
+        var updates: [String: Int] = [:]
+        let ceiling = alwaysHiddenSpacerPosition ?? (hiddenSpacerPosition + max(renumberStep, fillKeys.count + 2))
+        for (index, key) in fillKeys.enumerated() {
+            let desired = min(ceiling - 1, hiddenSpacerPosition + index + 1)
+            let current = existing[key]
+            let pinned = current == desired
+            if !pinned {
+                updates[key] = max(hiddenSpacerPosition + 1, desired)
+            }
+        }
+        return updates
+    }
+
+    /// True for BarTidy overflow fillers that must stay immediately left of the Hidden spacer.
+    public static func isHiddenFillKey(_ key: String) -> Bool {
+        key.contains("::BarTidy.HiddenFill")
+    }
+
+    /// Inactive applications can exhaust the small gap between fixed spacers.
+    /// Leave their historical positions untouched when repairing the live layout.
+    public static func repairKeys(active: Set<String>, anchors: ZoneAnchors, toggle: String?,
+                                  positions: [String: Int]) -> Set<String> {
+        var keys = active
+        keys.insert(anchors.hiddenSpacerKey)
+        if let always = anchors.alwaysHiddenSpacerKey { keys.insert(always) }
+        if let toggle { keys.insert(toggle) }
+        keys.formUnion(positions.keys.filter(isHiddenFillKey))
+        return keys
+    }
+
+    /// Pins overflow fillers to the Hidden side of HiddenSpacer and pushes any item that landed
+    /// between the spacer and those fillers further left, so a Hidden item is not painted in the gap.
+    public static func positionsPinningHiddenFillers(
+        fillKeys: [String],
+        anchors: ZoneAnchors,
+        positions: [String: Int]
+    ) -> [String: Int] {
+        guard let hidden = positions[anchors.hiddenSpacerKey] else { return [:] }
+        var updates = overflowFillAnchorPositions(
+            fillKeys: fillKeys,
+            hiddenSpacerPosition: hidden,
+            alwaysHiddenSpacerPosition: anchors.alwaysHiddenSpacerKey.flatMap { positions[$0] },
+            existing: positions
+        )
+        let merged = positions.merging(updates) { _, new in new }
+        let fillPositions = fillKeys.compactMap { merged[$0] }
+        guard let lastFill = fillPositions.max() else { return updates }
+        var next = lastFill + 1
+        let ceiling = anchors.alwaysHiddenSpacerKey.flatMap { merged[$0] } ?? Int.max
+        let between = merged.filter { key, position in
+            !fillKeys.contains(key)
+                && key != anchors.hiddenSpacerKey
+                && key != anchors.alwaysHiddenSpacerKey
+                && !isHiddenFillKey(key)
+                && position > hidden
+                && position <= lastFill
+        }.sorted { $0.value < $1.value }
+        for (key, _) in between where next < ceiling {
+            updates[key] = next
+            next += 1
+        }
+        return updates
+    }
+
     /// Zone of an item from its saved position, valid whether or not the item is currently visible.
     /// - Parameters:
     ///   - position: The item's saved position.
@@ -123,9 +233,84 @@ public enum MenuBarAgentLayout {
             .sorted { (positions[$0] ?? 0, $0) < (positions[$1] ?? 0, $1) }
     }
 
+    /// MenuBarAgent sometimes stores a third-party item under the app name or a slug instead of the bundle ID.
+    /// - Parameters:
+    ///   - bundleID: The owning app's bundle identifier, tried first.
+    ///   - ownerName: Localized or process name shown for the item.
+    /// - Returns: Candidate `status:` prefixes, bundle ID first, without duplicates.
+    public static func identityAliases(bundleID: String?, ownerName: String) -> [String] {
+        var aliases: [String] = []
+        func append(_ value: String) {
+            let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty, !aliases.contains(trimmed) else { return }
+            aliases.append(trimmed)
+        }
+        if let bundleID { append(bundleID) }
+        append(ownerName)
+        append(ownerName.lowercased().replacingOccurrences(of: " ", with: "-"))
+        return aliases
+    }
+
+    /// Keys saved for one app, trying bundle ID first and then name aliases.
+    /// - Parameters:
+    ///   - identities: Values from `identityAliases(bundleID:ownerName:)`.
+    ///   - positions: Result of `readPositions()`.
+    ///   - excluding: Keys already claimed by another item.
+    /// - Returns: Matching keys, right to left.
+    public static func statusKeys(
+        matching identities: [String],
+        in positions: [String: Int],
+        excluding claimed: Set<String> = []
+    ) -> [String] {
+        var keys: [String] = []
+        var seen = claimed
+        for identity in identities {
+            for key in statusKeys(forBundleID: identity, in: positions) where seen.insert(key).inserted {
+                keys.append(key)
+            }
+        }
+        return keys.sorted { (positions[$0] ?? 0, $0) < (positions[$1] ?? 0, $1) }
+    }
+
     /// Current right-to-left order of the given keys by saved position; keys without one are left out.
     public static func currentOrder(of keys: Set<String>, positions: [String: Int]) -> [String] {
         keys.filter { positions[$0] != nil }.sorted { (positions[$0]!, $0) < (positions[$1]!, $1) }
+    }
+
+    /// Saved key a rule's folded item should use. macOS can keep a previous key after an app
+    /// re-registers its status item, so several saved keys can match one rule while the folded
+    /// item exposes no slot naming the live one. When the key picked by index already sits in
+    /// the destination zone but another matching key does not, prefer the misplaced key:
+    /// moving the indexed key would be a no-op while the real item stays folded, and moving
+    /// a stale key is harmless.
+    /// - Parameters:
+    ///   - destination: The item's rule, or nil when unruled.
+    ///   - itemIndex: Right-to-left index of the item among its app's keys.
+    ///   - keys: Matching saved keys, right to left.
+    ///   - positions: Result of `readPositions()`.
+    ///   - anchors: BarTidy's spacer keys.
+    /// - Returns: The plist key to move and read sections against, or nil when none matches.
+    public static func agentKey(
+        forRule destination: MenuBarSection?,
+        itemIndex: Int,
+        keys: [String],
+        positions: [String: Int],
+        anchors: ZoneAnchors
+    ) -> String? {
+        guard itemIndex >= 0, itemIndex < keys.count else { return nil }
+        var selected = keys[itemIndex]
+        if let destination,
+           let selectedPosition = positions[selected],
+           let selectedSection = section(ofPosition: selectedPosition, positions: positions, anchors: anchors),
+           selectedSection == destination,
+           let misplaced = keys.first(where: { key in
+               guard let position = positions[key],
+                     let keySection = section(ofPosition: position, positions: positions, anchors: anchors) else { return false }
+               return keySection != destination
+           }) {
+            selected = misplaced
+        }
+        return selected
     }
 
     /// Moves keys to the edge of their destination zone next to the spacer they cross, like a Cmd+drag would:
@@ -142,8 +327,45 @@ public enum MenuBarAgentLayout {
             guard let index = result.firstIndex(of: anchor) else {
                 return nil
             }
-            result.insert(key, at: destination == .shown ? index : index + 1)
+            if destination == .shown {
+                result.insert(key, at: index)
+            } else if destination == .hidden {
+                // Overflow fillers occupy the slots immediately left of HiddenSpacer.
+                // A Hidden item inserted there would sit in the visible gap and stay painted.
+                var insertAt = index + 1
+                while insertAt < result.count, isHiddenFillKey(result[insertAt]) {
+                    insertAt += 1
+                }
+                if let alwaysKey = anchors.alwaysHiddenSpacerKey,
+                   let alwaysIndex = result.firstIndex(of: alwaysKey),
+                   insertAt > alwaysIndex {
+                    insertAt = alwaysIndex
+                }
+                result.insert(key, at: insertAt)
+            } else {
+                result.insert(key, at: index + 1)
+            }
         }
+        return result
+    }
+
+    /// Restore just the temporary item. Never undo a concurrent reorder of other items.
+    public static func restoring(_ key: String, original: [String], moved: [String],
+                                 anchors: ZoneAnchors) -> [String] {
+        guard let old = original.firstIndex(of: key), let index = moved.firstIndex(of: key),
+              let boundary = moved.firstIndex(of: anchors.hiddenSpacerKey), index > boundary else { return moved }
+        let end = anchors.alwaysHiddenSpacerKey.flatMap { moved.firstIndex(of: $0) } ?? moved.count
+        guard index < end else { return moved }
+        let eligible = Set(moved[(index + 1)..<end])
+        var result = moved
+        result.remove(at: index)
+        if let next = original.dropFirst(old + 1).first(where: eligible.contains),
+           let at = result.firstIndex(of: next) {
+            result.insert(key, at: at)
+        } else if let prior = original.prefix(old).last(where: eligible.contains),
+                  let at = result.firstIndex(of: prior) {
+            result.insert(key, at: at + 1)
+        } else { return moved }
         return result
     }
 
@@ -288,5 +510,114 @@ public enum MenuBarAgentLayout {
             start = end
         }
         return true
+    }
+}
+
+/// Hosted menu bar metrics shared by the spacer length and tests.
+public enum HostedMenuBarMetrics {
+    /// Minimum gap between a hosted slot and half the screen width.
+    public static let hostedHalfWidthClearance: CGFloat = 36
+
+    /// Collapsed spacer length that stays under half of the narrowest attached display.
+    /// macOS 27 drops a hosted item wider than half the screen, and a spacer sized for a wide
+    /// display is dropped on a narrower secondary display, which lets Hidden items reappear there.
+    public static func collapsedSpacerLength(
+        screenWidths: [CGFloat],
+        padding: CGFloat,
+        margin: CGFloat = 8,
+        maximum: CGFloat = 5_000,
+        minimum: CGFloat = 12
+    ) -> CGFloat {
+        let narrowest = screenWidths.filter { $0 > 0 }.min() ?? 1_440
+        return collapsedSpacerLength(
+            forScreenWidth: narrowest,
+            padding: padding,
+            margin: margin,
+            maximum: maximum,
+            minimum: minimum
+        )
+    }
+
+    /// Collapsed length that stays just under half of one display.
+    public static func collapsedSpacerLength(
+        forScreenWidth screenWidth: CGFloat,
+        padding: CGFloat,
+        margin: CGFloat = 8,
+        maximum: CGFloat = 5_000,
+        minimum: CGFloat = 12
+    ) -> CGFloat {
+        let width = screenWidth > 0 ? screenWidth : 1_440
+        // A slot within a few points of half the screen can be drawn without reserving its
+        // full width. The next Hidden item then paints on top of the spacer, which showed up
+        // on a 1080-wide secondary display when the slot was only 8pt under half.
+        let clearance = max(margin, hostedHalfWidthClearance)
+        let limit = (width / 2).rounded(.down) - clearance - padding
+        return min(maximum, max(minimum, limit))
+    }
+
+    /// A short second spacer that still fits on the narrowest display, left of HiddenSpacer.
+    /// HiddenSpacer alone can be drawn without pushing the first Hidden item off a 1080-wide bar.
+    public static func narrowOverflowFillLength(
+        screenWidths: [CGFloat],
+        padding: CGFloat,
+        margin: CGFloat = 8,
+        maximum: CGFloat = 5_000,
+        minimum: CGFloat = 12
+    ) -> CGFloat? {
+        guard let narrowest = screenWidths.filter({ $0 > 0 }).min() else { return nil }
+        let hidden = collapsedSpacerLength(
+            forScreenWidth: narrowest,
+            padding: padding,
+            margin: margin,
+            maximum: maximum,
+            minimum: minimum
+        )
+        // Keep the second slot well under half the narrow screen, and short enough to sit
+        // left of HiddenSpacer without being dropped.
+        let length = min(168, max(minimum, hidden * 0.34))
+        let slot = length + padding
+        let half = (narrowest / 2).rounded(.down)
+        guard slot <= half - hostedHalfWidthClearance else { return nil }
+        return length
+    }
+
+    /// Extra collapsed spacers for displays wider than the narrowest one.
+    /// A spacer sized for the narrowest display survives there, but it does not push Hidden items
+    /// into overflow on a wider display. Each wider display needs its own near-half spacer, which
+    /// macOS drops on narrower displays.
+    public static func overflowFillLengths(
+        screenWidths: [CGFloat],
+        padding: CGFloat,
+        margin: CGFloat = 8,
+        maximum: CGFloat = 5_000,
+        minimum: CGFloat = 12
+    ) -> [CGFloat] {
+        let widths = Array(Set(screenWidths.filter { $0 > 0 })).sorted()
+        guard widths.count > 1 else { return [] }
+        // Extra clearance: a fill sized exactly like the Hidden spacer can still be dropped
+        // on the display it was measured for, which leaves that display unable to overflow.
+        let fillMargin = max(margin + 16, hostedHalfWidthClearance)
+        return widths.dropFirst().map {
+            collapsedSpacerLength(
+                forScreenWidth: $0,
+                padding: padding,
+                margin: fillMargin,
+                maximum: maximum,
+                minimum: minimum
+            )
+        }
+    }
+
+    /// Hosted `•••` replicas include system selection padding, so they are wider than the 22pt toggle.
+    /// Collapsed spacers are hundreds of points; expanded spacers are about 6–12pt.
+    public static func isToggleReplicaWidth(_ width: CGFloat) -> Bool {
+        width >= 16 && width <= 80
+    }
+
+    /// Replaces the cached ••• replicas with the latest scan. An empty or partial scan must not keep
+    /// stale frames from a previous display layout, or hover and clicks can hit the wrong screen.
+    public static func refreshedToggleReplicas(previous: [CGRect], latest: [CGRect]) -> [CGRect] {
+        _ = previous
+        return latest
     }
 }

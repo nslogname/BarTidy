@@ -13,14 +13,43 @@ public final class AppState: ObservableObject {
             statusBar.configureAlwaysHiddenSpacer(enabled: preferences.alwaysHiddenEnabled)
             statusBar.updateHoverTracking(enabled: preferences.hoverToExpand)
             if oldValue.language != preferences.language {
-                statusBar.updateTooltip(language: preferences.language)
+                statusBar.updateAccessibility(language: preferences.language)
                 onLanguageChanged?(preferences.language)
                 refreshItemsOnly()
+            }
+            if oldValue.collapseAfterPopupClick != preferences.collapseAfterPopupClick,
+               preferences.collapseAfterPopupClick {
+                Task { @MainActor [weak self] in
+                    await self?.collapseManualRevealIfNeeded()
+                }
+            }
+            if oldValue.watchedItemKeys != preferences.watchedItemKeys
+                || oldValue.iconWatchShowMode != preferences.iconWatchShowMode
+                || oldValue.iconWatchDurationSeconds != preferences.iconWatchDurationSeconds {
+                if preferences.iconWatchShowMode == .always {
+                    iconWatchSuppressedUntilMatch.removeAll()
+                }
+                iconWatchSuppressedUntilMatch.formIntersection(preferences.watchedItemKeys)
+                for key in oldValue.watchedItemKeys where !preferences.watchedItemKeys.contains(key) {
+                    dockBadgeWatch.reset(key)
+                }
+                iconWatchPendingMismatch.formIntersection(preferences.watchedItemKeys)
+                Task { @MainActor [weak self] in
+                    await self?.evaluateIconWatches()
+                }
             }
         }
     }
 
-    @Published public var items: [MenuBarItemSnapshot] = []
+    @Published public var items: [MenuBarItemSnapshot] = [] {
+        didSet {
+            scanRevision &+= 1
+            popupPanel?.resizeIfVisible()
+        }
+    }
+    private var scanRevision: UInt64 = 0
+    private var pendingRefresh: Task<Void, Never>?
+    private var hoverOpenedAt: TimeInterval?
     @Published public var itemIcons: [String: CapturedMenuItemIcon] = [:]
     @Published public var permissions: PermissionManager.Status = PermissionManager.currentStatus()
     @Published public var isHiddenExpanded: Bool = false
@@ -53,8 +82,14 @@ public final class AppState: ObservableObject {
         case error(String)
     }
 
+    /// Marketing version used for update comparison (CFBundleShortVersionString only).
     public var currentVersionString: String {
         UpdateChecker.currentAppVersion
+    }
+
+    /// Version shown in every UI surface, combining version and build from the running bundle's Info.plist.
+    public var currentVersionDisplay: String {
+        UpdateChecker.currentAppVersionDisplay
     }
 
     public var releasesPageURL: URL {
@@ -88,10 +123,7 @@ public final class AppState: ObservableObject {
     /// Time for the « overflow to lay out its items after opening.
     private static let overflowPeekDelay: UInt64 = 600_000_000
 
-    /// Time for MenuBarAgent to re-lay out the bar after its saved positions change.
-    private static let menuBarAgentSettleDelay: UInt64 = 450_000_000
-
-    /// Minimum time between two MenuBarAgent restarts, so a burst of reconciles cannot make the bar flicker.
+    /// Limit restarts to explicit layout applies, never temporary reveals or watch updates.
     private static let menuBarAgentRestartCooldown: TimeInterval = 8
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
@@ -101,6 +133,75 @@ public final class AppState: ObservableObject {
 
     private var isLoadingPreferences = false
     private var autoCollapseTask: Task<Void, Never>?
+    private var iconWatchTask: Task<Void, Never>?
+    private var iconWatchSessions: [String: IconWatchRevealSession] = [:]
+    private var pendingWatchRestores: [String: IconWatchRevealSession] = [:]
+    private let iconWatchBaselines = IconWatchBaselineStore()
+    private var revealedWatchKeys: Set<String> { popupReveal.protectedKeys(watches: Set(iconWatchSessions.keys)) }
+    /// Hidden items left on the main bar because Popup clicks are not set to collapse again.
+    private var popupReveal = PopupReveal()
+    private var originalPopupOrder: [String] = []
+    private var menuInteraction: MenuInteraction?
+    private var menuCloseTask: Task<Void, Never>?
+    private var forceManualRestore = false
+
+    private var trackingMenu: Bool {
+        guard let pid = menuInteraction?.pid else { return false }
+        let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        let visible = windows?.contains { info in
+            guard info[kCGWindowOwnerPID as String] as? pid_t == pid,
+                  let level = info[kCGWindowLayer as String] as? Int else { return false }
+            if level == Int(CGWindowLevelForKey(.popUpMenuWindow)) { return true }
+            guard level == Int(CGWindowLevelForKey(.statusWindow)),
+                  let bounds = info[kCGWindowBounds as String] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds) else { return false }
+            return frame.height > 48
+        }
+        return menuInteraction?.isActive(menuVisible: visible, now: ProcessInfo.processInfo.systemUptime) == true
+    }
+
+    private func trackForwardedMenu(_ item: MenuBarItemSnapshot) {
+        menuCloseTask?.cancel()
+        menuInteraction = MenuInteraction(pid: item.pid, key: item.id, slot: item.processItemIndex,
+                                          now: ProcessInfo.processInfo.systemUptime)
+        refreshMenuReplicas()
+        menuCloseTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 250_000_000) } catch { return }
+                guard let self, self.menuInteraction?.key == item.id else { return }
+                if self.trackingMenu || self.isForwardingPopupClick || self.isReconciling { continue }
+                if self.forceManualRestore || self.preferences.collapseAfterPopupClick {
+                    await self.collapseManualRevealIfNeeded(force: self.forceManualRestore)
+                    if self.popupReveal.key == item.id { continue }
+                }
+                if self.popupReveal.key == nil { self.menuInteraction = nil }
+                return
+            }
+        }
+    }
+
+    private func refreshMenuReplicas() {
+        guard let current = menuInteraction else { return }
+        let latest = HostedMenuBarReader.frames(forPID: current.pid, itemIndex: current.slot,
+                                               slots: HostedMenuBarReader.readHostedSlots()).map(\.frame)
+        menuInteraction?.refreshReplicas(latest, screens: DisplayGeometry.currentScreenBoundsCG(),
+                                         now: ProcessInfo.processInfo.systemUptime)
+    }
+
+    /// Launch time used to keep hidden-item watch probes from flashing icons during startup settle.
+    private let launchedAt = Date()
+    /// Timed reveals that already ran for the current mismatch; cleared after the icon matches again.
+    private var iconWatchSuppressedUntilMatch: Set<String> = []
+    /// Watched items whose last usable sample differed from the baseline; a second mismatch confirms the reveal.
+    private var iconWatchPendingMismatch: Set<String> = []
+    private var dockBadgeWatch = DockBadgeWatch()
+    /// Hidden watched items temporarily shown so a live glyph can be captured, keyed by persistence key.
+    private var iconWatchProbeRestore: [String: MenuBarSection] = [:]
+    private var isEvaluatingIconWatches = false
+    /// True while a Popup Bar click is being forwarded, so watch sampling cannot expand or recrop mid-click.
+    private var isForwardingPopupClick = false
+    /// How often watched glyphs are recaptured and compared with their baselines.
+    private static let iconWatchInterval: UInt64 = 2_500_000_000
 
     private var strayTooltipTask: Task<Void, Never>?
 
@@ -113,6 +214,7 @@ public final class AppState: ObservableObject {
     private static let strayTooltipIdleInterval: UInt64 = 2_000_000_000
 
     private var popupPanel: PopupBarPanel?
+    private var popupTriggerScreenBounds: CGRect?
     private var lastToggleDate: Date = .distantPast
 
     public init() {
@@ -129,17 +231,57 @@ public final class AppState: ObservableObject {
             language: preferences.language
         )
 
-        statusBar.onToggleClick = { [weak self] includeAlwaysHidden in
-            Task { @MainActor [weak self] in
-                await self?.handleToggleAction(includeAlwaysHidden: includeAlwaysHidden)
+        statusBar.onMenuBarMouseDown = { [weak self] point in
+            guard let self, self.menuInteraction != nil,
+                  DisplayGeometry.currentScreenBoundsCG().contains(where: {
+                      $0.contains(point) && point.y - $0.minY < 64
+                  }) else { return }
+            self.menuInteraction?.clicked(at: point, now: ProcessInfo.processInfo.systemUptime)
+        }
+        statusBar.onToggleClick = { [weak self] includeAlwaysHidden, clickAppKit in
+            guard let self else { return }
+            // Popup toggles are synchronous. A later Task can run after the cursor has moved
+            // and after icon capture has occupied the main actor.
+            if !includeAlwaysHidden, self.preferences.expandMode == .popupBar {
+                let changed = self.popupTriggerScreenChanged(clickAt: clickAppKit)
+                let justHovered = self.hoverOpenedAt.map { ProcessInfo.processInfo.systemUptime - $0 < 0.35 } ?? false
+                self.hoverOpenedAt = nil
+                if self.isPopupBarVisible {
+                    if changed {
+                        self.showPopupBarInstant(clickAt: clickAppKit)
+                    } else if !justHovered {
+                        self.hidePopupBar()
+                    }
+                } else {
+                    self.showPopupBarInstant(clickAt: clickAppKit)
+                }
+                return
+            }
+            Task { @MainActor in
+                await self.handleToggleAction(includeAlwaysHidden: includeAlwaysHidden, clickAt: clickAppKit)
             }
         }
 
-        statusBar.onHoverEnter = { [weak self] in
-            Task { @MainActor [weak self] in
-                guard let self, !self.isHiddenExpanded, !self.isPopupBarVisible else { return }
-                await self.handleToggleAction(includeAlwaysHidden: false)
+        statusBar.onHoverEnter = { [weak self] clickAppKit in
+            guard let self, !self.isHiddenExpanded, !self.isForwardingPopupClick, !self.trackingMenu else { return false }
+            if self.preferences.expandMode == .popupBar {
+                if self.isPopupBarVisible {
+                    if self.popupTriggerScreenChanged(clickAt: clickAppKit) {
+                        self.showPopupBarInstant(clickAt: clickAppKit)
+                        self.hoverOpenedAt = ProcessInfo.processInfo.systemUptime
+                    }
+                    return true
+                }
+                self.showPopupBarInstant(clickAt: clickAppKit)
+                self.hoverOpenedAt = ProcessInfo.processInfo.systemUptime
+                return true
             }
+            guard !self.isReconciling else { return false }
+            Task { @MainActor [weak self] in
+                guard let self, !self.isHiddenExpanded, !self.isReconciling else { return }
+                await self.handleToggleAction(includeAlwaysHidden: false, clickAt: clickAppKit)
+            }
+            return true
         }
 
         statusBar.onRightClickMenu = { [weak self] button in
@@ -162,22 +304,31 @@ public final class AppState: ObservableObject {
         watchdog.onEnvironmentChanged = { [weak self] reason in
             Task { @MainActor [weak self] in
                 await self?.reconcileAndRefresh(trigger: reason, quietIfClean: true, rescueOnly: true)
+                await self?.reapplyHostedZoneRulesAfterSpacerSettle(trigger: reason)
             }
         }
 
         watchdog.onPeriodicTick = { [weak self] in
             Task { @MainActor [weak self] in
-                // Passive tick only — never touches spacers or cursor.
                 self?.refreshPermissions()
+                await self?.collapseManualRevealIfNeeded()
+                await self?.reapplyHostedZoneRulesAfterSpacerSettle(trigger: "周期复位")
             }
         }
 
         watchdog.start()
         startStrayTooltipSweep()
+        startIconWatchLoop()
 
+        ensureHostedZoneAnchors()
         Task { @MainActor in
+            await self.reapplyHostedZoneRulesAfterSpacerSettle(trigger: "启动后复位")
             try? await Task.sleep(nanoseconds: 600_000_000)
-            await self.reconcileAndRefresh(trigger: "启动对齐", quietIfClean: true, forceCapturePreviews: true, rescueOnly: false)
+            self.ensureHostedZoneAnchors()
+            await self.reapplyHostedZoneRulesAfterSpacerSettle(trigger: "启动后复位")
+            await self.reconcileAndRefresh(trigger: "启动对齐", quietIfClean: true, forceCapturePreviews: false, rescueOnly: false)
+            await self.reapplyHostedZoneRulesAfterSpacerSettle(trigger: "启动后复位")
+            await self.captureHostedPreviewsWithoutExpand()
         }
 
         if preferences.autoCheckForUpdates {
@@ -191,6 +342,8 @@ public final class AppState: ObservableObject {
     public func shutdown() {
         autoCollapseTask?.cancel()
         strayTooltipTask?.cancel()
+        menuCloseTask?.cancel()
+        iconWatchTask?.cancel()
         watchdog.stop()
         popupPanel?.hidePanel()
         updateWindowController.close()
@@ -275,7 +428,7 @@ public final class AppState: ObservableObject {
         switch result {
         case .upToDate(_, let latest):
             updateState = .upToDate(latest: latest.description)
-            log(.info, "检查更新：已是最新版本 v\(latest.description)")
+            log(.info, "检查更新：已是最新版本（当前 v\(currentVersionDisplay)，远端 v\(latest.description)）")
             if interactive {
                 presentUpdateAlert(result: result)
             }
@@ -325,6 +478,11 @@ public final class AppState: ObservableObject {
                 || (item.bundleIdentifier?.lowercased().contains(q) ?? false)
         }
         if statusBar.isHostedMenuBar() {
+            if section == .hidden, let saved = preferences.sectionOrder[section.rawValue] {
+                return LayoutDiffPlanner.savedOrder(Array(matching.reversed()), keys: saved) {
+                    $0.identity.persistenceKey
+                }
+            }
             // Hosted scans come ordered right to left by MenuBarAgent's saved positions; folded items only
             // carry the frame they were last seen at, so their frames cannot order them.
             return matching.reversed()
@@ -377,7 +535,16 @@ public final class AppState: ObservableObject {
         for sec in MenuBarSection.allCases {
             map[sec] = orderedItems(in: sec).map { $0.identity.persistenceKey }
         }
-        return map
+        var temporary = iconWatchProbeRestore
+        for session in Array(iconWatchSessions.values) + Array(pendingWatchRestores.values) {
+            temporary[session.itemKey] = session.previousSection
+        }
+        if let key = popupReveal.key { temporary[key] = .hidden }
+        for item in items where temporary[item.id] != nil {
+            let zone = preferences.explicitRule(for: item.identity) ?? temporary[item.id]
+            temporary[item.id] = zone == .alwaysHidden && !preferences.alwaysHiddenEnabled ? .hidden : zone
+        }
+        return LayoutDiffPlanner.draftBaseline(live: map, temporary: temporary, saved: preferences.sectionOrder)
     }
 
     public func moveDraftItem(key: String, toSection destination: MenuBarSection, beforeKey: String? = nil) {
@@ -435,7 +602,7 @@ public final class AppState: ObservableObject {
 
     /// Commits the user's edited draft layout to the real macOS menu bar in a single minimal-diff batch.
     public func applyDraftChanges() async {
-        guard !isReconciling else { return }
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
         refreshPermissions()
 
         // 1. Persist desired rules & order.
@@ -458,6 +625,7 @@ public final class AppState: ObservableObject {
         }
 
         if statusBar.isHostedMenuBar() {
+            ensureHostedZoneAnchors()
             await applyDraftThroughMenuBarAgent()
             return
         }
@@ -545,7 +713,7 @@ public final class AppState: ObservableObject {
             }
 
             guard let dropPt = targetPoint else { continue }
-            let bounds = geometry.screenBounds
+            let bounds = DisplayGeometry.currentScreenBoundsCG().reduce(geometry.screenBounds) { $0.union($1) }
             let outcome = await Task.detached(priority: .userInitiated) {
                 moverRef.move(item: liveItem, to: dropPt, screenBounds: bounds)
             }.value
@@ -569,6 +737,7 @@ public final class AppState: ObservableObject {
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
         syncExpansionPublishedState()
         try? await Task.sleep(nanoseconds: 200_000_000)
+        ensureHostedZoneAnchors()
 
         self.items = scanCurrentItems()
         syncDraftFromLive(force: true)
@@ -581,10 +750,13 @@ public final class AppState: ObservableObject {
 
     // MARK: - Rock-Solid Expand / Collapse & Zero-Flicker Popup Bar
 
-    public func handleToggleAction(includeAlwaysHidden: Bool) async {
+    public func handleToggleAction(includeAlwaysHidden: Bool, clickAt: CGPoint? = nil) async {
         // Reconcile / apply / preview refresh restore their own saved expansion state when they finish,
-        // which would silently undo a toggle made mid-operation.
-        guard !isReconciling else { return }
+        // which would silently undo a toggle made mid-operation. Popup Bar toggles do not change spacer
+        // expansion, so they can still open, close, or move to another display while a hosted repair runs.
+        if isReconciling && (includeAlwaysHidden || preferences.expandMode != .popupBar) {
+            return
+        }
         let now = Date()
         guard now.timeIntervalSince(lastToggleDate) >= 0.12 else { return }
         lastToggleDate = now
@@ -611,13 +783,17 @@ public final class AppState: ObservableObject {
         }
 
         if isPopupBarVisible {
-            hidePopupBar()
+            if popupTriggerScreenChanged(clickAt: clickAt) {
+                showPopupBarInstant(clickAt: clickAt)
+            } else {
+                hidePopupBar()
+            }
         } else {
-            showPopupBarInstant()
+            showPopupBarInstant(clickAt: clickAt)
         }
     }
 
-    public func showPopupBarInstant() {
+    public func showPopupBarInstant(clickAt: CGPoint? = nil) {
         if items.isEmpty {
             refreshItemsOnly()
         }
@@ -625,18 +801,23 @@ public final class AppState: ObservableObject {
             popupPanel = PopupBarPanel(appState: self)
         }
         isPopupBarVisible = true
-        popupPanel?.show(anchoredTo: statusBar.toggleScreenFrameAppKit())
+        let point = clickAt ?? NSEvent.mouseLocation
+        popupTriggerScreenBounds = DisplayGeometry.screenBoundsCG(containingAppKit: point)
+            ?? DisplayGeometry.screenBoundsCGContainingCursor()
+        popupPanel?.show(
+            anchoredTo: statusBar.toggleScreenFrameAppKit(containing: point),
+            clickAt: point
+        )
 
         if permissions.screenRecordingGranted {
-            // On the hosted bar, items folded since the last scan still carry their old frames; rescan so
-            // they are marked offscreen and keep their cached icons instead of cropping empty bar space.
-            if statusBar.isHostedMenuBar() {
-                items = scanCurrentItems()
-            }
-            let currentHidden = orderedItems(in: .hidden)
+            // Show the panel first. A hosted rescan can take long enough that the next ••• click
+            // is still waiting on the main actor and lands on the wrong display.
             Task { @MainActor [weak self] in
-                guard let self else { return }
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, self.isPopupBarVisible else { return }
+                let currentHidden = self.orderedItems(in: .hidden)
                 let captured = await self.captureEngine.captureIcons(for: currentHidden)
+                guard self.isPopupBarVisible else { return }
                 for (k, v) in captured {
                     self.itemIcons[k] = v
                 }
@@ -645,19 +826,48 @@ public final class AppState: ObservableObject {
     }
 
     public func hidePopupBar() {
+        hoverOpenedAt = nil
         popupPanel?.hidePanel()
         isPopupBarVisible = false
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.isPopupBarVisible else { return }
+            self.popupPanel?.hidePanel()
+        }
     }
 
     public func collapseAll() {
         autoCollapseTask?.cancel()
         hidePopupBar()
         setExpansionState(hidden: false, alwaysHidden: false)
+        ensureHostedZoneAnchors()
+        Task { @MainActor [weak self] in
+            await self?.collapseManualRevealIfNeeded(force: true)
+        }
     }
 
     // MARK: - Click Forwarding from Popup Bar
 
     public func forwardPopupClick(to item: MenuBarItemSnapshot, clickType: ForwardedClickType = .leftClick) async {
+        guard !isForwardingPopupClick else { return }
+        let triggerBounds = popupPanel?.triggerScreenBoundsCG()
+            ?? popupTriggerScreenBounds
+            ?? DisplayGeometry.screenBoundsCGContainingCursor()
+            ?? statusBar.currentGeometry().screenBounds
+        isForwardingPopupClick = true
+        defer { isForwardingPopupClick = false }
+        hidePopupBar()
+
+        // A watched-icon probe can still be settling when the panel accepts a click.
+        // Reserve this gesture before yielding; never replay a posted click.
+        let deadline = ContinuousClock.now + .seconds(5)
+        while isReconciling {
+            guard !Task.isCancelled, !isPopupBarVisible, ContinuousClock.now < deadline else {
+                log(.warning, "菜单栏布局仍在变化，已取消本次点击")
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        guard !Task.isCancelled, !isPopupBarVisible else { return }
         refreshPermissions()
         guard permissions.accessibilityGranted else {
             log(.warning, "点击转发需要“辅助功能”权限，请先在设置中授权")
@@ -665,36 +875,61 @@ public final class AppState: ObservableObject {
             return
         }
 
-        hidePopupBar()
+        let originallyConcealed = item.currentSection != .shown || item.isOffscreen
+        let key = item.identity.persistenceKey
+        let watchRevealed = iconWatchSessions[key] != nil
+        guard await switchManualReveal(to: originallyConcealed && !watchRevealed ? key : nil) else {
+            log(.warning, "未能收回上一项，已取消本次点击")
+            return
+        }
+        // Reveal only the clicked item. Expanding the whole Hidden zone would paint every
+        // concealed icon on every native bar.
+        if originallyConcealed {
+            if statusBar.isHostedMenuBar(), popupReveal.key == key {
+                let positions = MenuBarAgentLayout.readPositions()
+                originalPopupOrder = MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions)
+            }
+            await moveWatchedItem(key: item.identity.persistenceKey, to: .shown, trigger: "悬浮条点击")
+        }
 
-        let needAlways = (item.currentSection == .alwaysHidden)
-        statusBar.setExpanded(hidden: true, alwaysHidden: needAlways)
-        syncExpansionPublishedState()
-        try? await Task.sleep(nanoseconds: 150_000_000)
-
-        let freshItems = scanCurrentItems()
-        self.items = freshItems
+        let freshItems = items
         // Prefer the exact window so multi-instance apps never receive a click meant for a sibling instance.
-        let target = freshItems.first(where: { $0.windowID == item.windowID })
-            ?? freshItems.first(where: { $0.identity == item.identity })
-            ?? item
-        let geometry = statusBar.currentGeometry()
-
+        guard let target = freshItems.first(where: {
+            $0.pid == item.pid && $0.identity == item.identity && $0.windowID == item.windowID
+        }) ?? freshItems.first(where: {
+            $0.pid == item.pid && $0.identity == item.identity && $0.processItemIndex == item.processItemIndex
+        }), !isPopupBarVisible, !Task.isCancelled else {
+            _ = await switchManualReveal(to: nil)
+            return
+        }
         let forwarderRef = self.clickForwarder
-        let bounds = geometry.screenBounds
+        let bounds = triggerBounds
         let ok = await Task.detached(priority: .userInitiated) {
             forwarderRef.forwardClick(to: target, clickType: clickType, screenBounds: bounds)
         }.value
 
+        if !ok {
+            menuCloseTask?.cancel()
+            menuInteraction = nil
+            _ = await switchManualReveal(to: nil)
+        }
+
+
         if ok {
+            // Start the grace period at delivery, not before potentially slow AX lookups.
+            if originallyConcealed { trackForwardedMenu(target) }
             log(.info, "已转发点击至 \(target.displayName)")
         } else {
             log(.warning, "无法转发点击至 \(target.displayName)（图标可能不在屏幕可视范围内）")
         }
+    }
 
-        if preferences.collapseAfterPopupClick {
-            scheduleAutoCollapseIfNeeded(customDelay: 5.0)
-        }
+    private func popupTriggerScreenChanged(clickAt: CGPoint? = nil) -> Bool {
+        let current = clickAt.flatMap { DisplayGeometry.screenBoundsCG(containingAppKit: $0) }
+            ?? DisplayGeometry.screenBoundsCGContainingCursor()
+        guard let current else { return false }
+        guard let locked = popupPanel?.triggerScreenBoundsCG() ?? popupTriggerScreenBounds else { return false }
+        return abs(current.minX - locked.minX) > 1 || abs(current.minY - locked.minY) > 1
     }
 
     // MARK: - Rescue & Refresh
@@ -707,19 +942,40 @@ public final class AppState: ObservableObject {
     }
 
     public func refreshWithPreviews() async {
-        guard !isReconciling else { return }
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
         isReconciling = true
         defer { isReconciling = false }
         await performPreviewRefresh()
     }
 
+    /// Hosted bars can crop folded glyphs from MenuBarAgent without expanding Hidden.
+    private func captureHostedPreviewsWithoutExpand() async {
+        refreshPermissions()
+        guard statusBar.isHostedMenuBar(), permissions.screenRecordingGranted else { return }
+        let scanned = await readItems()
+        self.items = scanned
+        let captured = await captureEngine.captureLiveIcons(for: scanned)
+        for (k, v) in captured {
+            itemIcons[k] = v
+        }
+        for item in scanned where itemIcons[item.identity.persistenceKey] == nil {
+            itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
+        }
+        syncDraftFromLive(force: false)
+    }
+
     /// Temporarily expands all zones to capture previews, then restores the previous expansion state.
     /// Callers must hold `isReconciling` so toggles cannot interleave with the restore.
     private func performPreviewRefresh() async {
+        if statusBar.isHostedMenuBar() {
+            await captureHostedPreviewsWithoutExpand()
+            return
+        }
         let prevHidden = isHiddenExpanded
         let prevAlways = isAlwaysHiddenExpanded
 
-        statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
+        // Keep the hidden spacer present so MenuBarAgent does not drop its saved zone boundary.
+        statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
         try? await Task.sleep(nanoseconds: 180_000_000)
 
         // macOS 27+: items that still do not fit are folded into the system «; open it briefly so they are
@@ -744,6 +1000,8 @@ public final class AppState: ObservableObject {
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
         syncExpansionPublishedState()
         try? await Task.sleep(nanoseconds: 120_000_000)
+        ensureHostedZoneAnchors()
+        await reapplyHostedZoneRulesAfterSpacerSettle(trigger: "预览刷新后复位")
         self.items = scanCurrentItems()
         syncDraftFromLive(force: false)
     }
@@ -757,11 +1015,17 @@ public final class AppState: ObservableObject {
     }
 
     public func refreshItemsOnly() {
-        self.items = scanCurrentItems()
-        for item in items where itemIcons[item.identity.persistenceKey] == nil {
-            itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
+        guard pendingRefresh == nil else { return }
+        pendingRefresh = Task { @MainActor in
+            defer { pendingRefresh = nil }
+            let fresh = await readItems(discover: true)
+            guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
+            items = fresh
+            for item in items where itemIcons[item.identity.persistenceKey] == nil {
+                itemIcons[item.identity.persistenceKey] = captureEngine.cachedIcon(for: item) ?? captureEngine.fallbackIcon(for: item)
+            }
+            syncDraftFromLive(force: false)
         }
-        syncDraftFromLive(force: false)
     }
 
     // MARK: - Self-Healing Reconciler Loop
@@ -772,13 +1036,14 @@ public final class AppState: ObservableObject {
         forceCapturePreviews: Bool = false,
         rescueOnly: Bool = false
     ) async {
-        guard !isReconciling else { return }
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
         isReconciling = true
         defer { isReconciling = false }
 
         refreshPermissions()
+        ensureHostedZoneAnchors()
         let initialGeometry = statusBar.currentGeometry()
-        let initialItems = scanCurrentItems()
+        let initialItems = await readItems(discover: true)
         self.items = initialItems
 
         for item in initialItems where itemIcons[item.identity.persistenceKey] == nil {
@@ -789,7 +1054,8 @@ public final class AppState: ObservableObject {
             items: initialItems,
             preferences: preferences,
             geometry: initialGeometry,
-            rescueOnly: rescueOnly
+            rescueOnly: rescueOnly,
+            revealedItemKeys: revealedWatchKeys
         )
 
         if plan.actions.isEmpty {
@@ -850,7 +1116,7 @@ public final class AppState: ObservableObject {
                 continue
             }
 
-            let bounds = geometry.screenBounds
+            let bounds = DisplayGeometry.currentScreenBoundsCG().reduce(geometry.screenBounds) { $0.union($1) }
             let outcome = await Task.detached(priority: .userInitiated) {
                 moverRef.move(item: liveItem, to: dropPoint, screenBounds: bounds)
             }.value
@@ -879,6 +1145,7 @@ public final class AppState: ObservableObject {
             statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
             syncExpansionPublishedState()
             try? await Task.sleep(nanoseconds: 180_000_000)
+            ensureHostedZoneAnchors()
         }
 
         self.items = scanCurrentItems()
@@ -893,9 +1160,96 @@ public final class AppState: ObservableObject {
         !hasPeekedOverflow && statusBar.isHostedMenuBar()
     }
 
+    /// Restores Hidden / Always Hidden spacer slots after macOS 27 drops them while the bar is expanded.
+    private func ensureHostedZoneAnchors() {
+        guard !trackingMenu else { return }
+        statusBar.ensureHiddenSpacerPresent()
+        guard statusBar.isHostedMenuBar(), let anchors = statusBar.menuBarAgentAnchors() else { return }
+        let positions = MenuBarAgentLayout.readPositions()
+        var missing = MenuBarAgentLayout.missingAnchorPositions(
+            anchors: anchors,
+            toggleKey: statusBar.menuBarAgentToggleKey(),
+            positions: positions
+        )
+        if let bundleID = Bundle.main.bundleIdentifier,
+           missing[anchors.hiddenSpacerKey] ?? positions[anchors.hiddenSpacerKey] != nil {
+            let fillKeys = statusBar.overflowFillAutosaveNames().map {
+                MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: $0)
+            }
+            let fillUpdates = MenuBarAgentLayout.positionsPinningHiddenFillers(
+                fillKeys: fillKeys,
+                anchors: anchors,
+                positions: positions.merging(missing) { _, new in new }
+            )
+            for (key, position) in fillUpdates {
+                missing[key] = position
+            }
+        }
+        guard !missing.isEmpty else { return }
+        if MenuBarAgentLayout.writePositions(missing) {
+            log(.info, "已恢复菜单栏分区隔板位置")
+        } else {
+            log(.warning, "无法恢复菜单栏分区隔板位置")
+        }
+    }
+
+    /// macOS 27 can rewrite Hidden spacer slots after a collapse. Items that were just hidden then sit
+    /// on the Shown side of the new boundary. Only those leaked items are moved back; Shown items stay put.
+    private func reapplyHostedZoneRulesAfterSpacerSettle(trigger: String) async {
+        guard statusBar.isHostedMenuBar(), !statusBar.isHiddenExpanded else { return }
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu else { return }
+        guard let anchors = statusBar.menuBarAgentAnchors() else { return }
+        for _ in 0..<2 {
+            ensureHostedZoneAnchors()
+            let fresh = await readItems()
+            guard !isForwardingPopupClick, !isReconciling, !trackingMenu, !statusBar.isHiddenExpanded else { return }
+            let positions = MenuBarAgentLayout.readPositions()
+            let leaked = hostedLeakedItems(items: fresh, positions: positions, anchors: anchors)
+            guard !leaked.isEmpty else { return }
+            items = fresh
+            isReconciling = true
+            await reconcileThroughMenuBarAgent(leaked, trigger: trigger, forceCapturePreviews: false)
+            isReconciling = false
+        }
+    }
+
+    /// Hidden or Always Hidden items whose saved position is currently on the Shown side.
+    private func hostedLeakedItems(
+        items: [MenuBarItemSnapshot],
+        positions: [String: Int],
+        anchors: MenuBarAgentLayout.ZoneAnchors
+    ) -> [ReconcileAction] {
+        var leaked: [ReconcileAction] = []
+        var seen = Set<String>()
+        for item in items where !item.isSystemImmovable {
+            guard let agentKey = item.menuBarAgentKey, let position = positions[agentKey],
+                  let liveSection = MenuBarAgentLayout.section(ofPosition: position, positions: positions, anchors: anchors) else {
+                continue
+            }
+            seen.insert(item.identity.persistenceKey)
+            let revealed = revealedWatchKeys.contains(item.identity.persistenceKey)
+            let desired = revealed ? MenuBarSection.shown : preferences.desiredSection(for: item.identity)
+            let visibleOnBar = !item.isOffscreen && item.frame.width > 1 && item.frame.height > 1
+            guard desired != .shown, liveSection == .shown || item.currentSection == .shown || visibleOnBar else { continue }
+            leaked.append(ReconcileAction(item: item, destination: desired, reason: .enforcingUserRule))
+        }
+        for item in hostedItemsMatchingSavedRules(positions: positions, anchors: anchors) where !seen.contains(item.identity.persistenceKey) {
+            guard let agentKey = item.menuBarAgentKey, let position = positions[agentKey],
+                  let liveSection = MenuBarAgentLayout.section(ofPosition: position, positions: positions, anchors: anchors) else {
+                continue
+            }
+            let revealed = revealedWatchKeys.contains(item.identity.persistenceKey)
+            let desired = revealed ? MenuBarSection.shown : preferences.desiredSection(for: item.identity)
+            guard desired != .shown, liveSection == .shown else { continue }
+            leaked.append(ReconcileAction(item: item, destination: desired, reason: .enforcingUserRule))
+        }
+        return leaked
+    }
+
     /// macOS 27+: applies the draft by rewriting MenuBarAgent's saved positions in one write, which also
     /// moves items folded into the « overflow that Cmd+drag cannot reach.
     private func applyDraftThroughMenuBarAgent() async {
+        ensureHostedZoneAnchors()
         guard let anchors = statusBar.menuBarAgentAnchors() else { return }
         isReconciling = true
         defer {
@@ -922,10 +1276,9 @@ public final class AppState: ObservableObject {
         }
         if changed > 0 {
             await restartMenuBarAgentToApplyLayout()
+            ensureHostedZoneAnchors()
         }
-        try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
-
-        items = scanCurrentItems()
+        items = await readItems()
         let misplaced = items.filter { item in
             agentKeys[item.identity.persistenceKey] != nil
                 && draftOrder[item.currentSection]?.contains(item.identity.persistenceKey) == false
@@ -945,24 +1298,47 @@ public final class AppState: ObservableObject {
     /// macOS 27+: moves misplaced items into their zones by rewriting MenuBarAgent's saved positions.
     /// Items folded into the « overflow by a crowded bar but already in the right zone are left alone.
     private func reconcileThroughMenuBarAgent(_ actions: [ReconcileAction], trigger: String, forceCapturePreviews: Bool) async {
-        let pending = actions.filter { $0.item.currentSection != $0.destination && $0.item.menuBarAgentKey != nil }
+        let pending = actions.filter { action in
+            guard let position = action.item.menuBarAgentKey,
+                  !items.contains(where: { $0.menuBarAgentKey == position && $0.pid != action.item.pid }) else {
+                return false
+            }
+            if action.item.currentSection != action.destination { return true }
+            // Saved Hidden positions can still paint on the bar while spacers settle after launch.
+            return action.destination != .shown && !action.item.isOffscreen && action.item.frame.width > 1
+        }
         if !pending.isEmpty, let anchors = statusBar.menuBarAgentAnchors() {
+            ensureHostedZoneAnchors()
             let positions = MenuBarAgentLayout.readPositions()
-            // Order against every saved key, so a move lands right next to the spacer even when the zone's
-            // other items have not been seen since launch.
-            let keys = Set(positions.keys)
             let moves = Dictionary(pending.map { ($0.item.menuBarAgentKey!, $0.destination) }, uniquingKeysWith: { first, _ in first })
+            let keys = MenuBarAgentLayout.repairKeys(
+                active: Set(items.compactMap(\.menuBarAgentKey)).union(moves.keys),
+                anchors: anchors, toggle: statusBar.menuBarAgentToggleKey(), positions: positions
+            )
 
-            if let order = MenuBarAgentLayout.order(moving: moves, in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors),
-               let changed = writeMenuBarAgentOrder(order, positions: positions) {
-                if changed > 0 {
-                    await restartMenuBarAgentToApplyLayout()
-                }
-                try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
-                items = scanCurrentItems()
+            let restoresActiveTarget = pending.count == 1 && pending[0].destination == .shown
+                && pending[0].item.id == menuInteraction?.key && pending[0].item.pid == menuInteraction?.pid
+            var planned = MenuBarAgentLayout.order(moving: moves, in: MenuBarAgentLayout.currentOrder(of: keys, positions: positions), anchors: anchors)
+            if let order = planned, pending.count == 1, pending[0].destination == .hidden,
+               pending[0].item.id == popupReveal.key, let key = pending[0].item.menuBarAgentKey {
+                planned = MenuBarAgentLayout.restoring(key, original: originalPopupOrder, moved: order, anchors: anchors)
+            }
+            if let planned, writeMenuBarAgentOrder(planned, positions: positions, restoresActiveTarget: restoresActiveTarget) != nil {
+                ensureHostedZoneAnchors()
+                let deadline = ContinuousClock.now + .seconds(2)
+                repeat {
+                    items = await readItems()
+                    let ready = pending.allSatisfy { action in
+                        items.contains { $0.pid == action.item.pid && $0.id == action.item.id &&
+                            $0.currentSection == action.destination && $0.isOffscreen == (action.destination != .shown) }
+                    }
+                    if ready || trackingMenu || Task.isCancelled || ContinuousClock.now >= deadline { break }
+                    try? await Task.sleep(for: .milliseconds(60))
+                } while true
                 for action in pending {
                     let live = items.first { $0.identity == action.item.identity }
-                    if let live, live.currentSection == action.destination {
+                    if let live, live.currentSection == action.destination,
+                       live.isOffscreen == (action.destination != .shown) {
                         reconciler.recordMoveOutcome(for: action.item.identity, outcome: .moved(newFrame: live.frame))
                         let verb = (action.reason == .rescuedRelaunchedApp) ? "自动捞回" : "已归位"
                         log(action.reason == .rescuedRelaunchedApp ? .healed : .info, "[\(trigger)] \(verb) \(action.item.displayName) → \(action.destination.displayTitle)")
@@ -1001,30 +1377,583 @@ public final class AppState: ObservableObject {
 
     /// Writes the positions that produce a right-to-left order; clock and Control Center keep theirs.
     /// - Returns: Number of rewritten positions, or nil when the write did not stick.
-    private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int]) -> Int? {
-        let fixed = Set(items.filter(\.isSystemImmovable).compactMap(\.menuBarAgentKey))
+    private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int], restoresActiveTarget: Bool = false) -> Int? {
+        guard restoresActiveTarget || !trackingMenu else { return nil }
+        var fixed = Set(items.filter(\.isSystemImmovable).compactMap(\.menuBarAgentKey))
+        if let toggle = statusBar.menuBarAgentToggleKey() {
+            fixed.insert(toggle)
+        }
+        if let anchors = statusBar.menuBarAgentAnchors() {
+            fixed.insert(anchors.hiddenSpacerKey)
+            if let alwaysHidden = anchors.alwaysHiddenSpacerKey {
+                fixed.insert(alwaysHidden)
+            }
+        }
         let updates = MenuBarAgentLayout.plannedPositions(for: order.map {
             MenuBarAgentLayout.Slot(key: $0, position: positions[$0], isFixed: fixed.contains($0))
         })
-        return MenuBarAgentLayout.writePositions(updates) ? updates.count : nil
+        guard MenuBarAgentLayout.writePositions(updates) else { return nil }
+        scanRevision &+= 1
+        return updates.count
+    }
+
+    // MARK: - Icon Change Watch
+
+    public func watchLabel(for item: MenuBarItemSnapshot) -> String {
+        guard preferences.watchedItemKeys.contains(item.id),
+              iconWatchBaselines.loadImage(for: item.id) == nil else { return item.displayName }
+        return item.displayName + " · " + t(iconWatchBaselines.loadSignal(for: item.id) == nil
+            ? .watchNeedsBaseline : .watchTitleOnly)
+    }
+
+    /// Periodically compares watched menu bar glyphs with their saved baselines and reveals mismatches.
+    private func startIconWatchLoop() {
+        iconWatchTask?.cancel()
+        iconWatchTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: Self.iconWatchInterval)
+                await self?.evaluateIconWatches()
+            }
+        }
+    }
+
+    /// Saves the current live look of every watched item as the default appearance.
+    public func recaptureWatchBaselines() async {
+        refreshPermissions()
+        guard permissions.screenRecordingGranted else {
+            log(.warning, "保存默认外观需要“屏幕录制”权限")
+            return
+        }
+        let glyphs = await captureWatchedLiveGlyphs(manualBaseline: true)
+        let slots = await Task.detached { HostedMenuBarReader.readHostedSlots() }.value
+        var saved = 0
+        for key in preferences.watchedItemKeys {
+            guard let image = glyphs[key], iconWatchBaselines.saveImage(image, for: key) else { continue }
+            dockBadgeWatch.reset(key)
+            if let signal = watchSignal(for: key, slots: slots) {
+                _ = iconWatchBaselines.saveSignal(signal, for: key)
+            }
+            iconWatchSuppressedUntilMatch.remove(key)
+            iconWatchPendingMismatch.remove(key)
+            saved += 1
+        }
+        await restoreIconWatchProbes()
+        if saved > 0 {
+            log(.info, "已保存 \(saved) 个监视图标的默认外观")
+        } else {
+            log(.warning, "未能保存监视图标的默认外观")
+        }
+    }
+
+    /// Captures watched items, reveals those that no longer match, and restores them when the session ends.
+    public func evaluateIconWatches() async {
+        guard !isEvaluatingIconWatches else { return }
+        guard IconWatchProbePolicy.shouldEvaluate(launchedAt: launchedAt) else { return }
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu, !statusBar.isHiddenExpanded,
+              !isPopupBarVisible else { return }
+        isEvaluatingIconWatches = true
+        defer { isEvaluatingIconWatches = false }
+
+        let watched = Set(preferences.watchedItemKeys)
+        var sessionsToRestore: [IconWatchRevealSession] = []
+
+        for (key, session) in iconWatchSessions where !watched.contains(key) {
+            sessionsToRestore.append(session)
+            iconWatchSessions.removeValue(forKey: key)
+            iconWatchSuppressedUntilMatch.remove(key)
+            iconWatchPendingMismatch.remove(key)
+        }
+
+        // Expiration must not depend on the ability to obtain a fresh screenshot or baseline.
+        refreshPermissions()
+        for (key, existing) in iconWatchSessions {
+            let session = refreshedWatchSession(existing)
+            if session.shouldEnd(now: Date(), currentlyMatchesBaseline: nil, mode: preferences.iconWatchShowMode) {
+                sessionsToRestore.append(session)
+                iconWatchSessions.removeValue(forKey: key)
+                iconWatchSuppressedUntilMatch.insert(key)
+            }
+        }
+        await restoreWatchSessions(sessionsToRestore)
+        guard !watched.isEmpty, permissions.accessibilityGranted, permissions.screenRecordingGranted else {
+            iconWatchPendingMismatch.removeAll()
+            return
+        }
+        sessionsToRestore.removeAll()
+        let glyphs = await captureWatchedLiveGlyphs(manualBaseline: false)
+        let owners = Dictionary(grouping: items, by: \.pid)
+        let candidates = items.filter { watched.contains($0.id) && owners[$0.pid]?.count == 1 }
+        let badges = await Task.detached(priority: .utility) {
+            HostedMenuBarReader.dockBadges(for: Set(candidates.map(\.pid)))
+        }.value
+        let slots = await Task.detached(priority: .utility) { HostedMenuBarReader.readHostedSlots() }.value
+        guard !isForwardingPopupClick, !isReconciling, !trackingMenu, !isPopupBarVisible,
+              watched == Set(preferences.watchedItemKeys) else {
+            await restoreIconWatchProbes()
+            return
+        }
+        let now = Date()
+        let liveByKey = Dictionary(items.map { ($0.identity.persistenceKey, $0) }, uniquingKeysWith: { first, _ in first })
+
+        for key in watched {
+            guard pendingWatchRestores[key] == nil else { continue }
+            let liveSignal = watchSignal(for: key, slots: slots)
+            let badge = dockBadgeWatch.matches(key: key, label: liveByKey[key].flatMap { badges[$0.pid] })
+            if iconWatchBaselines.loadImage(for: key) == nil, iconWatchBaselines.loadSignal(for: key) == nil,
+               iconWatchSessions[key] == nil, !iconWatchSuppressedUntilMatch.contains(key), badge != false {
+                if let image = glyphs[key] {
+                    _ = iconWatchBaselines.saveImage(image, for: key)
+                }
+                if let liveSignal {
+                    _ = iconWatchBaselines.saveSignal(liveSignal, for: key)
+                }
+                iconWatchPendingMismatch.remove(key)
+                continue
+            }
+            let baseline = iconWatchBaselines.loadImage(for: key)
+            let nativeMatch = IconWatchObservation.matchesBaseline(
+                liveImage: glyphs[key],
+                baselineImage: baseline,
+                liveSignal: liveSignal,
+                baselineSignal: iconWatchBaselines.loadSignal(for: key)
+            )
+            let matches = badge == false ? false : nativeMatch ?? badge
+            guard let matches else {
+                // Missing pixels and AX data are not evidence of a change.
+                iconWatchPendingMismatch.remove(key)
+                continue
+            }
+            if matches {
+                iconWatchPendingMismatch.remove(key)
+                iconWatchSuppressedUntilMatch.remove(key)
+                if iconWatchBaselines.loadSignal(for: key) == nil,
+                   let signal = watchSignal(for: key, slots: slots) {
+                    _ = iconWatchBaselines.saveSignal(signal, for: key)
+                }
+            }
+
+            if let existing = iconWatchSessions[key] {
+                let session = refreshedWatchSession(existing)
+                iconWatchSessions[key] = session
+                if session.shouldEnd(now: now, currentlyMatchesBaseline: matches, mode: preferences.iconWatchShowMode) {
+                    sessionsToRestore.append(session)
+                    iconWatchSessions.removeValue(forKey: key)
+                    if IconWatchRevealGate.shouldSuppressUntilMatch(
+                        mode: preferences.iconWatchShowMode,
+                        currentlyMatchesBaseline: matches
+                    ) {
+                        iconWatchSuppressedUntilMatch.insert(key)
+                    }
+                    log(.info, "图标变化提醒结束：\(liveByKey[key]?.displayName ?? key)")
+                } else if liveByKey[key]?.currentSection != .shown || liveByKey[key]?.isOffscreen == true {
+                    await moveWatchedItem(key: key, to: .shown, trigger: "图标变化提醒")
+                }
+                continue
+            }
+
+            guard IconWatchRevealGate.shouldStartReveal(
+                currentlyMatchesBaseline: matches,
+                suppressedUntilMatch: iconWatchSuppressedUntilMatch.contains(key),
+                mode: preferences.iconWatchShowMode
+            ), let item = liveByKey[key], !item.isSystemImmovable else {
+                continue
+            }
+            if !IconWatchProbePolicy.shouldRevealMismatch(
+                previousMismatch: iconWatchPendingMismatch.contains(key),
+                currentlyMatchesBaseline: matches
+            ) {
+                iconWatchPendingMismatch.insert(key)
+                continue
+            }
+            iconWatchPendingMismatch.remove(key)
+            let expiresAt: Date? = preferences.iconWatchShowMode == .timed
+                ? now.addingTimeInterval(preferences.iconWatchDurationSeconds)
+                : nil
+            iconWatchSessions[key] = IconWatchRevealSession(
+                itemKey: key,
+                previousSection: iconWatchProbeRestore[key] ?? preferences.explicitRule(for: item.identity) ?? item.currentSection,
+                previousRule: preferences.explicitRule(for: item.identity),
+                startedAt: now,
+                expiresAt: expiresAt
+            )
+            log(.healed, "图标已变化，暂时回到主菜单栏：\(item.displayName)")
+            await moveWatchedItem(key: key, to: .shown, trigger: "图标变化提醒")
+        }
+
+        await restoreWatchSessions(sessionsToRestore)
+        await restoreIconWatchProbes()
+    }
+
+    /// Rebuilds a live session after the owner changes show mode or duration.
+    private func refreshedWatchSession(_ session: IconWatchRevealSession) -> IconWatchRevealSession {
+        let expiresAt: Date? = preferences.iconWatchShowMode == .timed
+            ? session.startedAt.addingTimeInterval(preferences.iconWatchDurationSeconds)
+            : nil
+        return IconWatchRevealSession(
+            itemKey: session.itemKey,
+            previousSection: session.previousSection,
+            previousRule: session.previousRule,
+            startedAt: session.startedAt,
+            expiresAt: expiresAt
+        )
+    }
+
+    /// Puts revealed items back in their previous zone unless the owner changed that item's saved rule.
+    private func restoreWatchSessions(_ sessions: [IconWatchRevealSession]) async {
+        for session in sessions { pendingWatchRestores[session.itemKey] = session }
+        guard !pendingWatchRestores.isEmpty, permissions.accessibilityGranted else { return }
+        self.items = await readItems()
+        for (key, session) in pendingWatchRestores {
+            guard !trackingMenu, !isForwardingPopupClick, !isReconciling else { return }
+            guard let item = items.first(where: { $0.id == key }) else { continue }
+            if key == popupReveal.key || !session.shouldRestorePreviousZone(currentRule: preferences.explicitRule(for: item.identity)) {
+                pendingWatchRestores.removeValue(forKey: key)
+                continue
+            }
+            var destination = session.previousSection
+            if destination == .alwaysHidden && !preferences.alwaysHiddenEnabled {
+                destination = .hidden
+            }
+            await moveWatchedItem(key: session.itemKey, to: destination, trigger: "图标变化提醒结束")
+            if items.contains(where: { $0.id == key && $0.currentSection == destination }) {
+                pendingWatchRestores.removeValue(forKey: key)
+            }
+        }
+    }
+
+    /// Hosted button title for one watched item, looked up by pid so lookalike icons stay distinct.
+    private func watchSignal(for key: String, slots: [HostedMenuBarReader.HostedSlot]) -> String? {
+        guard let item = items.first(where: { $0.identity.persistenceKey == key }) else { return nil }
+        return HostedMenuBarReader.signal(forPID: item.pid, itemIndex: item.processItemIndex, slots: slots)
+    }
+
+    /// Live menu bar glyphs for watched items. Only use slots the system still renders.
+    private func captureWatchedLiveGlyphs(manualBaseline: Bool) async -> [String: CGImage] {
+        let watched = Set(preferences.watchedItemKeys)
+        guard !watched.isEmpty else { return [:] }
+
+        let fresh = await readItems()
+        guard !isReconciling, !isForwardingPopupClick, !trackingMenu, !isPopupBarVisible else { return [:] }
+        self.items = fresh
+        var glyphs = await captureLiveGlyphs(for: items.filter { watched.contains($0.identity.persistenceKey) })
+        await revealUnsampleableWatchedItems(glyphs: glyphs, manualBaseline: manualBaseline)
+        if !iconWatchProbeRestore.isEmpty {
+            let probed = items.filter { iconWatchProbeRestore[$0.identity.persistenceKey] != nil }
+            let probedGlyphs = await captureLiveGlyphs(for: probed)
+            for (key, image) in probedGlyphs {
+                glyphs[key] = image
+            }
+        }
+        return glyphs
+    }
+
+    /// Captures live menu bar glyphs and keeps only real hosted or window captures.
+    private func captureLiveGlyphs(for items: [MenuBarItemSnapshot]) async -> [String: CGImage] {
+        guard !items.isEmpty else { return [:] }
+        let captured = await captureEngine.captureLiveIcons(for: items)
+        var glyphs: [String: CGImage] = [:]
+        for (key, icon) in captured where icon.isLiveMenuBarCapture {
+            if let image = icon.image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+                glyphs[key] = image
+                itemIcons[key] = icon
+            }
+        }
+        return glyphs
+    }
+
+    /// Shows watched items that are folded away and still have no live crop, without expanding Hidden.
+    private func revealUnsampleableWatchedItems(glyphs: [String: CGImage], manualBaseline: Bool) async {
+        guard permissions.accessibilityGranted, !trackingMenu, !isForwardingPopupClick, !isPopupBarVisible, !isReconciling else { return }
+        let watched = Set(preferences.watchedItemKeys)
+        var keys: [String] = []
+        for item in items where watched.contains(item.identity.persistenceKey) {
+            let key = item.identity.persistenceKey
+            guard iconWatchSessions[key] == nil, popupReveal.key != key else { continue }
+            guard IconWatchHiddenSamplePolicy.needsTemporaryReveal(
+                isOffscreen: item.isOffscreen,
+                section: item.currentSection,
+                hasLiveGlyph: glyphs[key] != nil,
+                manualBaseline: manualBaseline
+            ) else { continue }
+            var destination = preferences.explicitRule(for: item.identity) ?? item.currentSection
+            if destination == .alwaysHidden && !preferences.alwaysHiddenEnabled {
+                destination = .hidden
+            }
+            guard destination != .shown else { continue }
+            iconWatchProbeRestore[key] = destination
+            keys.append(key)
+        }
+        guard !keys.isEmpty else { return }
+        await moveWatchedItems(keys, to: .shown, trigger: "图标监视采样")
+    }
+
+    /// Puts probe-revealed items back unless a watch session or popup click still needs them shown.
+    private func restoreIconWatchProbes() async {
+        let pending = iconWatchProbeRestore
+        guard !pending.isEmpty else { return }
+        var remaining: [String: MenuBarSection] = [:]
+        for (key, destination) in pending {
+            if iconWatchSessions[key] != nil || popupReveal.key == key {
+                continue
+            }
+            remaining[key] = destination
+        }
+        iconWatchProbeRestore.removeAll()
+        guard !remaining.isEmpty, !trackingMenu, !isForwardingPopupClick else {
+            for (key, destination) in remaining {
+                iconWatchProbeRestore[key] = destination
+            }
+            return
+        }
+        let grouped = Dictionary(grouping: remaining.keys, by: { remaining[$0]! })
+        for (destination, keys) in grouped {
+            await moveWatchedItems(Array(keys), to: destination, trigger: "图标监视采样结束")
+        }
+    }
+
+    private func collapseManualRevealIfNeeded(force: Bool = false) async {
+        guard popupReveal.key != nil else { return }
+        if force { forceManualRestore = true }
+        guard forceManualRestore || preferences.collapseAfterPopupClick,
+              !trackingMenu, !isForwardingPopupClick, !isReconciling else { return }
+        isForwardingPopupClick = true
+        defer { isForwardingPopupClick = false }
+        _ = await switchManualReveal(to: nil)
+    }
+
+    /// Keep the old target protected until its restore has been verified.
+    private func switchManualReveal(to next: String?) async -> Bool {
+        var candidate = popupReveal
+        let generation = menuInteraction?.generation
+        if let key = candidate.replace(with: next, watches: Set(iconWatchSessions.keys)) {
+            items = await readItems()
+            let ownerExited = menuInteraction.map { NSRunningApplication(processIdentifier: $0.pid) == nil } ?? false
+            if !ownerExited {
+                guard let item = items.first(where: { $0.id == key }),
+                      menuInteraction?.pid == nil || item.pid == menuInteraction?.pid,
+                      !trackingMenu else { return false }
+                var destination = preferences.explicitRule(for: item.identity) ?? .hidden
+                if destination == .alwaysHidden && !preferences.alwaysHiddenEnabled { destination = .hidden }
+                if destination != .shown {
+                    refreshMenuReplicas()
+                    // AXMenu children can persist after dismissal. Only live windows prove visibility.
+                    guard generation == menuInteraction?.generation, !trackingMenu else { return false }
+                    await moveWatchedItem(key: key, to: destination, trigger: "悬浮条点击后收回")
+                    let live = items.first { $0.id == key }
+                    let ownerRunning = menuInteraction.map { NSRunningApplication(processIdentifier: $0.pid) != nil } ?? false
+                    if let current = menuInteraction, current.key == key, ownerRunning,
+                       current.needsRevealAfterRestore(started: generation, observedPID: live?.pid, section: live?.currentSection),
+                       statusBar.isHostedMenuBar() {
+                        // The position write preceded the second click. Undo only that target's move.
+                        // A missing post-write sample still counts: the icon must not stay hidden.
+                        await moveWatchedItem(key: key, to: .shown, trigger: "菜单交互续期")
+                        return false
+                    }
+                    guard generation == menuInteraction?.generation, !trackingMenu else { return false }
+                    if let current = menuInteraction {
+                        guard current.confirmsRestore(started: generation,
+                            ownerRunning: NSRunningApplication(processIdentifier: current.pid) != nil,
+                            observedPID: live?.pid, section: live?.currentSection, destination: destination)
+                        else { return false }
+                    } else if live?.currentSection != destination { return false }
+                }
+            }
+        }
+        guard generation == menuInteraction?.generation else { return false }
+        if next != popupReveal.key {
+            originalPopupOrder = []
+            menuInteraction = nil
+            menuCloseTask?.cancel()
+            forceManualRestore = false
+        }
+        popupReveal = candidate
+        return true
+    }
+
+    /// Moves one watched item into `destination` using the same hosted or drag path as layout apply.
+    private func moveWatchedItem(key: String, to destination: MenuBarSection, trigger: String) async {
+        await moveWatchedItems([key], to: destination, trigger: trigger)
+    }
+
+    /// Moves watched items that share a destination. Hosted bars rewrite MenuBarAgent once for the batch.
+    private func moveWatchedItems(_ keys: [String], to destination: MenuBarSection, trigger: String) async {
+        guard permissions.accessibilityGranted, !keys.isEmpty else { return }
+        if !statusBar.isHostedMenuBar() { self.items = scanCurrentItems() }
+        let moving = keys.compactMap { key -> MenuBarItemSnapshot? in
+            guard let item = items.first(where: { $0.identity.persistenceKey == key }), !item.isSystemImmovable else {
+                return nil
+            }
+            if item.currentSection == destination && !(destination == .shown && item.isOffscreen) {
+                return nil
+            }
+            return item
+        }
+        guard !moving.isEmpty else { return }
+
+        let alreadyReconciling = isReconciling
+        if !alreadyReconciling {
+            isReconciling = true
+        }
+        defer {
+            if !alreadyReconciling {
+                isReconciling = false
+            }
+        }
+
+        if statusBar.isHostedMenuBar() {
+            await reconcileThroughMenuBarAgent(
+                moving.map { ReconcileAction(item: $0, destination: destination, reason: .enforcingUserRule) },
+                trigger: trigger,
+                forceCapturePreviews: false
+            )
+            return
+        }
+
+        for item in moving {
+            await dragWatchedItem(item, to: destination, trigger: trigger)
+        }
+    }
+
+    /// Legacy drag path for one watched item on macOS 14–26.
+    private func dragWatchedItem(_ item: MenuBarItemSnapshot, to destination: MenuBarSection, trigger: String) async {
+
+        let prevHidden = isHiddenExpanded
+        let prevAlways = isAlwaysHiddenExpanded
+        statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: 240_000_000)
+
+        let geometry = statusBar.currentGeometry()
+        guard SectionClassifier.isGeometryConsistent(geometry),
+              let dropPoint = SectionClassifier.dropPoint(for: destination, geometry: geometry) else {
+            statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+            syncExpansionPublishedState()
+            return
+        }
+
+        let liveItems = scanCurrentItems()
+        guard let liveItem = liveItems.first(where: { $0.identity.persistenceKey == item.identity.persistenceKey }) else {
+            statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+            syncExpansionPublishedState()
+            return
+        }
+
+        let moverRef = self.mover
+        let bounds = DisplayGeometry.currentScreenBoundsCG().reduce(geometry.screenBounds) { $0.union($1) }
+        let outcome = await Task.detached(priority: .userInitiated) {
+            moverRef.move(item: liveItem, to: dropPoint, screenBounds: bounds)
+        }.value
+        reconciler.recordMoveOutcome(for: liveItem.identity, outcome: outcome)
+        if case .moved = outcome {
+            log(.info, "[\(trigger)] \(liveItem.displayName) → \(destination.displayTitle)")
+        } else {
+            log(.warning, "[\(trigger)] 移动 \(liveItem.displayName) 未完全生效：\(outcome)")
+        }
+
+        statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: 180_000_000)
+        ensureHostedZoneAnchors()
+        await reapplyHostedZoneRulesAfterSpacerSettle(trigger: trigger)
+        self.items = scanCurrentItems()
     }
 
     // MARK: - Helpers
 
-    private func scanCurrentItems() -> [MenuBarItemSnapshot] {
+    /// Builds snapshots for saved rules whose items are folded away and missing from the latest scan.
+    private func hostedItemsMatchingSavedRules(
+        positions: [String: Int],
+        anchors: MenuBarAgentLayout.ZoneAnchors
+    ) -> [MenuBarItemSnapshot] {
+        var result: [MenuBarItemSnapshot] = []
+        let running = NSWorkspace.shared.runningApplications
+        for persistenceKey in preferences.itemRules.keys {
+            let parts = persistenceKey.split(separator: "#", maxSplits: 1).map(String.init)
+            guard parts.count == 2 else { continue }
+            let ownerKey = parts[0]
+            let suffix = parts[1]
+            guard !suffix.hasPrefix("instance:") else { continue }
+            let itemIndex = Int(suffix) ?? 0
+            let hintTitle = Int(suffix) == nil ? suffix : nil
+            let owners = running.filter { $0.bundleIdentifier == ownerKey || $0.localizedName == ownerKey }
+            guard owners.count == 1, let app = owners.first else { continue }
+            let aliases = MenuBarAgentLayout.identityAliases(
+                bundleID: app.bundleIdentifier,
+                ownerName: app.localizedName ?? ownerKey
+            )
+            let keys = MenuBarAgentLayout.statusKeys(matching: aliases, in: positions)
+            guard let agentKey = MenuBarAgentLayout.agentKey(
+                forRule: preferences.itemRules[persistenceKey],
+                itemIndex: itemIndex, keys: keys, positions: positions, anchors: anchors
+            ) else { continue }
+            guard let position = positions[agentKey],
+                  let section = MenuBarAgentLayout.section(ofPosition: position, positions: positions, anchors: anchors) else {
+                continue
+            }
+            let identity = MenuBarItemIdentity(ownerKey: ownerKey, itemIndex: itemIndex, hintTitle: hintTitle)
+            result.append(MenuBarItemSnapshot(
+                windowID: HostedMenuBarReader.syntheticWindowID(pid: app.processIdentifier, persistenceKey: persistenceKey),
+                pid: app.processIdentifier,
+                bundleIdentifier: app.bundleIdentifier,
+                ownerName: app.localizedName ?? ownerKey,
+                windowTitle: "",
+                identity: identity,
+                frame: .zero,
+                isOffscreen: true,
+                isSystemImmovable: false,
+                currentSection: section,
+                customDisplayName: app.localizedName,
+                menuBarAgentKey: agentKey
+            ))
+        }
+        return result
+    }
+
+    /// Full discovery on launch/reconcile. For a position change only query known owners.
+    /// AX reads may block for the entire per-app timeout, so never run them on the event tap.
+    private func readItems(discover: Bool = false) async -> [MenuBarItemSnapshot] {
+        guard statusBar.isHostedMenuBar() else { return scanCurrentItems() }
+        let revision = scanRevision
+        let screens = DisplayGeometry.currentScreenBoundsCG()
+        let owners = discover || items.isEmpty ? nil : Set(items.map(\.pid))
+        let entries = await Task.detached(priority: .userInitiated) {
+            HostedMenuBarReader.readVisibleEntries(excluding: ProcessInfo.processInfo.processIdentifier,
+                                                   owners: owners, screens: screens)
+        }.value
+        guard revision == scanRevision, screens == DisplayGeometry.currentScreenBoundsCG() else { return items }
+        return scanCurrentItems(entries: entries)
+    }
+
+    private func scanCurrentItems(entries: [HostedMenuBarReader.Entry]? = nil) -> [MenuBarItemSnapshot] {
         let geometry = statusBar.currentGeometry()
-        return scanner.scan(
+        let scanned = scanner.scan(
             geometry: geometry,
             language: preferences.language,
             ownWindowIDs: statusBar.ownWindowIDs(),
             hostedMenuBar: statusBar.isHostedMenuBar(),
-            hostedAnchors: statusBar.menuBarAgentAnchors()
+            hostedAnchors: statusBar.menuBarAgentAnchors(),
+            hostedEntries: entries
         )
+        guard statusBar.isHostedMenuBar(), let anchors = statusBar.menuBarAgentAnchors() else { return scanned }
+        let known = Set(scanned.map(\.id))
+        let knownPositions = Set(scanned.compactMap(\.menuBarAgentKey))
+        let folded = hostedItemsMatchingSavedRules(positions: MenuBarAgentLayout.readPositions(), anchors: anchors)
+            .filter { item in
+                item.currentSection != .shown && !known.contains(item.id)
+                    && item.menuBarAgentKey.map { !knownPositions.contains($0) } == true
+            }
+        return MenuBarItemSnapshot.distinguishingOwners(scanned + folded)
     }
 
     private func setExpansionState(hidden: Bool, alwaysHidden: Bool) {
         statusBar.setExpanded(hidden: hidden, alwaysHidden: alwaysHidden)
         syncExpansionPublishedState()
+        if !hidden {
+            ensureHostedZoneAnchors()
+            Task { @MainActor [weak self] in
+                await self?.reapplyHostedZoneRulesAfterSpacerSettle(trigger: "收起后复位")
+            }
+        }
     }
 
     private func syncExpansionPublishedState() {
@@ -1041,7 +1970,7 @@ public final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             while !Task.isCancelled {
                 guard let self, (self.isHiddenExpanded || self.isAlwaysHiddenExpanded) else { return }
-                if Self.isCursorNearMenuBar() {
+                if self.trackingMenu || Self.isCursorNearMenuBar() {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     continue
                 }
@@ -1064,6 +1993,7 @@ public final class AppState: ObservableObject {
     }
 
     private func sweepStrayTooltips() {
+        guard !isForwardingPopupClick, !trackingMenu else { return }
         guard statusBar.isHostedMenuBar() else {
             return
         }
@@ -1076,14 +2006,14 @@ public final class AppState: ObservableObject {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Cheap pass first: only read the owners' icons through Accessibility when a tooltip could be stray.
         let cursor = CursorGuard.currentCursorLocation()
-        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost, cursor: cursor)
+        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost, cursor: cursor, screens: DisplayGeometry.currentScreenBoundsCG())
             .filter { !dismissedStrayTooltips.contains($0.windowNumber) }
         guard !candidates.isEmpty else {
             return
         }
         let visible = Dictionary(grouping: HostedMenuBarReader.readVisibleEntries(of: Set(candidates.map(\.pid))), by: \.pid)
             .mapValues { $0.map(\.frame) }
-        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor) {
+        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor, screens: DisplayGeometry.currentScreenBoundsCG()) {
             StrayTooltipSweeper.dismiss(pid: stray.pid)
             dismissedStrayTooltips.insert(stray.windowNumber)
             let name = NSRunningApplication(processIdentifier: stray.pid)?.localizedName ?? "\(stray.pid)"
@@ -1149,7 +2079,13 @@ public final class AppState: ObservableObject {
         menu.addItem(.separator())
         menu.addItem(quitItem)
 
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        if statusBar.isHostedMenuBar() {
+            let cursor = NSEvent.mouseLocation
+            let anchor = statusBar.toggleScreenFrameAppKit(containing: cursor)
+            menu.popUp(positioning: nil, at: CGPoint(x: cursor.x, y: (anchor?.minY ?? cursor.y) - 2), in: nil)
+        } else {
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        }
     }
 }
 
