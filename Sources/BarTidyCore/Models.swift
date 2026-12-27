@@ -200,10 +200,15 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var language: AppLanguage = .system
     /// Maps MenuBarItemIdentity.persistenceKey -> desired MenuBarSection.
     public var itemRules: [String: MenuBarSection] = [:]
-    /// Desired left-to-right order of persistenceKeys within each section.
+    /// Left-to-right order of persistenceKeys within each section when the layout was last applied. On macOS 27+
+    /// it also holds `NewItemPlacement.markerKey`, whose neighbors decide where new apps' icons go.
     public var sectionOrder: [String: [String]] = [:]
     /// Default destination for newly discovered apps not yet in itemRules.
     public var defaultSectionForNewItems: MenuBarSection = .shown
+    /// macOS 27+: MenuBarAgent keys seen so far; icons with other keys are new. Nil until first recorded.
+    public var knownMenuBarAgentKeys: [String]?
+    /// macOS 27+: apps already checked for a folded, unregistered icon, so each one is checked only once.
+    public var appsCheckedForNewItems: [String] = []
     /// Reveal style when expanding hidden items (inline is instant & rock-solid by default).
     public var expandMode: ExpandPresentationMode = .inline
     /// Draw items with captured menu bar glyphs (default) or always with their app icons.
@@ -230,6 +235,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.itemRules = try c.decodeIfPresent([String: MenuBarSection].self, forKey: .itemRules) ?? [:]
         self.sectionOrder = try c.decodeIfPresent([String: [String]].self, forKey: .sectionOrder) ?? [:]
         self.defaultSectionForNewItems = try c.decodeIfPresent(MenuBarSection.self, forKey: .defaultSectionForNewItems) ?? .shown
+        self.knownMenuBarAgentKeys = try c.decodeIfPresent([String].self, forKey: .knownMenuBarAgentKeys)
+        self.appsCheckedForNewItems = try c.decodeIfPresent([String].self, forKey: .appsCheckedForNewItems) ?? []
         self.expandMode = try c.decodeIfPresent(ExpandPresentationMode.self, forKey: .expandMode) ?? .inline
         self.iconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .iconStyle) ?? .captured
         self.alwaysHiddenEnabled = try c.decodeIfPresent(Bool.self, forKey: .alwaysHiddenEnabled) ?? true
@@ -238,6 +245,11 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.autoHealOnAppLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoHealOnAppLaunch) ?? true
         self.collapseAfterPopupClick = try c.decodeIfPresent(Bool.self, forKey: .collapseAfterPopupClick) ?? true
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
+    }
+
+    /// Section new apps' icons go to, taking a disabled Always Hidden zone into account.
+    public var newItemsSection: MenuBarSection {
+        defaultSectionForNewItems == .alwaysHidden && !alwaysHiddenEnabled ? .hidden : defaultSectionForNewItems
     }
 
     public func desiredSection(for identity: MenuBarItemIdentity) -> MenuBarSection {

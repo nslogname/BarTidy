@@ -318,6 +318,44 @@ do {
     }
 }
 
+// macOS 27+: placement of new apps' icons
+do {
+    let marker = NewItemPlacement.markerKey
+    let fresh = "status:new::Item-0"
+    let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "hidden", alwaysHiddenSpacerKey: "always")
+    let positions = ["module:Clock": 0, "status:a::Item-0": 100, "status:b::Item-0": 200, "hidden": 300, "status:h::Item-0": 400, "always": 500]
+    let agentKeys = ["a#0": "status:a::Item-0", "b#0": "status:b::Item-0", "h#0": "status:h::Item-0", "new#0": fresh]
+    func place(_ keys: [String], at position: Int, layout: [String], section: MenuBarSection) -> [String]? {
+        NewItemPlacement.order(
+            placing: keys,
+            layout: layout,
+            section: section,
+            agentKeys: agentKeys,
+            positions: positions.merging(keys.map { ($0, position) }) { $1 },
+            anchors: anchors
+        )
+    }
+    func item(_ key: String, x: CGFloat, section: MenuBarSection) -> MenuBarItemSnapshot {
+        MenuBarItemSnapshot(
+            windowID: 1, pid: 1, bundleIdentifier: key, ownerName: key, windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: key), frame: CGRect(x: x, y: 0, width: 20, height: 24),
+            isOffscreen: false, isSystemImmovable: false, currentSection: section, menuBarAgentKey: "status:\(key)::Item-0"
+        )
+    }
+    check(NewItemPlacement.insertingMarker(into: ["x#0", "a#0", "b#0"], saved: ["a#0", marker, "b#0"], section: .hidden) == ["x#0", "a#0", marker, "b#0"], "NewItemPlacement: marker keeps its saved right neighbor")
+    check(NewItemPlacement.insertingMarker(into: ["a#0", "x#0"], saved: ["a#0", marker, "gone#0"], section: .hidden) == ["a#0", marker, "x#0"], "NewItemPlacement: marker falls back to its left neighbor")
+    check([NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .shown), NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .hidden)] == [[marker, "a#0"], ["a#0", marker]], "NewItemPlacement: marker without saved neighbors sits next to the spacer")
+    check(NewItemPlacement.newKeys(positions: positions.merging([fresh: 50, "status:quit::Item-0": 60, "module:New": 70]) { $1 }, known: Set(positions.keys), runningBundleIDs: ["new", "a", "b"]) == [fresh], "NewItemPlacement: only unseen icons of running apps are new")
+    check(place([fresh], at: 50, layout: ["b#0", marker, "a#0"], section: .shown) == ["module:Clock", "status:a::Item-0", fresh, "status:b::Item-0", "hidden", "status:h::Item-0", "always"], "NewItemPlacement: a new app lands between the marker's neighbors")
+    check(place([fresh], at: 50, layout: ["h#0", marker], section: .hidden) == ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", fresh, "status:h::Item-0", "always"], "NewItemPlacement: a new app reaches the Hidden zone")
+    check(place([fresh], at: 50, layout: [marker], section: .alwaysHidden) == ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", "status:h::Item-0", "always", fresh], "NewItemPlacement: an empty section uses the edge next to the spacer")
+    check(place(["status:h::Item-1"], at: 50, layout: ["b#0", marker, "a#0"], section: .shown) == ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", "status:h::Item-0", "status:h::Item-1", "always"], "NewItemPlacement: a second icon joins its app's section")
+    check(NewItemPlacement.undoingDrift(in: ["status:a::Item-0": 124, "status:b::Item-0": 324, "hidden": 300, fresh: 90], previous: positions) == ["status:a::Item-0": 100, "status:b::Item-0": 200, "hidden": 300, fresh: 90], "NewItemPlacement: registering an icon cannot push Shown icons past the spacer")
+    check(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("b", x: 800, section: .shown)], positions: positions, isCollapsed: true) == true, "NewItemPlacement: icons in saved order count as applied")
+    check(NewItemPlacement.isApplied(items: [item("a", x: 800, section: .shown), item("b", x: 900, section: .shown)], positions: positions, isCollapsed: true) == false, "NewItemPlacement: icons out of saved order need a restart")
+    check(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("h", x: 700, section: .hidden)], positions: positions, isCollapsed: true) == false, "NewItemPlacement: a Hidden icon still visible while collapsed needs a restart")
+}
+
 // 11. UpdateChecker SemVer & GitHub Releases JSON parsing tests
 do {
     check(SemVer("v0.1.1")! > SemVer("0.1.0")!, "SemVer detects patch bump (v0.1.1 > 0.1.0)")

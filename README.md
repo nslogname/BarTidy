@@ -207,7 +207,8 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 - **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
 - **System item spacing is fixed.** Wi-Fi, Clock, Battery and Control Center keep their spacing on macOS 27. Neither BarTidy nor the global spacing keys change it, and no public API controls it.
 - **Blank previews.** An icon folded since the last scan may show its app icon, or a blank, until it has been shown once.
-- **Default zone for new apps: Hidden has no effect** (all macOS versions). New icons stay where macOS puts them. Choosing where new icons land is planned for 2.0.
+- **New apps open the Hidden zone once.** macOS does not register a new icon while the zone is collapsed, so BarTidy opens it for about 1.5 seconds the first time it sees an app, even one without a menu bar icon. The icon then moves to the **New Apps Default** marker, which you can drag anywhere in the Layout Manager.
+- **Default zone for new apps works on macOS 27 only.** On macOS 14-26, new icons stay where macOS puts them.
 
 ### Temporary workarounds
 

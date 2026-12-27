@@ -2,6 +2,15 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Choose where new icons go (macOS 27)**: The "New Apps Default" label in the Layout Manager is now a marker you can drag into any zone, between any two icons. An app BarTidy has not seen before gets its icon moved there once; later manual moves are kept. A further icon of a known app joins that app's other icons. MenuBarAgent is restarted only if the move did not take effect.
+
+### Fixed
+- **Default zone for new apps had no effect on macOS 27**: Choosing Hidden did nothing, and icons of `LSUIElement` apps were never noticed because macOS posts no launch notification for them. Always Hidden can now be chosen too.
+- **New icons pushed Shown icons into the Hidden zone (macOS 27)**: MenuBarAgent raises the positions of neighboring icons when it registers a new one. BarTidy now puts them back.
+
 ## [1.0.0] - 2026-12-27
 
 Starts the 1.x line for macOS 14 and later. A later 2.x line will require macOS 27; 1.x then continues for macOS 14-26 with fixes for serious bugs only.

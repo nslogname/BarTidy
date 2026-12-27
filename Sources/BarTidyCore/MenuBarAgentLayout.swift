@@ -104,6 +104,15 @@ public enum MenuBarAgentLayout {
         statusPrefix + bundleID + keySeparator + autosaveName
     }
 
+    /// Bundle ID inside a third-party status item's key.
+    /// - Returns: The bundle ID, or nil for `module:` keys.
+    public static func bundleID(ofStatusKey key: String) -> String? {
+        guard key.hasPrefix(statusPrefix), let separator = key.range(of: keySeparator) else {
+            return nil
+        }
+        return String(key[key.index(key.startIndex, offsetBy: statusPrefix.count)..<separator.lowerBound])
+    }
+
     /// Plist key of a MenuBarAgent system extra.
     /// - Parameter identifier: The item's `AXIdentifier`.
     /// - Returns: Its `module:` key, or nil when unknown.

@@ -17,6 +17,9 @@ public final class AppState: ObservableObject {
                 onLanguageChanged?(preferences.language)
                 refreshItemsOnly()
             }
+            if oldValue.newItemsSection != preferences.newItemsSection {
+                syncDraftFromLive(force: false)
+            }
         }
     }
 
@@ -93,6 +96,21 @@ public final class AppState: ObservableObject {
 
     /// Minimum time between two MenuBarAgent restarts, so a burst of reconciles cannot make the bar flicker.
     private static let menuBarAgentRestartCooldown: TimeInterval = 8
+
+    /// Saved positions before any icon that is new now was registered; see `NewItemPlacement.undoingDrift`.
+    private var positionsBeforeNewItems: [String: Int]?
+
+    /// Time an app gets after launch to create its status item.
+    private static let newItemCreationDelay: TimeInterval = 3
+
+    /// How long the Hidden zone opens so MenuBarAgent registers a new icon, then the time it needs afterwards.
+    private static let newItemRevealDelay: UInt64 = 1_500_000_000
+
+    private static let newItemRegistrationDelay: UInt64 = 2_000_000_000
+
+    /// Time MenuBarAgent needs to move icons after a position rewrite when no restart is required.
+    private static let liveMoveDelay: UInt64 = 1_200_000_000
+
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
@@ -167,8 +185,9 @@ public final class AppState: ObservableObject {
 
         watchdog.onPeriodicTick = { [weak self] in
             Task { @MainActor [weak self] in
-                // Passive tick only — never touches spacers or cursor.
+                // Never touches the cursor; spacers only once per app never seen before.
                 self?.refreshPermissions()
+                await self?.placeNewItemsIfNeeded()
             }
         }
 
@@ -351,9 +370,35 @@ public final class AppState: ObservableObject {
         }
     }
 
+    /// One tile of a Layout Manager strip.
+    public enum DraftEntry: Identifiable {
+        case item(MenuBarItemSnapshot)
+        /// macOS 27+: where icons of new apps go.
+        case newItemsMarker
+
+        public var id: String {
+            switch self {
+            case .item(let item): return item.id
+            case .newItemsMarker: return NewItemPlacement.markerKey
+            }
+        }
+    }
+
+    /// Draft items plus the new-apps marker, which is left out while filtering.
+    public func draftEntries(in section: MenuBarSection, matching query: String = "") -> [DraftEntry] {
+        let matching = Dictionary(draftItems(in: section, matching: query).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let isFiltering = !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return (draftOrder[section] ?? []).compactMap { key in
+            if key == NewItemPlacement.markerKey {
+                return isFiltering ? nil : .newItemsMarker
+            }
+            return matching[key].map(DraftEntry.item)
+        }
+    }
+
     public func syncDraftFromLive(force: Bool = false) {
         if hasPendingDraftChanges && !force {
-            let liveKeys = Set(items.map { $0.identity.persistenceKey })
+            let liveKeys = Set(items.map { $0.identity.persistenceKey }).union([NewItemPlacement.markerKey])
             var updated = draftOrder
             for sec in MenuBarSection.allCases {
                 updated[sec] = (updated[sec] ?? []).filter { liveKeys.contains($0) }
@@ -377,12 +422,20 @@ public final class AppState: ObservableObject {
         for sec in MenuBarSection.allCases {
             map[sec] = orderedItems(in: sec).map { $0.identity.persistenceKey }
         }
+        if statusBar.isHostedMenuBar() {
+            let section = preferences.newItemsSection
+            map[section] = NewItemPlacement.insertingMarker(
+                into: map[section] ?? [],
+                saved: preferences.sectionOrder[section.rawValue] ?? [],
+                section: section
+            )
+        }
         return map
     }
 
     public func moveDraftItem(key: String, toSection destination: MenuBarSection, beforeKey: String? = nil) {
-        guard let item = items.first(where: { $0.identity.persistenceKey == key }),
-              !item.isSystemImmovable else {
+        guard key == NewItemPlacement.markerKey
+                || items.first(where: { $0.identity.persistenceKey == key })?.isSystemImmovable == false else {
             return
         }
         let targetSec: MenuBarSection = (destination == .alwaysHidden && !preferences.alwaysHiddenEnabled) ? .hidden : destination
@@ -443,6 +496,9 @@ public final class AppState: ObservableObject {
         for sec in MenuBarSection.allCases {
             let keys = draftOrder[sec] ?? []
             updatedPrefs.sectionOrder[sec.rawValue] = keys
+            if keys.contains(NewItemPlacement.markerKey) {
+                updatedPrefs.defaultSectionForNewItems = sec
+            }
             for key in keys {
                 if let item = items.first(where: { $0.identity.persistenceKey == key }), !item.isSystemImmovable {
                     updatedPrefs.itemRules[key] = sec
@@ -930,7 +986,7 @@ public final class AppState: ObservableObject {
             agentKeys[item.identity.persistenceKey] != nil
                 && draftOrder[item.currentSection]?.contains(item.identity.persistenceKey) == false
         }
-        let unmovable = draftOrder.values.joined().filter { agentKeys[$0] == nil }.count
+        let unmovable = draftOrder.values.joined().filter { $0 != NewItemPlacement.markerKey && agentKeys[$0] == nil }.count
         if misplaced.isEmpty {
             log(.healed, "布局应用完成（改写 \(changed) 个系统位置）")
         } else {
@@ -945,7 +1001,12 @@ public final class AppState: ObservableObject {
     /// macOS 27+: moves misplaced items into their zones by rewriting MenuBarAgent's saved positions.
     /// Items folded into the « overflow by a crowded bar but already in the right zone are left alone.
     private func reconcileThroughMenuBarAgent(_ actions: [ReconcileAction], trigger: String, forceCapturePreviews: Bool) async {
-        let pending = actions.filter { $0.item.currentSection != $0.destination && $0.item.menuBarAgentKey != nil }
+        // Icons without a rule are left alone: new ones are placed by `placeNewItemsIfNeeded`, and MenuBarAgent
+        // remembers where the user put the others.
+        let pending = actions.filter {
+            $0.item.currentSection != $0.destination && $0.item.menuBarAgentKey != nil
+                && preferences.explicitRule(for: $0.item.identity) != nil
+        }
         if !pending.isEmpty, let anchors = statusBar.menuBarAgentAnchors() {
             let positions = MenuBarAgentLayout.readPositions()
             // Order against every saved key, so a move lands right next to the spacer even when the zone's
@@ -983,6 +1044,108 @@ public final class AppState: ObservableObject {
         }
     }
 
+    /// macOS 27+: moves icons of apps never seen before to the Layout Manager's marker, once per icon.
+    private func placeNewItemsIfNeeded() async {
+        guard !isReconciling, hasPeekedOverflow, permissions.accessibilityGranted, statusBar.isHostedMenuBar(),
+              NSEvent.pressedMouseButtons == 0, let anchors = statusBar.menuBarAgentAnchors() else {
+            return
+        }
+        var positions = MenuBarAgentLayout.readPositions()
+        guard !positions.isEmpty else { return }
+        // Compared on every tick because macOS posts no launch notification for LSUIElement apps, which most
+        // menu bar apps are.
+        let apps = NSWorkspace.shared.runningApplications.filter {
+            $0.activationPolicy != .prohibited && $0.bundleIdentifier != Bundle.main.bundleIdentifier
+        }
+        let running = Set(apps.compactMap(\.bundleIdentifier))
+
+        guard let knownKeys = preferences.knownMenuBarAgentKeys else {
+            // First run: everything already here is the user's existing layout.
+            var updated = preferences
+            updated.knownMenuBarAgentKeys = positions.keys.sorted()
+            updated.appsCheckedForNewItems = running.union(positions.keys.compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:))).sorted()
+            preferences = updated
+            return
+        }
+
+        // Published, so it is set only when there is work: this runs on every periodic tick.
+        defer {
+            if isReconciling { isReconciling = false }
+        }
+        let settled = apps.filter { Date().timeIntervalSince($0.launchDate ?? .distantPast) >= Self.newItemCreationDelay }
+        let previous = positionsBeforeNewItems ?? positions
+        if await revealUnregisteredIcons(of: Set(settled.compactMap(\.bundleIdentifier)), positions: positions) {
+            positions = MenuBarAgentLayout.readPositions()
+        }
+        let newKeys = NewItemPlacement.newKeys(positions: positions, known: Set(knownKeys), runningBundleIDs: running)
+        guard !newKeys.isEmpty else {
+            positionsBeforeNewItems = positions
+            return
+        }
+        isReconciling = true
+        preferences.knownMenuBarAgentKeys = Set(knownKeys).union(positions.keys).sorted()
+
+        let newApps = Set(newKeys.compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:)))
+        guard newApps.count <= NewItemPlacement.maxNewAppsPerPass else {
+            log(.warning, "同时出现 \(newApps.count) 个新应用图标，疑似系统位置记录被重置，已保持原位")
+            return
+        }
+
+        items = scanCurrentItems()
+        let agentKeys = Dictionary(
+            items.compactMap { item in item.menuBarAgentKey.map { (item.identity.persistenceKey, $0) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let section = preferences.newItemsSection
+        let restored = NewItemPlacement.undoingDrift(in: positions, previous: previous)
+        guard let order = NewItemPlacement.order(
+            placing: newKeys,
+            layout: liveSectionOrderMap()[section] ?? [],
+            section: section,
+            agentKeys: agentKeys,
+            positions: restored,
+            anchors: anchors
+        ), let changed = writeMenuBarAgentOrder(order, positions: restored, saved: positions) else {
+            log(.warning, "写入系统菜单栏位置失败，新应用图标保持原位")
+            return
+        }
+        if changed > 0 {
+            try? await Task.sleep(nanoseconds: Self.liveMoveDelay)
+            items = scanCurrentItems()
+            if !NewItemPlacement.isApplied(items: items, positions: MenuBarAgentLayout.readPositions(), isCollapsed: !isHiddenExpanded) {
+                await restartMenuBarAgentToApplyLayout()
+                applyProgressText = nil
+            }
+        }
+        log(.healed, "已放置新应用图标：\(newApps.sorted().joined(separator: "、"))")
+        refreshItemsOnly()
+    }
+
+    /// macOS 27+: a new app's icon is folded away while the Hidden zone is collapsed, and MenuBarAgent registers it
+    /// only after the zone has opened and closed again. Does that once per app never seen before.
+    /// - Parameters:
+    ///   - apps: Bundle IDs of running apps that had time to create their status items.
+    ///   - positions: Saved positions by plist key.
+    /// - Returns: True when the zone was opened, so positions must be read again.
+    private func revealUnregisteredIcons(of apps: Set<String>, positions: [String: Int]) async -> Bool {
+        let due = apps.subtracting(preferences.appsCheckedForNewItems)
+        // While the user has a zone open, wait: closing it for them would be intrusive.
+        guard !due.isEmpty, !isHiddenExpanded, !isPopupBarVisible else { return false }
+
+        let registered = Set(positions.keys.compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:)))
+        let needsReveal = !registered.isSuperset(of: due)
+        preferences.appsCheckedForNewItems = Set(preferences.appsCheckedForNewItems).union(due).sorted()
+        guard needsReveal else { return false }
+
+        isReconciling = true
+        statusBar.setExpanded(hidden: true, alwaysHidden: false)
+        try? await Task.sleep(nanoseconds: Self.newItemRevealDelay)
+        statusBar.setExpanded(hidden: false, alwaysHidden: false)
+        syncExpansionPublishedState()
+        try? await Task.sleep(nanoseconds: Self.newItemRegistrationDelay)
+        return true
+    }
+
     /// macOS 27+: MenuBarAgent reads its saved positions only when it starts, so rewritten positions have no
     /// effect on the live bar until it restarts. Skipped when it was restarted moments ago.
     private func restartMenuBarAgentToApplyLayout() async {
@@ -1000,13 +1163,21 @@ public final class AppState: ObservableObject {
     }
 
     /// Writes the positions that produce a right-to-left order; clock and Control Center keep theirs.
+    /// - Parameters:
+    ///   - order: Desired order, rightmost first.
+    ///   - positions: Positions to plan from.
+    ///   - saved: What MenuBarAgent has saved now, when that differs from `positions`.
     /// - Returns: Number of rewritten positions, or nil when the write did not stick.
-    private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int]) -> Int? {
+    private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int], saved: [String: Int]? = nil) -> Int? {
         let fixed = Set(items.filter(\.isSystemImmovable).compactMap(\.menuBarAgentKey))
-        let updates = MenuBarAgentLayout.plannedPositions(for: order.map {
+        let planned = MenuBarAgentLayout.plannedPositions(for: order.map {
             MenuBarAgentLayout.Slot(key: $0, position: positions[$0], isFixed: fixed.contains($0))
         })
-        return MenuBarAgentLayout.writePositions(updates) ? updates.count : nil
+        let target = positions.merging(planned) { _, new in new }
+        let updates = target.filter { $0.value != (saved ?? positions)[$0.key] }
+        guard MenuBarAgentLayout.writePositions(updates) else { return nil }
+        positionsBeforeNewItems = MenuBarAgentLayout.readPositions()
+        return updates.count
     }
 
     // MARK: - Helpers

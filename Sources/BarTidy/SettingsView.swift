@@ -156,9 +156,15 @@ private struct GeneralPreferencesView: View {
             Section(appState.t(.sectionHealingHeading)) {
                 Toggle(appState.t(.toggleAutoHeal), isOn: $appState.preferences.autoHealOnAppLaunch)
 
-                Picker(appState.t(.labelDefaultNewItemSection), selection: $appState.preferences.defaultSectionForNewItems) {
+                Picker(appState.t(.labelDefaultNewItemSection), selection: Binding(
+                    get: { appState.preferences.newItemsSection },
+                    set: { appState.preferences.defaultSectionForNewItems = $0 }
+                )) {
                     Text(appState.t(.defaultShownRecommended)).tag(MenuBarSection.shown)
                     Text(appState.t(.defaultHiddenOption)).tag(MenuBarSection.hidden)
+                    if appState.preferences.alwaysHiddenEnabled {
+                        Text(MenuBarSection.alwaysHidden.localizedTitle(lang: appState.preferences.language)).tag(MenuBarSection.alwaysHidden)
+                    }
                 }
             }
 

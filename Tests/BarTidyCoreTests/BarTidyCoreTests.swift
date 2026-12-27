@@ -443,6 +443,43 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertNil(UpdateChecker.latestCompatible(in: onlyNewer, osMajor: 26))
     }
 
+    func testNewItemPlacementPutsUnseenIconsAtTheMarker() {
+        let marker = NewItemPlacement.markerKey
+        let fresh = "status:new::Item-0"
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "hidden", alwaysHiddenSpacerKey: "always")
+        let positions = ["module:Clock": 0, "status:a::Item-0": 100, "status:b::Item-0": 200, "hidden": 300, "status:h::Item-0": 400, "always": 500]
+        let agentKeys = ["a#0": "status:a::Item-0", "b#0": "status:b::Item-0", "h#0": "status:h::Item-0", "new#0": fresh]
+        func place(_ keys: [String], at position: Int, layout: [String], section: MenuBarSection) -> [String]? {
+            NewItemPlacement.order(
+                placing: keys,
+                layout: layout,
+                section: section,
+                agentKeys: agentKeys,
+                positions: positions.merging(keys.map { ($0, position) }) { $1 },
+                anchors: anchors
+            )
+        }
+        func item(_ key: String, x: CGFloat, section: MenuBarSection) -> MenuBarItemSnapshot {
+            MenuBarItemSnapshot(
+                windowID: 1, pid: 1, bundleIdentifier: key, ownerName: key, windowTitle: "",
+                identity: MenuBarItemIdentity(ownerKey: key), frame: CGRect(x: x, y: 0, width: 20, height: 24),
+                isOffscreen: false, isSystemImmovable: false, currentSection: section, menuBarAgentKey: "status:\(key)::Item-0"
+            )
+        }
+        XCTAssertEqual(NewItemPlacement.insertingMarker(into: ["x#0", "a#0", "b#0"], saved: ["a#0", marker, "b#0"], section: .hidden), ["x#0", "a#0", marker, "b#0"], "marker keeps its saved right neighbor")
+        XCTAssertEqual(NewItemPlacement.insertingMarker(into: ["a#0", "x#0"], saved: ["a#0", marker, "gone#0"], section: .hidden), ["a#0", marker, "x#0"], "marker falls back to its left neighbor")
+        XCTAssertEqual([NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .shown), NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .hidden)], [[marker, "a#0"], ["a#0", marker]], "marker without saved neighbors sits next to the spacer")
+        XCTAssertEqual(NewItemPlacement.newKeys(positions: positions.merging([fresh: 50, "status:quit::Item-0": 60, "module:New": 70]) { $1 }, known: Set(positions.keys), runningBundleIDs: ["new", "a", "b"]), [fresh], "only unseen icons of running apps are new")
+        XCTAssertEqual(place([fresh], at: 50, layout: ["b#0", marker, "a#0"], section: .shown), ["module:Clock", "status:a::Item-0", fresh, "status:b::Item-0", "hidden", "status:h::Item-0", "always"], "a new app lands between the marker's neighbors")
+        XCTAssertEqual(place([fresh], at: 50, layout: ["h#0", marker], section: .hidden), ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", fresh, "status:h::Item-0", "always"], "a new app reaches the Hidden zone")
+        XCTAssertEqual(place([fresh], at: 50, layout: [marker], section: .alwaysHidden), ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", "status:h::Item-0", "always", fresh], "an empty section uses the edge next to the spacer")
+        XCTAssertEqual(place(["status:h::Item-1"], at: 50, layout: ["b#0", marker, "a#0"], section: .shown), ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", "status:h::Item-0", "status:h::Item-1", "always"], "a second icon joins its app's section")
+        XCTAssertEqual(NewItemPlacement.undoingDrift(in: ["status:a::Item-0": 124, "status:b::Item-0": 324, "hidden": 300, fresh: 90], previous: positions), ["status:a::Item-0": 100, "status:b::Item-0": 200, "hidden": 300, fresh: 90], "registering an icon cannot push Shown icons past the spacer")
+        XCTAssertEqual(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("b", x: 800, section: .shown)], positions: positions, isCollapsed: true), true, "icons in saved order count as applied")
+        XCTAssertEqual(NewItemPlacement.isApplied(items: [item("a", x: 800, section: .shown), item("b", x: 900, section: .shown)], positions: positions, isCollapsed: true), false, "icons out of saved order need a restart")
+        XCTAssertEqual(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("h", x: 700, section: .hidden)], positions: positions, isCollapsed: true), false, "a Hidden icon still visible while collapsed needs a restart")
+    }
+
     func testReleaseNotesParserHandlesGitHubReleaseMarkdown() {
         let markdown = """
         ## BarTidy v0.2.1

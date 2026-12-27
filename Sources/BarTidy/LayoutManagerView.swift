@@ -34,30 +34,27 @@ public struct LayoutManagerView: View {
                 VStack(alignment: .leading, spacing: 18) {
                     MenuBarStripZone(
                         section: .shown,
-                        items: appState.draftItems(in: .shown, matching: searchText),
+                        entries: appState.draftEntries(in: .shown, matching: searchText),
                         appState: appState,
                         hoveredItem: $hoveredItem,
-                        draggingItemKey: $draggingItemKey,
-                        showNewItemsBadge: appState.preferences.defaultSectionForNewItems == .shown
+                        draggingItemKey: $draggingItemKey
                     )
 
                     MenuBarStripZone(
                         section: .hidden,
-                        items: appState.draftItems(in: .hidden, matching: searchText),
+                        entries: appState.draftEntries(in: .hidden, matching: searchText),
                         appState: appState,
                         hoveredItem: $hoveredItem,
-                        draggingItemKey: $draggingItemKey,
-                        showNewItemsBadge: appState.preferences.defaultSectionForNewItems == .hidden
+                        draggingItemKey: $draggingItemKey
                     )
 
                     if appState.preferences.alwaysHiddenEnabled {
                         MenuBarStripZone(
                             section: .alwaysHidden,
-                            items: appState.draftItems(in: .alwaysHidden, matching: searchText),
+                            entries: appState.draftEntries(in: .alwaysHidden, matching: searchText),
                             appState: appState,
                             hoveredItem: $hoveredItem,
-                            draggingItemKey: $draggingItemKey,
-                            showNewItemsBadge: appState.preferences.defaultSectionForNewItems == .alwaysHidden
+                            draggingItemKey: $draggingItemKey
                         )
                     }
                 }
@@ -278,13 +275,16 @@ public struct LayoutManagerView: View {
 /// Simulated menu bar strip with live spring-animated drag reordering via DropDelegate.
 private struct MenuBarStripZone: View {
     let section: MenuBarSection
-    let items: [MenuBarItemSnapshot]
+    let entries: [AppState.DraftEntry]
     @ObservedObject var appState: AppState
     @Binding var hoveredItem: MenuBarItemSnapshot?
     @Binding var draggingItemKey: String?
-    let showNewItemsBadge: Bool
 
     @State private var isStripHoveringDrop = false
+
+    private var itemCount: Int {
+        entries.filter { $0.id != NewItemPlacement.markerKey }.count
+    }
 
     private var stripBackground: Color {
         Color(nsColor: NSColor(calibratedRed: 0.19, green: 0.34, blue: 0.40, alpha: 0.92))
@@ -295,17 +295,9 @@ private struct MenuBarStripZone: View {
             HStack(spacing: 6) {
                 Text(section.localizedTitle(lang: appState.preferences.language))
                     .font(.system(size: 14, weight: .semibold))
-                Text("(\(items.count))")
+                Text("(\(itemCount))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
-                if showNewItemsBadge {
-                    Text(appState.t(.newAppsBadge))
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(.white)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(Capsule().fill(Color.purple.opacity(0.85)))
-                }
                 Spacer()
                 Text(section.localizedSubtitle(lang: appState.preferences.language))
                     .font(.caption)
@@ -315,58 +307,35 @@ private struct MenuBarStripZone: View {
 
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 4) {
-                    if items.isEmpty {
+                    if entries.isEmpty {
                         Text(appState.t(.dropHerePlaceholder))
                             .font(.caption)
                             .foregroundStyle(.white.opacity(0.6))
                             .padding(.horizontal, 14)
                     } else {
-                        ForEach(items) { item in
-                            MenuBarStripIconTile(
-                                item: item,
-                                section: section,
-                                language: appState.preferences.language,
-                                icon: appState.displayIcon(for: item),
-                                isDragging: draggingItemKey == item.identity.persistenceKey,
-                                alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
-                                onHoverChanged: { inside in
-                                    if inside {
-                                        hoveredItem = item
-                                    } else if hoveredItem?.id == item.id {
-                                        hoveredItem = nil
-                                    }
-                                },
-                                onMoveTo: { dest in
-                                    withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                                        appState.moveDraftItem(key: item.identity.persistenceKey, toSection: dest, beforeKey: nil)
-                                    }
-                                },
-                                onNudge: { dir in
-                                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
-                                        appState.nudgeDraftItem(item, in: section, direction: dir)
-                                    }
+                        ForEach(entries) { entry in
+                            tile(for: entry)
+                                .onDrag {
+                                    guard !isImmovable(entry) else { return NSItemProvider() }
+                                    draggingItemKey = entry.id
+                                    return NSItemProvider(object: entry.id as NSString)
                                 }
-                            )
-                            .onDrag {
-                                guard !item.isSystemImmovable else { return NSItemProvider() }
-                                draggingItemKey = item.identity.persistenceKey
-                                return NSItemProvider(object: item.identity.persistenceKey as NSString)
-                            }
-                            .onDrop(
-                                of: [UTType.text],
-                                delegate: LiveItemReorderDelegate(
-                                    targetItem: item,
-                                    targetSection: section,
-                                    appState: appState,
-                                    draggingItemKey: $draggingItemKey
+                                .onDrop(
+                                    of: [UTType.text],
+                                    delegate: LiveItemReorderDelegate(
+                                        targetKey: entry.id,
+                                        isTargetImmovable: isImmovable(entry),
+                                        targetSection: section,
+                                        appState: appState,
+                                        draggingItemKey: $draggingItemKey
+                                    )
                                 )
-                            )
                         }
                     }
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 46)
-                .animation(.spring(response: 0.22, dampingFraction: 0.84), value: items.map(\.id))
+                .animation(.spring(response: 0.22, dampingFraction: 0.84), value: entries.map(\.id))
             }
             .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
             .background(
@@ -388,30 +357,107 @@ private struct MenuBarStripZone: View {
             )
         }
     }
+
+    private func isImmovable(_ entry: AppState.DraftEntry) -> Bool {
+        if case .item(let item) = entry {
+            return item.isSystemImmovable
+        }
+        return false
+    }
+
+    @ViewBuilder
+    private func tile(for entry: AppState.DraftEntry) -> some View {
+        switch entry {
+        case .item(let item):
+            MenuBarStripIconTile(
+                item: item,
+                section: section,
+                language: appState.preferences.language,
+                icon: appState.displayIcon(for: item),
+                isDragging: draggingItemKey == item.identity.persistenceKey,
+                alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
+                onHoverChanged: { inside in
+                    if inside {
+                        hoveredItem = item
+                    } else if hoveredItem?.id == item.id {
+                        hoveredItem = nil
+                    }
+                },
+                onMoveTo: { move(item.identity.persistenceKey, to: $0) },
+                onNudge: { dir in
+                    withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
+                        appState.nudgeDraftItem(item, in: section, direction: dir)
+                    }
+                }
+            )
+        case .newItemsMarker:
+            NewItemsMarkerTile(
+                title: appState.t(.newAppsBadge),
+                language: appState.preferences.language,
+                isDragging: draggingItemKey == entry.id,
+                alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
+                onMoveTo: { move(entry.id, to: $0) }
+            )
+        }
+    }
+
+    private func move(_ key: String, to destination: MenuBarSection) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            appState.moveDraftItem(key: key, toSection: destination, beforeKey: nil)
+        }
+    }
+}
+
+/// Draggable placeholder for icons of apps BarTidy has not seen yet.
+private struct NewItemsMarkerTile: View {
+    let title: String
+    let language: AppLanguage
+    let isDragging: Bool
+    let alwaysHiddenEnabled: Bool
+    let onMoveTo: (MenuBarSection) -> Void
+
+    var body: some View {
+        Text(title)
+            .font(.system(size: 10, weight: .semibold))
+            .foregroundStyle(.white)
+            .fixedSize()
+            .padding(.horizontal, 7)
+            .padding(.vertical, 4)
+            .background(Capsule().fill(Color.purple.opacity(0.85)))
+            .opacity(isDragging ? 0.35 : 1)
+            .help(title)
+            .contextMenu {
+                Button(L10n.text(.menuMoveToShown, lang: language)) { onMoveTo(.shown) }
+                Button(L10n.text(.menuMoveToHidden, lang: language)) { onMoveTo(.hidden) }
+                if alwaysHiddenEnabled {
+                    Button(L10n.text(.menuMoveToAlwaysHidden, lang: language)) { onMoveTo(.alwaysHidden) }
+                }
+            }
+    }
 }
 
 /// Live spring-animated reorder delegate: moves the dragged icon smoothly as soon as pointer enters another icon!
 @MainActor
 private struct LiveItemReorderDelegate: DropDelegate {
-    let targetItem: MenuBarItemSnapshot
+    let targetKey: String
+    let isTargetImmovable: Bool
     let targetSection: MenuBarSection
     let appState: AppState
     @Binding var draggingItemKey: String?
 
     func dropEntered(info: DropInfo) {
         guard let draggedKey = draggingItemKey,
-              draggedKey != targetItem.identity.persistenceKey else {
+              draggedKey != targetKey else {
             return
         }
         // Don't reorder to the right of immovable system items (Clock/Control Center).
         let currentList = appState.draftOrder[targetSection] ?? []
-        let targetKey = targetItem.identity.persistenceKey
 
         withAnimation(.spring(response: 0.22, dampingFraction: 0.84)) {
             if let fromIdx = currentList.firstIndex(of: draggedKey),
                let toIdx = currentList.firstIndex(of: targetKey) {
                 // Same section live swap/slide
-                if targetItem.isSystemImmovable && fromIdx < toIdx {
+                if isTargetImmovable && fromIdx < toIdx {
                     return
                 }
                 var updated = currentList
