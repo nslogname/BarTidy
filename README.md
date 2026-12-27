@@ -199,7 +199,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 
 ### Known issues (macOS 27)
 
-- **Misrouted tooltips.** While BarTidy is running, resting the cursor on `«` or near `•••` can open the tooltip of another app's folded icon (seen with JetBrains Toolbox). That app never receives the mouse-exit event, so the tooltip stays. The root cause is not yet known. BarTidy closes these tooltips automatically, usually within 0.4–4 seconds.
+- **Misrouted tooltips.** Icons that do not fit are stacked under `«` and still react to the cursor there, so touching `«` could open the tooltip of a folded app (seen with JetBrains Toolbox) about a second later, wherever the cursor was by then. BarTidy cancels these tooltips before they open and closes any that still appear.
 - **Live Activity pill.** The system "Accessibility Service" indicator is always visible and cannot be folded.
 - **No Always Hidden in the Popup Bar.** Always Hidden items are reached with `Option`+click on `•••`, or managed in the Layout Manager.
 - **Popup Bar clicks on folded items** expand the zone first, then forward the click. This has not been checked for every app.
@@ -308,7 +308,7 @@ BarTidy allows one running copy. A second launch hands off to the first and brin
 ## Roadmap
 
 - [ ] Verify macOS 14/15 and 26 on real hardware
-- [ ] Find the root cause of misrouted tooltips on macOS 27
+- [x] Find the root cause of misrouted tooltips on macOS 27
 - [ ] Reach Always Hidden items from the Popup Bar
 - [ ] Global keyboard shortcut to toggle the Hidden zone, or open Quick Search
 - [x] Homebrew Cask tap (`brew install --cask nslogname/tap/bartidy`)

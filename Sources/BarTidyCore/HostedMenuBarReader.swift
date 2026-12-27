@@ -153,6 +153,42 @@ public enum HostedMenuBarReader {
         overflowIndicator() != nil
     }
 
+    /// Folded icons that MenuBarAgent keeps stacked under the « button, where they still receive the cursor.
+    public struct OverflowStack: Sendable {
+        /// Area of the « button and the icons under it, in global CoreGraphics coordinates.
+        public let frame: CGRect
+        /// Apps owning those icons.
+        public let pids: Set<pid_t>
+    }
+
+    /// Reads the icons stacked under the « button.
+    /// - Returns: The stack, or nil when nothing is folded behind «.
+    public static func readOverflowStack() -> OverflowStack? {
+        guard let indicator = overflowIndicator(), let indicatorFrame = frame(of: indicator),
+              let agent = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }) else {
+            return nil
+        }
+        let agentElement = AXUIElementCreateApplication(agent.processIdentifier)
+        AXUIElementSetMessagingTimeout(agentElement, messagingTimeout)
+        let windows = (attribute(agentElement, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        var area = indicatorFrame
+        var pids: Set<pid_t> = []
+        for slot in windows.flatMap(children(of:)) {
+            guard let slotFrame = frame(of: slot), isVisibleInMenuBar(slotFrame),
+                  slotFrame.minX <= indicatorFrame.midX, indicatorFrame.midX <= slotFrame.maxX else {
+                continue
+            }
+            for item in children(of: slot) {
+                var pid: pid_t = 0
+                if AXUIElementGetPid(item, &pid) == .success, pid != agent.processIdentifier {
+                    pids.insert(pid)
+                    area = area.union(slotFrame)
+                }
+            }
+        }
+        return pids.isEmpty ? nil : OverflowStack(frame: area, pids: pids)
+    }
+
     /// The « button in MenuBarAgent's extras bar.
     private static func overflowIndicator() -> AXUIElement? {
         guard let agent = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }) else {

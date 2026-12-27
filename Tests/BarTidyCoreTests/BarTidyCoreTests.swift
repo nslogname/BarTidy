@@ -307,6 +307,14 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
     }
 
+    func testOverflowTooltipsArePreventedWhenTheCursorTouchesTheStack() {
+        let stack = CGRect(x: 985, y: 0, width: 27, height: 33)
+        XCTAssertEqual(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1000, y: 16), to: CGPoint(x: 1000, y: 16)), true, "resting on «")
+        XCTAssertEqual(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1100, y: 20), to: CGPoint(x: 746, y: 20)), true, "sweeping across « between samples")
+        XCTAssertEqual(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1100, y: 300), to: CGPoint(x: 746, y: 300)), false, "passing far below «")
+        XCTAssertEqual(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1300, y: 16), to: CGPoint(x: 1100, y: 16)), false, "staying on other icons")
+    }
+
     func testStrayTooltipIsDismissedAgainWhenItStaysOpen() {
         let now = Date()
         XCTAssertEqual(StrayTooltipSweeper.needsDismissal(lastDismissal: nil, now: now), true, "never dismissed")

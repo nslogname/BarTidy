@@ -318,6 +318,15 @@ do {
     }
 }
 
+// Icons stacked under « get a mouse enter from any cursor path over it
+do {
+    let stack = CGRect(x: 985, y: 0, width: 27, height: 33)
+    check(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1000, y: 16), to: CGPoint(x: 1000, y: 16)) == true, "StrayTooltipSweeper: resting on «")
+    check(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1100, y: 20), to: CGPoint(x: 746, y: 20)) == true, "StrayTooltipSweeper: sweeping across « between samples")
+    check(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1100, y: 300), to: CGPoint(x: 746, y: 300)) == false, "StrayTooltipSweeper: passing far below «")
+    check(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1300, y: 16), to: CGPoint(x: 1100, y: 16)) == false, "StrayTooltipSweeper: staying on other icons")
+}
+
 // Stray tooltips that stay open are clicked away again
 do {
     let now = Date()

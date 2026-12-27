@@ -130,6 +130,25 @@ public final class AppState: ObservableObject {
 
     private static let strayTooltipIdleInterval: UInt64 = 2_000_000_000
 
+    /// Icons stacked under « as of `overflowStackReadDate`; see `preventOverflowTooltips`.
+    private var overflowStack: HostedMenuBarReader.OverflowStack?
+
+    private var overflowStackReadDate: Date = .distantPast
+
+    private var previousCursor: CGPoint?
+
+    /// When the cursor last touched «, and when its stacked apps were last sent a click.
+    private var overflowTouchDate: Date = .distantPast
+
+    private var overflowClickDate: Date = .distantPast
+
+    private static let overflowStackMaxAge: TimeInterval = 1
+
+    /// Tooltips open about 1s after the cursor enters, so keep clicking a little longer than that.
+    private static let overflowTooltipWindow: TimeInterval = 1.3
+
+    private static let overflowClickInterval: TimeInterval = 0.3
+
     private var popupPanel: PopupBarPanel?
     private var lastToggleDate: Date = .distantPast
 
@@ -1225,12 +1244,49 @@ public final class AppState: ObservableObject {
     /// Keeps closing tooltips that macOS 27 opens for the wrong status item (see `StrayTooltipSweeper`).
     /// The hosted check runs per sweep because the toggle's window may not be hosted yet right after setup.
     private func startStrayTooltipSweep() {
+        let idleInterval = Double(Self.strayTooltipIdleInterval) / 1_000_000_000
         strayTooltipTask = Task { @MainActor [weak self] in
+            var lastSweep = Date.distantPast
             while !Task.isCancelled {
-                let interval = Self.isCursorNearMenuBar() ? Self.strayTooltipFastInterval : Self.strayTooltipIdleInterval
-                try? await Task.sleep(nanoseconds: interval)
-                self?.sweepStrayTooltips()
+                guard let self else { return }
+                let isNear = Self.isCursorNearMenuBar()
+                let isFast = isNear || self.isHiddenExpanded || self.overflowStack != nil
+                try? await Task.sleep(nanoseconds: isFast ? Self.strayTooltipFastInterval : Self.strayTooltipIdleInterval)
+                if isFast {
+                    await self.preventOverflowTooltips()
+                }
+                if isNear || Date().timeIntervalSince(lastSweep) >= idleInterval {
+                    lastSweep = Date()
+                    self.sweepStrayTooltips()
+                }
             }
+        }
+    }
+
+    /// Cancels the tooltips of icons stacked under « before they open, once the cursor has touched that spot.
+    private func preventOverflowTooltips() async {
+        guard statusBar.isHostedMenuBar(), permissions.accessibilityGranted, let cursor = CursorGuard.currentCursorLocation() else {
+            return
+        }
+        if Date().timeIntervalSince(overflowStackReadDate) >= Self.overflowStackMaxAge {
+            overflowStackReadDate = Date()
+            overflowStack = await Task.detached(priority: .userInitiated) { HostedMenuBarReader.readOverflowStack() }.value
+        }
+        let start = previousCursor ?? cursor
+        previousCursor = cursor
+        guard let stack = overflowStack else { return }
+
+        let now = Date()
+        if StrayTooltipSweeper.cursorCrossed(stack.frame, from: start, to: cursor) {
+            overflowTouchDate = now
+        }
+        guard now.timeIntervalSince(overflowTouchDate) < Self.overflowTooltipWindow,
+              now.timeIntervalSince(overflowClickDate) >= Self.overflowClickInterval else {
+            return
+        }
+        overflowClickDate = now
+        for pid in stack.pids where !StrayTooltipSweeper.hasOpenWindow(pid: pid) {
+            StrayTooltipSweeper.dismiss(pid: pid)
         }
     }
 

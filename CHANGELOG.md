@@ -9,6 +9,7 @@ All notable changes to **BarTidy** will be documented in this file.
 
 ### Fixed
 - **Default zone for new apps had no effect on macOS 27**: Choosing Hidden did nothing, and icons of `LSUIElement` apps were never noticed because macOS posts no launch notification for them. Always Hidden can now be chosen too.
+- **Names of folded apps popped up near the menu bar (macOS 27)**: Icons that do not fit are stacked under the « button, so touching it opened a folded app's tooltip, such as JetBrains Toolbox, about a second later. BarTidy now cancels it before it opens.
 - **Misplaced tooltips stayed open (macOS 27)**: The tooltip of a folded app, such as JetBrains Toolbox, was never closed once that app had relaunched, for example after an update, and was never retried when the first attempt failed. Both cases are handled now, and tooltips are checked every 0.15 s while the cursor is near the menu bar.
 - **New icons pushed Shown icons into the Hidden zone (macOS 27)**: MenuBarAgent raises the positions of neighboring icons when it registers a new one. BarTidy now puts them back.
 

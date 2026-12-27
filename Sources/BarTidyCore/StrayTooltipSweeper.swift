@@ -3,9 +3,9 @@ import Foundation
 
 /// Closes status item tooltips that macOS 27 opens for the wrong item and then never closes.
 ///
-/// While BarTidy folds items, resting the cursor on the « button (or near the toggle) can open the tooltip of
-/// a folded app. That app never gets a mouse exit, so its tooltip stays on screen far from its own icon, even
-/// after collapsing. A genuine status item tooltip opens at the
+/// Icons that do not fit are stacked under the « button. When the cursor crosses it, one of those apps gets a mouse
+/// enter but never an exit, so about a second later its tooltip opens wherever the cursor is by then, and stays.
+/// A click posted within that second should keep it from opening; the sweep closes any that open anyway. A genuine status item tooltip opens at the
 /// cursor, right below its icon. AppKit closes an app's tooltip on any mouse down, so one click posted only to
 /// that app, far outside every window, removes it without clicking anything.
 public enum StrayTooltipSweeper {
@@ -36,6 +36,9 @@ public enum StrayTooltipSweeper {
     /// Time a dismissed tooltip gets to fade out. One still open afterwards ignored the click, or was opened again
     /// in the same window.
     private static let dismissalRetryDelay: TimeInterval = 1
+
+    /// Margin around the overflow stack that still counts as touching it.
+    private static let overflowSlack: CGFloat = 4
 
     /// Far outside every display, so the posted click cannot land on any window.
     private static let offscreenPoint = CGPoint(x: -10_000, y: -10_000)
@@ -86,6 +89,27 @@ public enum StrayTooltipSweeper {
                 && (!isUnderOwnIcon || !isHoveredOwnIcon)
                 && tooltip.pid != frontmostPID
                 && tooltip.frame.minY <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom)
+        }
+    }
+
+    /// Whether the cursor touched an area between two samples, however fast it moved.
+    /// - Parameters:
+    ///   - area: Frame of the overflow stack.
+    ///   - start: Cursor at the previous sample.
+    ///   - end: Cursor now, in the same coordinates.
+    public static func cursorCrossed(_ area: CGRect, from start: CGPoint, to end: CGPoint) -> Bool {
+        let path = CGRect(
+            x: min(start.x, end.x), y: min(start.y, end.y),
+            width: abs(start.x - end.x) + 1, height: abs(start.y - end.y) + 1
+        )
+        return path.intersects(area.insetBy(dx: -overflowSlack, dy: -overflowSlack))
+    }
+
+    /// Whether an app shows any window besides tooltips. A posted click could close its open menu or popover.
+    public static func hasOpenWindow(pid: pid_t) -> Bool {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
+        return list.contains {
+            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) != toolTipWindowLevel
         }
     }
 
