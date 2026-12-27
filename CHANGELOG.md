@@ -2,6 +2,16 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [1.0.0] - 2026-12-27
+
+Starts the 1.x line for macOS 14 and later. A later 2.x line will require macOS 27; 1.x then continues for macOS 14-26 with fixes for serious bugs only.
+
+### Changed
+- **Updates match your macOS version**: The update checker now lists GitHub releases and offers the newest one your macOS can run: 1.x on macOS 14-26, up to 2.x on macOS 27 and later. Drafts, prereleases and tags that are not versions are skipped. Versions before 1.0.0 do not have this check and may offer a 2.x release that macOS 14-26 cannot open, so update to 1.0.0 first.
+
+### Known issues
+- **Default zone for new apps: Hidden has no effect**: New icons stay where macOS puts them. Choosing where new icons land is planned for 2.0.
+
 ## [0.2.6] - 2026-12-21
 
 ### Fixed
