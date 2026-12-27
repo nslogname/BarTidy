@@ -79,7 +79,7 @@ public struct SemVer: Comparable, Equatable, Hashable, Sendable, CustomStringCon
     }
 }
 
-/// Parsed metadata for the latest GitHub Release of BarTidy.
+/// Parsed metadata for a GitHub Release of BarTidy.
 public struct ReleaseInfo: Equatable, Sendable {
     public let tagName: String
     public let version: SemVer
@@ -125,8 +125,9 @@ public struct UpdateChecker: Sendable {
         self.repo = repo
     }
 
-    public var latestReleaseAPIURL: URL {
-        URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases/latest")!
+    /// Lists releases instead of asking for `releases/latest`, which knows nothing about the caller's macOS.
+    public var releasesAPIURL: URL {
+        URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases?per_page=100")!
     }
 
     public var releasesPageURL: URL {
@@ -156,40 +157,50 @@ public struct UpdateChecker: Sendable {
     }
 
     public enum ParseError: Error, LocalizedError {
-        case invalidVersion(String)
-        case invalidURL(String)
+        case noCompatibleRelease(osMajor: Int)
 
         public var errorDescription: String? {
             switch self {
-            case .invalidVersion(let raw):
-                return "Invalid release version tag: \(raw)"
-            case .invalidURL(let raw):
-                return "Invalid release URL: \(raw)"
+            case .noCompatibleRelease(let osMajor):
+                return "No release found for macOS \(osMajor)"
             }
         }
     }
 
-    /// Parses raw GitHub `/releases/latest` JSON into a strongly-typed `ReleaseInfo`.
-    public static func parseRelease(data: Data) throws -> ReleaseInfo {
-        let payload = try JSONDecoder().decode(GitHubReleasePayload.self, from: data)
-        guard let semVer = SemVer(payload.tag_name) else {
-            throw ParseError.invalidVersion(payload.tag_name)
-        }
-        guard let releaseURL = URL(string: payload.html_url) else {
-            throw ParseError.invalidURL(payload.html_url)
-        }
-        let dmgURL: URL? = payload.assets?
-            .first(where: { $0.name.lowercased().hasSuffix(".dmg") })
-            .flatMap { URL(string: $0.browser_download_url) }
+    /// Parses raw GitHub `/releases` JSON, skipping drafts, prereleases and tags that are not versions.
+    public static func parseReleases(data: Data) throws -> [ReleaseInfo] {
+        try JSONDecoder().decode([GitHubReleasePayload].self, from: data).compactMap { payload in
+            guard payload.draft != true, payload.prerelease != true,
+                  let version = SemVer(payload.tag_name),
+                  let releaseURL = URL(string: payload.html_url) else {
+                return nil
+            }
+            let dmgURL: URL? = payload.assets?
+                .first(where: { $0.name.lowercased().hasSuffix(".dmg") })
+                .flatMap { URL(string: $0.browser_download_url) }
 
-        return ReleaseInfo(
-            tagName: payload.tag_name,
-            version: semVer,
-            releaseURL: releaseURL,
-            dmgDownloadURL: dmgURL,
-            releaseNotes: (payload.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
-            publishedAt: payload.published_at
-        )
+            return ReleaseInfo(
+                tagName: payload.tag_name,
+                version: version,
+                releaseURL: releaseURL,
+                dmgDownloadURL: dmgURL,
+                releaseNotes: (payload.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
+                publishedAt: payload.published_at
+            )
+        }
+    }
+
+    /// Newest release line a macOS version may install: 1.x serves macOS 14-26, 2.x requires macOS 27.
+    /// Later lines stay hidden until a release that knows their requirements raises this limit.
+    public static func maxReleaseMajor(osMajor: Int) -> Int {
+        osMajor >= 27 ? 2 : 1
+    }
+
+    /// Picks the highest version that runs on the given macOS, whatever order GitHub lists releases in.
+    public static func latestCompatible(in releases: [ReleaseInfo], osMajor: Int) -> ReleaseInfo? {
+        releases
+            .filter { $0.version.major <= maxReleaseMajor(osMajor: osMajor) }
+            .max { $0.version < $1.version }
     }
 
     /// Compares a local version string against a remote `ReleaseInfo`.
@@ -203,9 +214,12 @@ public struct UpdateChecker: Sendable {
         return .upToDate(current: current, latest: release.version)
     }
 
-    /// Queries GitHub Releases API for the latest stable version.
-    public func checkLatest(currentVersion: String = UpdateChecker.currentAppVersion) async -> UpdateCheckResult {
-        var request = URLRequest(url: latestReleaseAPIURL)
+    /// Queries GitHub Releases API for the latest stable version that runs on this macOS.
+    public func checkLatest(
+        currentVersion: String = UpdateChecker.currentAppVersion,
+        osMajor: Int = ProcessInfo.processInfo.operatingSystemVersion.majorVersion
+    ) async -> UpdateCheckResult {
+        var request = URLRequest(url: releasesAPIURL)
         request.httpMethod = "GET"
         request.timeoutInterval = 10
         request.cachePolicy = .reloadIgnoringLocalCacheData
@@ -220,7 +234,10 @@ public struct UpdateChecker: Sendable {
             guard (200...299).contains(http.statusCode) else {
                 return .failed("HTTP \(http.statusCode)")
             }
-            let release = try Self.parseRelease(data: data)
+            let releases = try Self.parseReleases(data: data)
+            guard let release = Self.latestCompatible(in: releases, osMajor: osMajor) else {
+                throw ParseError.noCompatibleRelease(osMajor: osMajor)
+            }
             return Self.evaluate(currentVersion: currentVersion, release: release)
         } catch {
             return .failed(error.localizedDescription)

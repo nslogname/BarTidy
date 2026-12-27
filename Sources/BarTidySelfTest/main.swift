@@ -330,7 +330,7 @@ do {
     check(SemVer("not-a-version") == nil, "SemVer rejects invalid version strings")
 
     let sampleJSON = """
-    {
+    [{
       "tag_name": "v0.2.0",
       "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.0",
       "body": "Added built-in update checker.",
@@ -339,9 +339,9 @@ do {
         {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"},
         {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"}
       ]
-    }
+    }]
     """.data(using: .utf8)!
-    if let release = try? UpdateChecker.parseRelease(data: sampleJSON) {
+    if let release = try? UpdateChecker.parseReleases(data: sampleJSON).first {
         check(release.version == SemVer("0.2.0"), "UpdateChecker parses tag_name into SemVer")
         check(release.dmgDownloadURL?.lastPathComponent == "BarTidy-0.2.0-macos-universal.dmg", "UpdateChecker locates .dmg asset URL")
         if case .updateAvailable(_, let rel) = UpdateChecker.evaluate(currentVersion: "0.1.0", release: release) {
@@ -357,6 +357,23 @@ do {
     } else {
         check(false, "UpdateChecker parsed valid GitHub release JSON")
     }
+
+    let versionLinesJSON = """
+    [
+      {"tag_name": "v1.0.3", "html_url": "https://example.com/v1.0.3"},
+      {"tag_name": "v2.1.0", "html_url": "https://example.com/v2.1.0"},
+      {"tag_name": "v3.0.0", "html_url": "https://example.com/v3.0.0"},
+      {"tag_name": "v1.0.10", "html_url": "https://example.com/v1.0.10"},
+      {"tag_name": "v1.9.0", "html_url": "https://example.com/v1.9.0", "prerelease": true},
+      {"tag_name": "v1.8.0", "html_url": "https://example.com/v1.8.0", "draft": true},
+      {"tag_name": "test-build", "html_url": "https://example.com/test-build"}
+    ]
+    """.data(using: .utf8)!
+    let versionLines = (try? UpdateChecker.parseReleases(data: versionLinesJSON)) ?? []
+    check(versionLines.map(\.tagName) == ["v1.0.3", "v2.1.0", "v3.0.0", "v1.0.10"], "UpdateChecker skips drafts, prereleases and non-version tags")
+    check([14, 15, 26].allSatisfy { UpdateChecker.latestCompatible(in: versionLines, osMajor: $0)?.tagName == "v1.0.10" }, "UpdateChecker keeps macOS 14-26 on the newest 1.x release")
+    check([27, 28].allSatisfy { UpdateChecker.latestCompatible(in: versionLines, osMajor: $0)?.tagName == "v2.1.0" }, "UpdateChecker offers 2.x, and no unknown later line, on macOS 27+")
+    check(UpdateChecker.latestCompatible(in: versionLines.filter { $0.version.major > 1 }, osMajor: 26) == nil, "UpdateChecker offers nothing when no release runs on this macOS")
 
     let sampleNotes = """
     ## BarTidy v0.2.1

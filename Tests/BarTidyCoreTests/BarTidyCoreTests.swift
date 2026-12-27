@@ -394,17 +394,17 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertNil(SemVer("0.2.4.1.1"))
 
         let payload = """
-        {
+        [{
           "tag_name": "v0.2.0",
           "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.0",
           "body": "Built-in update checker.",
           "assets": [
             {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"}
           ]
-        }
+        }]
         """.data(using: .utf8)!
 
-        let release = try UpdateChecker.parseRelease(data: payload)
+        let release = try XCTUnwrap(UpdateChecker.parseReleases(data: payload).first)
         XCTAssertEqual(release.version, SemVer("0.2.0"))
         XCTAssertEqual(release.dmgDownloadURL?.lastPathComponent, "BarTidy-0.2.0-macos-universal.dmg")
         XCTAssertEqual(
@@ -415,6 +415,32 @@ final class BarTidyCoreTests: XCTestCase {
             UpdateChecker.evaluate(currentVersion: "0.2.0", release: release),
             .upToDate(current: SemVer("0.2.0")!, latest: SemVer("0.2.0")!)
         )
+    }
+
+    func testUpdateCheckerOffersOnlyReleasesTheCurrentMacOSCanRun() throws {
+        let payload = """
+        [
+          {"tag_name": "v1.0.3", "html_url": "https://example.com/v1.0.3"},
+          {"tag_name": "v2.1.0", "html_url": "https://example.com/v2.1.0"},
+          {"tag_name": "v3.0.0", "html_url": "https://example.com/v3.0.0"},
+          {"tag_name": "v1.0.10", "html_url": "https://example.com/v1.0.10"},
+          {"tag_name": "v1.9.0", "html_url": "https://example.com/v1.9.0", "prerelease": true},
+          {"tag_name": "v1.8.0", "html_url": "https://example.com/v1.8.0", "draft": true},
+          {"tag_name": "test-build", "html_url": "https://example.com/test-build"}
+        ]
+        """.data(using: .utf8)!
+
+        let releases = try UpdateChecker.parseReleases(data: payload)
+
+        XCTAssertEqual(releases.map(\.tagName), ["v1.0.3", "v2.1.0", "v3.0.0", "v1.0.10"])
+        for osMajor in [14, 15, 26] {
+            XCTAssertEqual(UpdateChecker.latestCompatible(in: releases, osMajor: osMajor)?.tagName, "v1.0.10")
+        }
+        XCTAssertEqual(UpdateChecker.latestCompatible(in: releases, osMajor: 27)?.tagName, "v2.1.0")
+        XCTAssertEqual(UpdateChecker.latestCompatible(in: releases, osMajor: 28)?.tagName, "v2.1.0")
+
+        let onlyNewer = releases.filter { $0.version.major > 1 }
+        XCTAssertNil(UpdateChecker.latestCompatible(in: onlyNewer, osMajor: 26))
     }
 
     func testReleaseNotesParserHandlesGitHubReleaseMarkdown() {
