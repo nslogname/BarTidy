@@ -33,6 +33,10 @@ public enum StrayTooltipSweeper {
     /// How far from its own icon a genuine status item tooltip may start (it opens at the cursor).
     private static let tooltipIconSlack: CGFloat = 16
 
+    /// Time a dismissed tooltip gets to fade out. One still open afterwards ignored the click, or was opened again
+    /// in the same window.
+    private static let dismissalRetryDelay: TimeInterval = 1
+
     /// Far outside every display, so the posted click cannot land on any window.
     private static let offscreenPoint = CGPoint(x: -10_000, y: -10_000)
 
@@ -83,6 +87,14 @@ public enum StrayTooltipSweeper {
                 && tooltip.pid != frontmostPID
                 && tooltip.frame.minY <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom)
         }
+    }
+
+    /// Whether a stray tooltip needs a click now.
+    /// - Parameters:
+    ///   - lastDismissal: When it was last clicked away, nil if never.
+    ///   - now: Current time.
+    public static func needsDismissal(lastDismissal: Date?, now: Date) -> Bool {
+        lastDismissal.map { now.timeIntervalSince($0) >= dismissalRetryDelay } ?? true
     }
 
     /// Closes `pid`'s tooltip with a mouse down/up delivered only to that app, outside all windows.

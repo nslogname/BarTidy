@@ -307,6 +307,13 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
     }
 
+    func testStrayTooltipIsDismissedAgainWhenItStaysOpen() {
+        let now = Date()
+        XCTAssertEqual(StrayTooltipSweeper.needsDismissal(lastDismissal: nil, now: now), true, "never dismissed")
+        XCTAssertEqual(StrayTooltipSweeper.needsDismissal(lastDismissal: now.addingTimeInterval(-0.4), now: now), false, "still fading out")
+        XCTAssertEqual(StrayTooltipSweeper.needsDismissal(lastDismissal: now.addingTimeInterval(-1.5), now: now), true, "still open after a click")
+    }
+
     func testStrayTooltipsAreThoseNotUnderTheirOwnIcon() {
         let tips = [
             StrayTooltipSweeper.TooltipWindow(windowNumber: 1, pid: 10, frame: CGRect(x: 1393, y: 32, width: 106, height: 21)),

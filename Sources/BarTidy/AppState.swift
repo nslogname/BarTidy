@@ -122,11 +122,11 @@ public final class AppState: ObservableObject {
 
     private var strayTooltipTask: Task<Void, Never>?
 
-    /// Stray tooltip windows already dismissed and still fading out, so each one is clicked away only once.
-    private var dismissedStrayTooltips: Set<CGWindowID> = []
+    /// When each stray tooltip still on screen was last clicked away, so a fading one is not clicked again.
+    private var strayTooltipDismissals: [CGWindowID: Date] = [:]
 
     /// Misrouted tooltips open about 1s after the cursor stops on «, so sweep often while it is near the bar.
-    private static let strayTooltipFastInterval: UInt64 = 400_000_000
+    private static let strayTooltipFastInterval: UInt64 = 150_000_000
 
     private static let strayTooltipIdleInterval: UInt64 = 2_000_000_000
 
@@ -1239,16 +1239,24 @@ public final class AppState: ObservableObject {
             return
         }
         let tooltips = StrayTooltipSweeper.onscreenTooltips()
-        dismissedStrayTooltips.formIntersection(tooltips.map(\.windowNumber))
+        let openWindows = Set(tooltips.map(\.windowNumber))
+        strayTooltipDismissals = strayTooltipDismissals.filter { openWindows.contains($0.key) }
         guard !tooltips.isEmpty, permissions.accessibilityGranted else {
             return
         }
-        let owners = Set(items.map(\.pid))
+        // By bundle ID as well: `items` keeps the old PID of an app that relaunched while its icon is folded.
+        let iconApps = Set((preferences.knownMenuBarAgentKeys ?? []).compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:)))
+        let owners = Set(items.map(\.pid)).union(
+            tooltips.map(\.pid).filter { pid in
+                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(iconApps.contains) == true
+            }
+        )
+        let now = Date()
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Cheap pass first: only read the owners' icons through Accessibility when a tooltip could be stray.
         let cursor = CursorGuard.currentCursorLocation()
         let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost, cursor: cursor)
-            .filter { !dismissedStrayTooltips.contains($0.windowNumber) }
+            .filter { StrayTooltipSweeper.needsDismissal(lastDismissal: strayTooltipDismissals[$0.windowNumber], now: now) }
         guard !candidates.isEmpty else {
             return
         }
@@ -1256,7 +1264,7 @@ public final class AppState: ObservableObject {
             .mapValues { $0.map(\.frame) }
         for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor) {
             StrayTooltipSweeper.dismiss(pid: stray.pid)
-            dismissedStrayTooltips.insert(stray.windowNumber)
+            strayTooltipDismissals[stray.windowNumber] = now
             let name = NSRunningApplication(processIdentifier: stray.pid)?.localizedName ?? "\(stray.pid)"
             log(.info, "已关闭 \(name) 被系统错误弹出的菜单栏提示框")
         }

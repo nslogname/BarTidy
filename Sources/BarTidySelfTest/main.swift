@@ -318,6 +318,14 @@ do {
     }
 }
 
+// Stray tooltips that stay open are clicked away again
+do {
+    let now = Date()
+    check(StrayTooltipSweeper.needsDismissal(lastDismissal: nil, now: now) == true, "StrayTooltipSweeper: never dismissed")
+    check(StrayTooltipSweeper.needsDismissal(lastDismissal: now.addingTimeInterval(-0.4), now: now) == false, "StrayTooltipSweeper: still fading out")
+    check(StrayTooltipSweeper.needsDismissal(lastDismissal: now.addingTimeInterval(-1.5), now: now) == true, "StrayTooltipSweeper: still open after a click")
+}
+
 // macOS 27+: placement of new apps' icons
 do {
     let marker = NewItemPlacement.markerKey
