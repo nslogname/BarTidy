@@ -77,10 +77,24 @@ public enum MenuBarAgentLayout {
         for (key, position) in updates {
             merged[key] = max(0, position)
         }
-        CFPreferencesSetValue(positionsKey as CFString, merged as CFDictionary, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-        _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        store(merged)
         let stored = readPositions()
         return updates.allSatisfy { stored[$0.key] == max(0, $0.value) }
+    }
+
+    /// Deletes saved positions.
+    /// - Parameter keys: Plist keys to delete; unknown ones are ignored.
+    public static func removePositions(_ keys: Set<String>) {
+        let current = readPositions()
+        guard !keys.isDisjoint(with: current.keys) else {
+            return
+        }
+        store(current.filter { !keys.contains($0.key) })
+    }
+
+    private static func store(_ positions: [String: Int]) {
+        CFPreferencesSetValue(positionsKey as CFString, positions as CFDictionary, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
     /// Zone of an item from its saved position, valid whether or not the item is currently visible.

@@ -359,6 +359,10 @@ do {
             isOffscreen: false, isSystemImmovable: false, currentSection: section, menuBarAgentKey: "status:\(key)::Item-0"
         )
     }
+    check(NewItemPlacement.keyToReserve(bundleID: "new", positions: positions, known: []) == fresh, "NewItemPlacement: a never seen app gets its default key reserved")
+    check(NewItemPlacement.keyToReserve(bundleID: "a", positions: positions, known: []) == nil, "NewItemPlacement: an app with a saved position is left alone")
+    check(NewItemPlacement.keyToReserve(bundleID: "old", positions: positions, known: ["status:old::Named"]) == nil, "NewItemPlacement: an app known under any name is left alone")
+    check(NewItemPlacement.order(placing: [fresh], layout: [marker, "b#0", "a#0"], section: .shown, agentKeys: agentKeys, positions: positions, anchors: anchors) == ["module:Clock", "status:a::Item-0", "status:b::Item-0", fresh, "hidden", "status:h::Item-0", "always"], "NewItemPlacement: a key without a position yet goes to the marker")
     check(NewItemPlacement.insertingMarker(into: ["x#0", "a#0", "b#0"], saved: ["a#0", marker, "b#0"], section: .hidden) == ["x#0", "a#0", marker, "b#0"], "NewItemPlacement: marker keeps its saved right neighbor")
     check(NewItemPlacement.insertingMarker(into: ["a#0", "x#0"], saved: ["a#0", marker, "gone#0"], section: .hidden) == ["a#0", marker, "x#0"], "NewItemPlacement: marker falls back to its left neighbor")
     check([NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .shown), NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .hidden)] == [[marker, "a#0"], ["a#0", marker]], "NewItemPlacement: marker without saved neighbors sits next to the spacer")

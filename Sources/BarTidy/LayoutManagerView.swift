@@ -239,9 +239,12 @@ public struct LayoutManagerView: View {
             } else {
                 Image(systemName: "hand.draw")
                     .foregroundStyle(.tertiary)
-                Text(appState.t(.footerDefaultHint))
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(appState.t(.footerDefaultHint))
+                    Text(appState.t(.newAppsBadgeHint))
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
             }
 
             Spacer()
@@ -393,6 +396,7 @@ private struct MenuBarStripZone: View {
         case .newItemsMarker:
             NewItemsMarkerTile(
                 title: appState.t(.newAppsBadge),
+                hint: appState.t(.newAppsBadgeHint),
                 language: appState.preferences.language,
                 isDragging: draggingItemKey == entry.id,
                 alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
@@ -411,6 +415,7 @@ private struct MenuBarStripZone: View {
 /// Draggable placeholder for icons of apps BarTidy has not seen yet.
 private struct NewItemsMarkerTile: View {
     let title: String
+    let hint: String
     let language: AppLanguage
     let isDragging: Bool
     let alwaysHiddenEnabled: Bool
@@ -425,7 +430,7 @@ private struct NewItemsMarkerTile: View {
             .padding(.vertical, 4)
             .background(Capsule().fill(Color.purple.opacity(0.85)))
             .opacity(isDragging ? 0.35 : 1)
-            .help(title)
+            .help(hint)
             .contextMenu {
                 Button(L10n.text(.menuMoveToShown, lang: language)) { onMoveTo(.shown) }
                 Button(L10n.text(.menuMoveToHidden, lang: language)) { onMoveTo(.hidden) }

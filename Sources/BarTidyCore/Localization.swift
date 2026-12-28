@@ -101,6 +101,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case capturingIcons
     case rescueNow
     case newAppsBadge
+    case newAppsBadgeHint
     case dropHerePlaceholder
     case footerDefaultHint
     case footerDraftPending
@@ -419,6 +420,13 @@ public enum L10n {
             .en: "New Apps Default",
             .ja: "新規アプリの既定",
             .ko: "새 앱 기본 위치"
+        ],
+        .newAppsBadgeHint: [
+            .zhHans: "「新应用默认」只对第一次出现的应用生效，以前出现过的应用保持原位。",
+            .zhHant: "「新應用預設」只對第一次出現的應用生效，以前出現過的應用保持原位。",
+            .en: "“New Apps Default” only affects apps whose icon appears for the first time. Known apps keep their place.",
+            .ja: "「新規アプリの既定」は初めて現れたアプリにのみ適用され、既知のアプリの位置は変わりません。",
+            .ko: "'새 앱 기본 위치'는 처음 나타난 앱에만 적용되며, 기존 앱은 원래 위치를 유지합니다."
         ],
         .dropHerePlaceholder: [
             .zhHans: "拖动图标到此处",

@@ -520,6 +520,10 @@ final class BarTidyCoreTests: XCTestCase {
                 isOffscreen: false, isSystemImmovable: false, currentSection: section, menuBarAgentKey: "status:\(key)::Item-0"
             )
         }
+        XCTAssertEqual(NewItemPlacement.keyToReserve(bundleID: "new", positions: positions, known: []), fresh, "a never seen app gets its default key reserved")
+        XCTAssertEqual(NewItemPlacement.keyToReserve(bundleID: "a", positions: positions, known: []), nil, "an app with a saved position is left alone")
+        XCTAssertEqual(NewItemPlacement.keyToReserve(bundleID: "old", positions: positions, known: ["status:old::Named"]), nil, "an app known under any name is left alone")
+        XCTAssertEqual(NewItemPlacement.order(placing: [fresh], layout: [marker, "b#0", "a#0"], section: .shown, agentKeys: agentKeys, positions: positions, anchors: anchors), ["module:Clock", "status:a::Item-0", "status:b::Item-0", fresh, "hidden", "status:h::Item-0", "always"], "a key without a position yet goes to the marker")
         XCTAssertEqual(NewItemPlacement.insertingMarker(into: ["x#0", "a#0", "b#0"], saved: ["a#0", marker, "b#0"], section: .hidden), ["x#0", "a#0", marker, "b#0"], "marker keeps its saved right neighbor")
         XCTAssertEqual(NewItemPlacement.insertingMarker(into: ["a#0", "x#0"], saved: ["a#0", marker, "gone#0"], section: .hidden), ["a#0", marker, "x#0"], "marker falls back to its left neighbor")
         XCTAssertEqual([NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .shown), NewItemPlacement.insertingMarker(into: ["a#0"], saved: [], section: .hidden)], [[marker, "a#0"], ["a#0", marker]], "marker without saved neighbors sits next to the spacer")

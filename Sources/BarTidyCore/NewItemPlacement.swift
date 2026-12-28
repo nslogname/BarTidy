@@ -10,6 +10,9 @@ public enum NewItemPlacement {
     /// More new apps than this at once means the saved positions were reset or renamed, not that apps were installed.
     public static let maxNewAppsPerPass = 5
 
+    /// AppKit's autosave name for an app's first status item.
+    private static let defaultAutosaveName = "Item-0"
+
     /// Adds the marker to a section's live order, next to the neighbors it was saved with.
     /// - Parameters:
     ///   - live: Current persistence keys, left to right.
@@ -109,6 +112,18 @@ public enum NewItemPlacement {
         }
         let moves = Dictionary(atMarker.map { ($0, section) }, uniquingKeysWith: { first, _ in first })
         return MenuBarAgentLayout.order(moving: moves, in: order, anchors: anchors)
+    }
+
+    /// Key to save a position under before a just launched app creates its icon, so the icon appears at the marker
+    /// right away. MenuBarAgent itself saves a new icon's position only about 10s after it appeared.
+    /// - Parameters:
+    ///   - bundleID: The launched app.
+    ///   - positions: Saved positions.
+    ///   - known: Keys seen before.
+    /// - Returns: The key AppKit gives an app's first icon unless the app names it, or nil when the app already had one.
+    public static func keyToReserve(bundleID: String, positions: [String: Int], known: Set<String>) -> String? {
+        let hadIcon = known.union(positions.keys).contains { MenuBarAgentLayout.bundleID(ofStatusKey: $0) == bundleID }
+        return hadIcon ? nil : MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: defaultAutosaveName)
     }
 
     /// Whether the icons on screen follow their saved positions. MenuBarAgent usually applies a rewrite at once,
