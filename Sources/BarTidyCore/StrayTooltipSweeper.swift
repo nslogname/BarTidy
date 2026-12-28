@@ -4,9 +4,9 @@ import Foundation
 /// Closes status item tooltips that macOS 27 opens for the wrong item and then never closes.
 ///
 /// Icons that do not fit are stacked under the « button. When the cursor crosses it, one of those apps gets a mouse
-/// enter but never an exit, so about a second later its tooltip opens wherever the cursor is by then, and stays.
-/// A click posted within that second should keep it from opening; the sweep closes any that open anyway. A genuine status item tooltip opens at the
-/// cursor, right below its icon. AppKit closes an app's tooltip on any mouse down, so one click posted only to
+/// enter but never an exit, so its tooltip opens a second or more later wherever the cursor is by then, and stays.
+/// Clicks posted until then should keep it from opening (see `OverflowTouchTracker`); the sweep closes any that open
+/// anyway. A genuine status item tooltip opens at the cursor, right below its icon. AppKit closes an app's tooltip on any mouse down, so one click posted only to
 /// that app, far outside every window, removes it without clicking anything.
 public enum StrayTooltipSweeper {
     public struct TooltipWindow: Equatable, Sendable {
@@ -25,7 +25,7 @@ public enum StrayTooltipSweeper {
     /// Window level AppKit tooltips use (observed on macOS 27; there is no named CGWindowLevelKey for it).
     private static let toolTipWindowLevel = 103
 
-    /// Status item tooltips open right below the menu bar; anything lower belongs to a regular app window.
+    /// Status item tooltips open right below the menu bar; anything lower may belong to a regular app window.
     private static let menuBarTooltipMaxTop: CGFloat = 48
     /// Misrouted tooltips can sit below the bar (observed at y≈56), so the cursor-aware check allows more room.
     private static let menuBarTooltipMaxBottom: CGFloat = 90
@@ -68,13 +68,17 @@ public enum StrayTooltipSweeper {
     ///   - statusItemOwners: Apps that own at least one status item.
     ///   - visibleItemFrames: Frames of the status items visible in the menu bar right now, per app.
     ///   - frontmostPID: The active app, whose tooltips usually come from its own windows.
-    /// - Returns: Tooltips right below the menu bar that do not start under one of their app's visible icons.
+    ///   - cursor: Cursor in the same coordinates, nil if unknown.
+    ///   - windowOwners: Apps with an open window (see `windowOwners()`), nil if unknown. The tooltip of an app that
+    ///     has none can only come from its status item, however far below the menu bar it opened.
+    /// - Returns: Status item tooltips that do not belong to a visible icon under the cursor.
     public static func strays(
         in tooltips: [TooltipWindow],
         statusItemOwners: Set<pid_t>,
         visibleItemFrames: [pid_t: [CGRect]],
         frontmostPID: pid_t?,
-        cursor: CGPoint? = nil
+        cursor: CGPoint? = nil,
+        windowOwners: Set<pid_t>? = nil
     ) -> [TooltipWindow] {
         tooltips.filter { tooltip in
             let icons = visibleItemFrames[tooltip.pid] ?? []
@@ -85,10 +89,11 @@ public enum StrayTooltipSweeper {
             let isHoveredOwnIcon = cursor.map { point in
                 icons.contains { $0.insetBy(dx: -tooltipIconSlack, dy: -tooltipIconSlack).contains(point) }
             } ?? true
+            let hasNoWindow = windowOwners.map { !$0.contains(tooltip.pid) } ?? false
             return statusItemOwners.contains(tooltip.pid)
                 && (!isUnderOwnIcon || !isHoveredOwnIcon)
                 && tooltip.pid != frontmostPID
-                && tooltip.frame.minY <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom)
+                && (hasNoWindow || tooltip.frame.minY <= (cursor == nil ? menuBarTooltipMaxTop : menuBarTooltipMaxBottom))
         }
     }
 
@@ -105,12 +110,12 @@ public enum StrayTooltipSweeper {
         return path.intersects(area.insetBy(dx: -overflowSlack, dy: -overflowSlack))
     }
 
-    /// Whether an app shows any window besides tooltips. A posted click could close its open menu or popover.
-    public static func hasOpenWindow(pid: pid_t) -> Bool {
+    /// Apps showing any window besides tooltips, including open menus and popovers. Hosted status items do not count.
+    public static func windowOwners() -> Set<pid_t> {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
-        return list.contains {
-            ($0[kCGWindowOwnerPID as String] as? pid_t) == pid && ($0[kCGWindowLayer as String] as? Int) != toolTipWindowLevel
-        }
+        return Set(list.compactMap { info in
+            (info[kCGWindowLayer as String] as? Int) == toolTipWindowLevel ? nil : info[kCGWindowOwnerPID as String] as? pid_t
+        })
     }
 
     /// Whether a stray tooltip needs a click now.

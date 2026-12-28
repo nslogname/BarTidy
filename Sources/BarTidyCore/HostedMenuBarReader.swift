@@ -159,6 +159,11 @@ public enum HostedMenuBarReader {
         public let frame: CGRect
         /// Apps owning those icons.
         public let pids: Set<pid_t>
+
+        public init(frame: CGRect, pids: Set<pid_t>) {
+            self.frame = frame
+            self.pids = pids
+        }
     }
 
     /// Reads the icons stacked under the « button.

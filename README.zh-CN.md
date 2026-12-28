@@ -199,7 +199,7 @@ BarTidy 运行时根据 macOS 版本选择处理路径。下表列出各路径�
 
 ### 已知问题（macOS 27）
 
-- **错位的提示框。** 放不下的图标会叠在 `«` 下面，仍能感应到鼠标。所以鼠标碰到 `«` 约 1 秒后，可能在鼠标当时的位置弹出某个折叠应用的提示框（实测是 JetBrains Toolbox）。BarTidy 会在弹出前取消，仍然弹出的会自动关闭。
+- **错位的提示框。** 放不下的图标会叠在 `«` 下面，仍能感应到鼠标。所以鼠标碰到 `«` 约 1 秒后，可能在鼠标当时的位置弹出某个折叠应用的提示框（实测是 JetBrains Toolbox）。BarTidy 会尽量在弹出前取消；仍有少数会弹出来，一般一两秒内自动关闭。
 - **实时活动胶囊。** 系统的「无障碍服务」指示器始终可见，无法折叠。
 - **Popup Bar 中没有「始终隐藏」区。** 始终隐藏的图标可以用 `Option` + 点击 `•••` 展开，或在布局管理器中管理。
 - **Popup Bar 点击折叠图标。** 会先展开对应区域，再转发点击。尚未对每个应用都做过验证。
@@ -235,6 +235,7 @@ BarTidy
 │   ├── HostedMenuBarReader.swift        # macOS 27：通过辅助功能读取托管菜单栏
 │   ├── MenuBarAgentLayout.swift         # macOS 27：保存位置的规划与分区锚点
 │   ├── MenuBarSpacing.swift             # 图标间距预设及其全局键
+│   ├── OverflowTouchTracker.swift       # 记录鼠标碰到 «，提前取消提示框（macOS 27）
 │   ├── StrayTooltipSweeper.swift        # 关闭错位的提示框（macOS 27）
 │   ├── IconMover.swift                  # Cmd+拖动移动（macOS 14/15/26）
 │   ├── IconCaptureEngine.swift          # 图标预览、磁盘缓存、App 图标回退
@@ -308,7 +309,7 @@ BarTidy 同一时间只允许运行一个副本。第二次启动会把请求交
 ## 后续计划（Roadmap）
 
 - [ ] 在真机上验证 macOS 14/15 和 26
-- [x] 找出 macOS 27 上错位提示框的根因
+- [ ] 让 macOS 27 上错位的提示框完全不再弹出
 - [ ] 支持从 Popup Bar 访问「始终隐藏」区的图标
 - [ ] 全局快捷键一键展开或收起「隐藏」区，或打开快速搜索
 - [x] Homebrew Cask 一键安装（`brew install --cask nslogname/tap/bartidy`）

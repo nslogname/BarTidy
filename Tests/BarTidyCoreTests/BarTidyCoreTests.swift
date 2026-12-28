@@ -350,6 +350,45 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertTrue(genuine.isEmpty)
     }
 
+    func testTooltipFarBelowBarIsStrayOnlyWhenItsAppHasNoWindow() {
+        let farBelow = StrayTooltipSweeper.TooltipWindow(windowNumber: 9, pid: 20, frame: CGRect(x: 1243, y: 142, width: 105, height: 21))
+        let cursor = CGPoint(x: 1086, y: 888)
+
+        let windowless = StrayTooltipSweeper.strays(in: [farBelow], statusItemOwners: [20], visibleItemFrames: [:], frontmostPID: 30, cursor: cursor, windowOwners: [30])
+        XCTAssertEqual(windowless.map(\.windowNumber), [9])
+
+        let fromOwnWindow = StrayTooltipSweeper.strays(in: [farBelow], statusItemOwners: [20], visibleItemFrames: [:], frontmostPID: 30, cursor: cursor, windowOwners: [20, 30])
+        XCTAssertTrue(fromOwnWindow.isEmpty)
+
+        let notAStatusItemApp = StrayTooltipSweeper.strays(in: [farBelow], statusItemOwners: [], visibleItemFrames: [:], frontmostPID: 30, cursor: cursor, windowOwners: [30])
+        XCTAssertTrue(notAStatusItemApp.isEmpty)
+    }
+
+    func testOverflowTouchOutlivesTheOverflowButton() {
+        let stack = HostedMenuBarReader.OverflowStack(frame: CGRect(x: 982, y: 0, width: 30, height: 33), pids: [10, 20])
+        let onStack = CGPoint(x: 1000, y: 16), away = CGPoint(x: 737, y: 14), t0 = Date(timeIntervalSince1970: 1_000)
+
+        // Touched, then Hidden collapsed and « vanished: the tooltip opened 3s later (observed on 2026-12-28).
+        var collapsed = OverflowTouchTracker()
+        collapsed.update(stack: stack)
+        collapsed.track(cursor: onStack, isExpanded: true, now: t0)
+        XCTAssertEqual(collapsed.takePIDsToCancel(now: t0), [10, 20], "touching « cancels the stacked apps' tooltips")
+        XCTAssertEqual(collapsed.takePIDsToCancel(now: t0.addingTimeInterval(0.1)), [], "no second click right away")
+        collapsed.update(stack: nil)
+        collapsed.track(cursor: away, isExpanded: false, now: t0.addingTimeInterval(3))
+        XCTAssertEqual(collapsed.takePIDsToCancel(now: t0.addingTimeInterval(3)), [10, 20], "still cancelled 3s later without «")
+        XCTAssertEqual(collapsed.takePIDsToCancel(now: t0.addingTimeInterval(6)), [], "stops once no tooltip is expected")
+
+        // « comes back under a resting cursor: caught before the next reading, but not while everything is collapsed.
+        var expanding = OverflowTouchTracker()
+        expanding.update(stack: stack)
+        expanding.update(stack: nil)
+        expanding.track(cursor: onStack, isExpanded: false, now: t0)
+        XCTAssertEqual(expanding.takePIDsToCancel(now: t0), [], "resting there while collapsed is no touch")
+        expanding.track(cursor: onStack, isExpanded: true, now: t0)
+        XCTAssertEqual(expanding.takePIDsToCancel(now: t0), [10, 20], "expansion under the cursor counts as a touch")
+    }
+
     func testEmptyHostedCropIsNotAVisibleIcon() {
         func rgbaImage(alphaAt index: Int?) -> CGImage {
             var pixels = [UInt8](repeating: 0, count: 4 * 4 * 4)

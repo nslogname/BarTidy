@@ -130,24 +130,15 @@ public final class AppState: ObservableObject {
 
     private static let strayTooltipIdleInterval: UInt64 = 2_000_000_000
 
-    /// Icons stacked under « as of `overflowStackReadDate`; see `preventOverflowTooltips`.
-    private var overflowStack: HostedMenuBarReader.OverflowStack?
+    /// Keep sweeping often this long after the cursor left the bar: the tooltip opens later, wherever the cursor is.
+    private static let strayTooltipFollowUp: TimeInterval = 4
+
+    /// Icons under « and the cursor's last touch of them; see `preventOverflowTooltips`.
+    private var overflowTouch = OverflowTouchTracker()
 
     private var overflowStackReadDate: Date = .distantPast
 
-    private var previousCursor: CGPoint?
-
-    /// When the cursor last touched «, and when its stacked apps were last sent a click.
-    private var overflowTouchDate: Date = .distantPast
-
-    private var overflowClickDate: Date = .distantPast
-
     private static let overflowStackMaxAge: TimeInterval = 1
-
-    /// Tooltips open about 1s after the cursor enters, so keep clicking a little longer than that.
-    private static let overflowTooltipWindow: TimeInterval = 1.3
-
-    private static let overflowClickInterval: TimeInterval = 0.3
 
     private var popupPanel: PopupBarPanel?
     private var lastToggleDate: Date = .distantPast
@@ -1215,6 +1206,10 @@ public final class AppState: ObservableObject {
     private func setExpansionState(hidden: Bool, alwaysHidden: Bool) {
         statusBar.setExpanded(hidden: hidden, alwaysHidden: alwaysHidden)
         syncExpansionPublishedState()
+        if hidden || alwaysHidden {
+            // « appears now. An idle sweep could sleep through a quick touch and collapse.
+            startStrayTooltipSweep()
+        }
     }
 
     private func syncExpansionPublishedState() {
@@ -1245,17 +1240,22 @@ public final class AppState: ObservableObject {
     /// The hosted check runs per sweep because the toggle's window may not be hosted yet right after setup.
     private func startStrayTooltipSweep() {
         let idleInterval = Double(Self.strayTooltipIdleInterval) / 1_000_000_000
+        strayTooltipTask?.cancel()
         strayTooltipTask = Task { @MainActor [weak self] in
             var lastSweep = Date.distantPast
+            var lastNear = Date.distantPast
             while !Task.isCancelled {
                 guard let self else { return }
-                let isNear = Self.isCursorNearMenuBar()
-                let isFast = isNear || self.isHiddenExpanded || self.overflowStack != nil
+                if Self.isCursorNearMenuBar() {
+                    lastNear = Date()
+                }
+                let mayOpenTooltip = Date().timeIntervalSince(lastNear) < Self.strayTooltipFollowUp || self.overflowTouch.isPending(now: Date())
+                let isFast = mayOpenTooltip || self.isHiddenExpanded || self.overflowTouch.isStackShown
                 try? await Task.sleep(nanoseconds: isFast ? Self.strayTooltipFastInterval : Self.strayTooltipIdleInterval)
                 if isFast {
                     await self.preventOverflowTooltips()
                 }
-                if isNear || Date().timeIntervalSince(lastSweep) >= idleInterval {
+                if mayOpenTooltip || Date().timeIntervalSince(lastSweep) >= idleInterval {
                     lastSweep = Date()
                     self.sweepStrayTooltips()
                 }
@@ -1270,22 +1270,15 @@ public final class AppState: ObservableObject {
         }
         if Date().timeIntervalSince(overflowStackReadDate) >= Self.overflowStackMaxAge {
             overflowStackReadDate = Date()
-            overflowStack = await Task.detached(priority: .userInitiated) { HostedMenuBarReader.readOverflowStack() }.value
+            let stack = await Task.detached(priority: .userInitiated) { HostedMenuBarReader.readOverflowStack() }.value
+            overflowTouch.update(stack: stack)
         }
-        let start = previousCursor ?? cursor
-        previousCursor = cursor
-        guard let stack = overflowStack else { return }
-
         let now = Date()
-        if StrayTooltipSweeper.cursorCrossed(stack.frame, from: start, to: cursor) {
-            overflowTouchDate = now
-        }
-        guard now.timeIntervalSince(overflowTouchDate) < Self.overflowTooltipWindow,
-              now.timeIntervalSince(overflowClickDate) >= Self.overflowClickInterval else {
-            return
-        }
-        overflowClickDate = now
-        for pid in stack.pids where !StrayTooltipSweeper.hasOpenWindow(pid: pid) {
+        overflowTouch.track(cursor: cursor, isExpanded: isHiddenExpanded || isAlwaysHiddenExpanded, now: now)
+        let pids = overflowTouch.takePIDsToCancel(now: now)
+        guard !pids.isEmpty else { return }
+        // A posted click could close an app's open menu or popover.
+        for pid in pids.subtracting(StrayTooltipSweeper.windowOwners()) {
             StrayTooltipSweeper.dismiss(pid: pid)
         }
     }
@@ -1311,14 +1304,15 @@ public final class AppState: ObservableObject {
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Cheap pass first: only read the owners' icons through Accessibility when a tooltip could be stray.
         let cursor = CursorGuard.currentCursorLocation()
-        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost, cursor: cursor)
+        let windowOwners = StrayTooltipSweeper.windowOwners()
+        let candidates = StrayTooltipSweeper.strays(in: tooltips, statusItemOwners: owners, visibleItemFrames: [:], frontmostPID: frontmost, cursor: cursor, windowOwners: windowOwners)
             .filter { StrayTooltipSweeper.needsDismissal(lastDismissal: strayTooltipDismissals[$0.windowNumber], now: now) }
         guard !candidates.isEmpty else {
             return
         }
         let visible = Dictionary(grouping: HostedMenuBarReader.readVisibleEntries(of: Set(candidates.map(\.pid))), by: \.pid)
             .mapValues { $0.map(\.frame) }
-        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor) {
+        for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor, windowOwners: windowOwners) {
             StrayTooltipSweeper.dismiss(pid: stray.pid)
             strayTooltipDismissals[stray.windowNumber] = now
             let name = NSRunningApplication(processIdentifier: stray.pid)?.localizedName ?? "\(stray.pid)"

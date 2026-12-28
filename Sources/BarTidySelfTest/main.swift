@@ -591,6 +591,42 @@ do {
     check(misroutedNow.map(\.windowNumber) == [7], "Stray tooltip below the bar is caught when the cursor is not over its owner's icon")
     let genuineNow = StrayTooltipSweeper.strays(in: [onIcon], statusItemOwners: [20], visibleItemFrames: visible, frontmostPID: 30, cursor: iconCursor)
     check(genuineNow.isEmpty, "Genuine tooltip under its icon is kept while the cursor is over that icon")
+
+    // Misrouted tooltip far below the bar (y≈142): only an app without windows can have opened it for its status item.
+    let farBelow = StrayTooltipSweeper.TooltipWindow(windowNumber: 9, pid: 20, frame: CGRect(x: 1243, y: 142, width: 105, height: 21))
+    let awayCursor = CGPoint(x: 1086, y: 888)
+    let windowless = StrayTooltipSweeper.strays(in: [farBelow], statusItemOwners: [20], visibleItemFrames: [:], frontmostPID: 30, cursor: awayCursor, windowOwners: [30])
+    check(windowless.map(\.windowNumber) == [9], "Tooltip far below the bar is stray when its app has no window")
+    let fromOwnWindow = StrayTooltipSweeper.strays(in: [farBelow], statusItemOwners: [20], visibleItemFrames: [:], frontmostPID: 30, cursor: awayCursor, windowOwners: [20, 30])
+    check(fromOwnWindow.isEmpty, "Tooltip far below the bar is kept when its app has a window open")
+    let notAStatusItemApp = StrayTooltipSweeper.strays(in: [farBelow], statusItemOwners: [], visibleItemFrames: [:], frontmostPID: 30, cursor: awayCursor, windowOwners: [30])
+    check(notAStatusItemApp.isEmpty, "Tooltip of an app without status items is kept")
+}
+
+// 16b. Regression: tooltips of icons under « are still cancelled after « disappeared
+do {
+    let stack = HostedMenuBarReader.OverflowStack(frame: CGRect(x: 982, y: 0, width: 30, height: 33), pids: [10, 20])
+    let onStack = CGPoint(x: 1000, y: 16), away = CGPoint(x: 737, y: 14), t0 = Date(timeIntervalSince1970: 1_000)
+
+    // Touched, then Hidden collapsed and « vanished: the tooltip opened 3s later (observed on 2026-12-28).
+    var collapsed = OverflowTouchTracker()
+    collapsed.update(stack: stack)
+    collapsed.track(cursor: onStack, isExpanded: true, now: t0)
+    check(collapsed.takePIDsToCancel(now: t0) == [10, 20], "OverflowTouchTracker: touching « cancels the stacked apps' tooltips")
+    check(collapsed.takePIDsToCancel(now: t0.addingTimeInterval(0.1)) == [], "OverflowTouchTracker: no second click right away")
+    collapsed.update(stack: nil)
+    collapsed.track(cursor: away, isExpanded: false, now: t0.addingTimeInterval(3))
+    check(collapsed.takePIDsToCancel(now: t0.addingTimeInterval(3)) == [10, 20], "OverflowTouchTracker: still cancelled 3s later without «")
+    check(collapsed.takePIDsToCancel(now: t0.addingTimeInterval(6)) == [], "OverflowTouchTracker: stops once no tooltip is expected")
+
+    // « comes back under a resting cursor: caught before the next reading, but not while everything is collapsed.
+    var expanding = OverflowTouchTracker()
+    expanding.update(stack: stack)
+    expanding.update(stack: nil)
+    expanding.track(cursor: onStack, isExpanded: false, now: t0)
+    check(expanding.takePIDsToCancel(now: t0) == [], "OverflowTouchTracker: resting there while collapsed is no touch")
+    expanding.track(cursor: onStack, isExpanded: true, now: t0)
+    check(expanding.takePIDsToCancel(now: t0) == [10, 20], "OverflowTouchTracker: expansion under the cursor counts as a touch")
 }
 
 // 17. Regression: cross-section drop points land at the intended zone edge, not one slot past the flush neighbor
