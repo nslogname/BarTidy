@@ -225,6 +225,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var collapseAfterPopupClick: Bool = true
     /// macOS 27.3+: keep the "System & App Protection Override" icon out of the menu bar (see `ProtectionIndicator`).
     public var hidesProtectionIndicator: Bool = false
+    /// The user went on without Screen Recording, so the permission guide no longer opens for it.
+    public var skipsScreenRecording: Bool = false
     /// Automatically check GitHub Releases for newer versions on startup (non-intrusive).
     public var autoCheckForUpdates: Bool = true
 
@@ -247,6 +249,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.autoHealOnAppLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoHealOnAppLaunch) ?? true
         self.collapseAfterPopupClick = try c.decodeIfPresent(Bool.self, forKey: .collapseAfterPopupClick) ?? true
         self.hidesProtectionIndicator = try c.decodeIfPresent(Bool.self, forKey: .hidesProtectionIndicator) ?? false
+        self.skipsScreenRecording = try c.decodeIfPresent(Bool.self, forKey: .skipsScreenRecording) ?? false
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
     }
 

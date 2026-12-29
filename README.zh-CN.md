@@ -255,6 +255,7 @@ BarTidy
 │   ├── WatchdogCoordinator.swift        # 应用启动、退出与显示器变化的监听
 │   ├── AppState.swift                   # 唯一的数据源，以及「应用」流程
 │   ├── LayoutManagerView.swift          # 带实时预览的布局编辑器
+│   ├── PermissionGuideView.swift        # 缺少权限时显示的授权引导页
 │   ├── PopupBarPanel.swift              # Popup Bar 面板
 │   ├── SettingsView.swift               # 设置窗口
 │   ├── MenuBarAppRelauncher.swift       # 间距改动后重新启动菜单栏应用
@@ -271,7 +272,9 @@ BarTidy
 
 BarTidy **不收集任何遥测数据**。它唯一的网络请求是启动时对 GitHub Releases 的更新检查，可以在 **设置 → 通用设置 → 软件更新** 中关闭。
 
-- **辅助功能**（移动图标、Popup Bar 点击、以及在 macOS 26、27 上读取图标时需要）：用于模拟 `⌘` + 拖动和点击、读取菜单栏布局，以及修复屏幕外的图标。
+缺少权限时，BarTidy 启动后会直接打开授权引导页。
+
+- **辅助功能**（macOS 27.3 起叫**系统与App保护覆盖**；移动图标、Popup Bar 点击、以及在 macOS 26、27 上读取图标时需要）：用于模拟 `⌘` + 拖动和点击、读取菜单栏布局，以及修复屏幕外的图标。
 - **屏幕录制**（可选）：ScreenCaptureKit 用它截取菜单栏图标的预览。没有这个权限时，BarTidy 改用 App 图标或 SF Symbols。
 
 BarTidy 会写入以下位置：

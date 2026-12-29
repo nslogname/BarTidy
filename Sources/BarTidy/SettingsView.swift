@@ -35,6 +35,17 @@ public struct SettingsRootView: View {
     }
 
     public var body: some View {
+        Group {
+            if appState.isShowingPermissionGuide {
+                PermissionGuideView(appState: appState)
+            } else {
+                tabs
+            }
+        }
+        .frame(minWidth: 740, minHeight: 520)
+    }
+
+    private var tabs: some View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -92,7 +103,6 @@ public struct SettingsRootView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .frame(minWidth: 740, minHeight: 520)
     }
 }
 

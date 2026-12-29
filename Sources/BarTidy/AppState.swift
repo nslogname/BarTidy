@@ -26,6 +26,7 @@ public final class AppState: ObservableObject {
     @Published public var items: [MenuBarItemSnapshot] = []
     @Published public var itemIcons: [String: CapturedMenuItemIcon] = [:]
     @Published public var permissions: PermissionManager.Status = PermissionManager.currentStatus()
+    @Published public private(set) var isShowingPermissionGuide = false
     @Published public var isHiddenExpanded: Bool = false
     @Published public var isAlwaysHiddenExpanded: Bool = false
     @Published public var isPopupBarVisible: Bool = false {
@@ -129,6 +130,10 @@ public final class AppState: ObservableObject {
     private let updateWindowController = UpdateWindowController()
 
     private var isLoadingPreferences = false
+
+    /// The user chose "Later"; the guide stays away until BarTidy starts again.
+    private var hasPostponedPermissionGuide = false
+
     private var autoCollapseTask: Task<Void, Never>?
 
     /// Windows on screen when the zones last expanded; only popups opened since then hold back auto-collapse.
@@ -261,6 +266,34 @@ public final class AppState: ObservableObject {
 
     public func refreshPermissions() {
         permissions = PermissionManager.currentStatus()
+    }
+
+    // MARK: - Permission Guide
+
+    /// Decides whether the settings window shows the permission guide instead of its tabs.
+    public func updatePermissionGuide() {
+        refreshPermissions()
+        isShowingPermissionGuide = !hasPostponedPermissionGuide && permissions.needsGuide(preferences: preferences)
+    }
+
+    /// Picks up grants made in System Settings, then does the alignment that launch had to skip without Accessibility.
+    public func followPermissionGrants() async {
+        let current = PermissionManager.currentStatus()
+        guard current != permissions else { return }
+        let isNewlyTrusted = current.accessibilityGranted && !permissions.accessibilityGranted
+        permissions = current
+        if isNewlyTrusted {
+            await reconcileAndRefresh(trigger: "授权后对齐", quietIfClean: true, forceCapturePreviews: true, rescueOnly: false)
+        }
+    }
+
+    public func closePermissionGuide() {
+        if !permissions.accessibilityGranted {
+            hasPostponedPermissionGuide = true
+        } else if !permissions.screenRecordingGranted {
+            preferences.skipsScreenRecording = true
+        }
+        isShowingPermissionGuide = false
     }
 
     public func refreshMenuBarSpacing() {

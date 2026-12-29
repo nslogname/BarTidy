@@ -334,6 +334,22 @@ do {
     check(ProtectionIndicator.style(hidesIcon: true, isPillAllowed: true) == .pill, "ProtectionIndicator: a pill turned on in System Settings wins")
 }
 
+// The permission guide opens for Accessibility every time, for Screen Recording only until it is skipped
+do {
+    func status(_ accessibility: Bool, _ screenRecording: Bool) -> PermissionManager.Status {
+        PermissionManager.Status(accessibilityGranted: accessibility, screenRecordingGranted: screenRecording)
+    }
+    var prefs = BarTidyPreferences()
+    check(!status(true, true).needsGuide(preferences: prefs), "PermissionGuide: nothing missing, no guide")
+    check(status(true, false).needsGuide(preferences: prefs), "PermissionGuide: Screen Recording missing")
+    prefs.skipsScreenRecording = true
+    check(!status(true, false).needsGuide(preferences: prefs), "PermissionGuide: Screen Recording skipped")
+    check(status(false, true).needsGuide(preferences: prefs), "PermissionGuide: Accessibility cannot be skipped for good")
+    prefs.skipsScreenRecording = false
+    prefs.iconStyle = .appIcon
+    check(!status(true, false).needsGuide(preferences: prefs), "PermissionGuide: app icons need no Screen Recording")
+}
+
 // Menus and popovers opened from an icon hold back auto-collapse
 do {
     let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)

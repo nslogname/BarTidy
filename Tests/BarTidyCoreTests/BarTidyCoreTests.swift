@@ -325,6 +325,21 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(ProtectionIndicator.style(hidesIcon: true, isPillAllowed: true), .pill, "turned on in System Settings")
     }
 
+    func testPermissionGuideOpensOnlyWhileAPermissionIsMissing() {
+        func status(_ accessibility: Bool, _ screenRecording: Bool) -> PermissionManager.Status {
+            PermissionManager.Status(accessibilityGranted: accessibility, screenRecordingGranted: screenRecording)
+        }
+        var prefs = BarTidyPreferences()
+        XCTAssertFalse(status(true, true).needsGuide(preferences: prefs))
+        XCTAssertTrue(status(true, false).needsGuide(preferences: prefs))
+        prefs.skipsScreenRecording = true
+        XCTAssertFalse(status(true, false).needsGuide(preferences: prefs))
+        XCTAssertTrue(status(false, true).needsGuide(preferences: prefs), "Accessibility cannot be skipped for good")
+        prefs.skipsScreenRecording = false
+        prefs.iconStyle = .appIcon
+        XCTAssertFalse(status(true, false).needsGuide(preferences: prefs), "app icons need no Screen Recording")
+    }
+
     func testStatusItemPopupsHoldBackAutoCollapse() {
         let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         let lowerDisplay = CGRect(x: 0, y: 1117, width: 1920, height: 1080)

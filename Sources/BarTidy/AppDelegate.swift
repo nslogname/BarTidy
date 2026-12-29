@@ -20,8 +20,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             self?.openSettingsWindow()
         }
 
-        // On first launch without Accessibility permission, open the settings window so the user sees guidance.
-        if !PermissionManager.currentStatus().accessibilityGranted {
+        // Go straight to the permission guide while a permission is missing.
+        appState.updatePermissionGuide()
+        if appState.isShowingPermissionGuide {
             openSettingsWindow()
         }
         scheduleToggleVisibilityCheck()
@@ -40,6 +41,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     public func openSettingsWindow() {
+        appState.updatePermissionGuide()
         if let existing = settingsWindow {
             NSApp.activate(ignoringOtherApps: true)
             existing.makeKeyAndOrderFront(nil)
@@ -65,6 +67,9 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private func scheduleToggleVisibilityCheck() {
         Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: Self.toggleVisibilityCheckDelay)
+            guard let guideStates = self?.appState.$isShowingPermissionGuide.values else { return }
+            // An alert would cover the permission guide.
+            for await isShowingGuide in guideStates where !isShowingGuide { break }
             guard let self, !self.appState.statusBar.isToggleVisibleToUser() else { return }
             self.appState.log(.warning, "菜单栏图标不可见，已打开设置窗口")
             self.openSettingsWindow()

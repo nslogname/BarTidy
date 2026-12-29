@@ -13,6 +13,18 @@ public enum PermissionManager {
             self.accessibilityGranted = accessibilityGranted
             self.screenRecordingGranted = screenRecordingGranted
         }
+
+        /// Whether to show the permission guide. Screen Recording is optional: it only counts while it would be used
+        /// and until the user has gone on without it.
+        public func needsGuide(preferences: BarTidyPreferences) -> Bool {
+            if !accessibilityGranted { return true }
+            return !screenRecordingGranted && preferences.iconStyle == .captured && !preferences.skipsScreenRecording
+        }
+    }
+
+    /// macOS 27.3 renamed "Accessibility" to "System & App Protection Override" and changed how apps are added there.
+    public static var isAccessibilityRenamed: Bool {
+        ProtectionIndicator.isSupported
     }
 
     public static func currentStatus() -> Status {

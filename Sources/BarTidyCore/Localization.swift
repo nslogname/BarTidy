@@ -197,6 +197,17 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case permGranted
     case permNotGranted
     case btnOpenSystemSettings
+    case permGuideTitle
+    case permGuideSubtitle
+    case permGuideRequired
+    case permGuideOptional
+    case permGuideOverrideTitle
+    case permGuideOverrideSteps
+    case permGuideAccessibilitySteps
+    case permGuideScreenRecordingSteps
+    case permGuideWaiting
+    case permGuideLater
+    case permGuideContinue
     case logsHeading
     case btnRefreshPermissions
     case btnRunSelfHeal
@@ -907,6 +918,83 @@ public enum L10n {
             .en: "Not Granted",
             .ja: "未許可",
             .ko: "미허용"
+        ],
+        .permGuideTitle: [
+            .zhHans: "完成授权，开始使用 BarTidy",
+            .zhHant: "完成授權，開始使用 BarTidy",
+            .en: "Allow Access to Get Started",
+            .ja: "アクセスを許可して BarTidy を始める",
+            .ko: "권한을 허용하고 BarTidy 시작하기"
+        ],
+        .permGuideSubtitle: [
+            .zhHans: "BarTidy 需要以下权限来整理菜单栏，不会收集或上传任何数据。",
+            .zhHant: "BarTidy 需要以下權限來整理選單列，不會收集或上傳任何資料。",
+            .en: "BarTidy needs these permissions to tidy your menu bar. It never collects or uploads any data.",
+            .ja: "メニューバーの整理には次の権限が必要です。データを収集・送信することはありません。",
+            .ko: "메뉴 막대를 정리하려면 다음 권한이 필요합니다. 데이터를 수집하거나 전송하지 않습니다."
+        ],
+        .permGuideRequired: [
+            .zhHans: "必需",
+            .zhHant: "必要",
+            .en: "Required",
+            .ja: "必須",
+            .ko: "필수"
+        ],
+        .permGuideOptional: [
+            .zhHans: "可选",
+            .zhHant: "選用",
+            .en: "Optional",
+            .ja: "任意",
+            .ko: "선택"
+        ],
+        .permGuideOverrideTitle: [
+            .zhHans: "系统与App保护覆盖（原「辅助功能」）",
+            .zhHant: "覆蓋系統與App防護（原「輔助使用」）",
+            .en: "System & App Protection Override (formerly Accessibility)",
+            .ja: "システムとアプリの保護の上書き（旧「アクセシビリティ」）",
+            .ko: "시스템 및 앱 보호 기능 오버라이드(이전 '손쉬운 사용')"
+        ],
+        .permGuideOverrideSteps: [
+            .zhHans: "1. 在系统设置中打开「系统与App保护覆盖」\n2. 点列表下方的「+」，选择并添加 BarTidy\n3. 点「覆盖系统保护」，确认后选「允许系统与App保护覆盖」",
+            .zhHant: "1. 在系統設定中打開「覆蓋系統與App防護」\n2. 按列表下方的「+」，選擇並加入 BarTidy\n3. 按「覆蓋系統防護」，確認後選「允許覆蓋系統與App防護」",
+            .en: "1. Open “System & App Protection Override” in System Settings\n2. Click + below the list, then choose and add BarTidy\n3. Click “Override System Protections”, confirm, then “Allow System & App Protection Override”",
+            .ja: "1. システム設定で「システムとアプリの保護の上書き」を開く\n2. リストの下の「+」をクリックし、BarTidy を選んで追加\n3. 「システム保護を上書き」をクリックして確認し、「システムとアプリの保護の上書きを許可」を選択",
+            .ko: "1. 시스템 설정에서 '시스템 및 앱 보호 기능 오버라이드' 열기\n2. 목록 아래의 '+'를 클릭하고 BarTidy를 선택해 추가\n3. '시스템 보호 기능 오버라이드'를 클릭해 확인한 뒤 '시스템 및 앱 보호 기능 오버라이드 허용' 선택"
+        ],
+        .permGuideAccessibilitySteps: [
+            .zhHans: "在系统设置的「辅助功能」列表中打开 BarTidy 的开关；列表里没有时，点「+」添加。",
+            .zhHant: "在系統設定的「輔助使用」列表中打開 BarTidy 的開關；列表中沒有時，按「+」加入。",
+            .en: "Turn on BarTidy in the Accessibility list in System Settings. If it is not listed, click + to add it.",
+            .ja: "システム設定の「アクセシビリティ」のリストで BarTidy をオンにします。リストにない場合は「+」で追加します。",
+            .ko: "시스템 설정의 '손쉬운 사용' 목록에서 BarTidy를 켜세요. 목록에 없으면 '+'를 클릭해 추가하세요."
+        ],
+        .permGuideScreenRecordingSteps: [
+            .zhHans: "在列表中打开 BarTidy 的开关。系统提示时，选择退出并重新打开 BarTidy 才会生效。",
+            .zhHant: "在列表中打開 BarTidy 的開關。系統提示時，選擇結束並重新打開 BarTidy 才會生效。",
+            .en: "Turn on BarTidy in the list. When macOS asks, quit and reopen BarTidy for it to take effect.",
+            .ja: "リストで BarTidy をオンにします。確認が表示されたら、BarTidy を終了して開き直すと有効になります。",
+            .ko: "목록에서 BarTidy를 켜세요. 시스템이 물으면 BarTidy를 종료했다가 다시 열어야 적용됩니다."
+        ],
+        .permGuideWaiting: [
+            .zhHans: "等待授权…",
+            .zhHant: "等待授權…",
+            .en: "Waiting for access…",
+            .ja: "許可を待っています…",
+            .ko: "권한 허용 대기 중…"
+        ],
+        .permGuideLater: [
+            .zhHans: "稍后",
+            .zhHant: "稍後",
+            .en: "Later",
+            .ja: "後で",
+            .ko: "나중에"
+        ],
+        .permGuideContinue: [
+            .zhHans: "继续",
+            .zhHant: "繼續",
+            .en: "Continue",
+            .ja: "続ける",
+            .ko: "계속"
         ],
         .btnOpenSystemSettings: [
             .zhHans: "前往系统设置授权",

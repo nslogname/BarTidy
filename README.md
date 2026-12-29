@@ -255,6 +255,7 @@ BarTidy
 │   ├── WatchdogCoordinator.swift        # Launch, terminate and display-change observers
 │   ├── AppState.swift                   # Single source of truth and the Apply pipeline
 │   ├── LayoutManagerView.swift          # Layout editor with live previews
+│   ├── PermissionGuideView.swift        # Guide shown while a permission is missing
 │   ├── PopupBarPanel.swift              # Popup Bar panel
 │   ├── SettingsView.swift               # Settings window
 │   ├── MenuBarAppRelauncher.swift       # Relaunches menu bar apps after a spacing change
@@ -271,7 +272,9 @@ Bug fixes in classification, reconciliation or move planning add a regression ch
 
 BarTidy has **no telemetry**. The only network request it makes is an update check against GitHub Releases on launch, which can be turned off under **Settings → General → Software Updates**.
 
-- **Accessibility** (required for moving icons, Popup Bar clicks, and reading items on macOS 26 and 27): used to synthesize `⌘`+drag moves and clicks, read the menu bar layout, and rescue offscreen icons.
+While a permission is missing, BarTidy opens a guide on launch that shows how to grant it.
+
+- **Accessibility** (called **System & App Protection Override** since macOS 27.3; required for moving icons, Popup Bar clicks, and reading items on macOS 26 and 27): used to synthesize `⌘`+drag moves and clicks, read the menu bar layout, and rescue offscreen icons.
 - **Screen Recording** (optional): used by ScreenCaptureKit for previews of menu bar icons. Without it, BarTidy shows app icons or SF Symbols.
 
 What BarTidy writes to disk:
