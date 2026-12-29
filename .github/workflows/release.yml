@@ -39,7 +39,9 @@ jobs:
 
       - name: Run self-tests & XCTest suite
         run: |
-          swift run BarTidySelfTest
+          # Two steps, because on the runner a clean build started by `swift run` itself often gets killed (exit 137).
+          swift build --product BarTidySelfTest
+          swift run --skip-build BarTidySelfTest
           swift test
 
       - name: Import Developer ID certificate into a temporary keychain

@@ -25,7 +25,10 @@ jobs:
           swift --version
 
       - name: Run zero-dependency self-tests
-        run: swift run BarTidySelfTest
+        # Two steps, because on the runner a clean build started by `swift run` itself often gets killed (exit 137).
+        run: |
+          swift build --product BarTidySelfTest
+          swift run --skip-build BarTidySelfTest
 
       - name: Run XCTest suite
         run: swift test
