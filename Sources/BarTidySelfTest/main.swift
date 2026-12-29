@@ -754,6 +754,43 @@ do {
 }
 
 // macOS 27 hosted menu bar: classification and synthetic window IDs
+
+// An app that renamed its icon leaves a stale key behind (macOS 27)
+do {
+    func key(_ app: String, _ name: String = "Item-0") -> String { MenuBarAgentLayout.statusKey(bundleID: app, autosaveName: name) }
+    func icons(_ apps: [String]) -> [AgentKeyMatcher.Icon] { apps.map { AgentKeyMatcher.Icon(bundleID: $0) } }
+    let saved = [
+        key("shown"): 235, key("clean", "Pinned"): 809, key("jdk"): 1019, key("qq"): 1070,
+        key("tiny"): 1079, key("clean"): 1087, key("toolbox"): 1096
+    ]
+    let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "spacer", alwaysHiddenSpacerKey: nil)
+    check(MenuBarAgentLayout.order(moving: ["c": .hidden, "a": .hidden, "b": .hidden], in: ["x", "c", "a", "b", "spacer", "y"], anchors: anchors)
+        == ["x", "spacer", "c", "a", "b", "y"], "Icons moved back to Hidden together keep their order")
+    check(MenuBarAgentLayout.order(moving: ["c": .shown, "a": .shown], in: ["x", "spacer", "c", "a", "y"], anchors: anchors)
+        == ["x", "c", "a", "spacer", "y"], "Icons moved back to Shown together keep their order")
+    var matcher = AgentKeyMatcher()
+    let bar = icons(["shown", "jdk", "qq", "tiny", "clean", "toolbox"])
+    check(matcher.match(bar, positions: saved)[4] == .init(key: key("clean")), "Stale key: the icon's neighbors tell which key it uses")
+    check(matcher.match(icons(["clean"]), positions: saved)[0] == .init(key: key("clean")), "Stale key: the proven key is kept while the neighbors are folded")
+    check(matcher.match(icons(["shown", "jdk", "toolbox", "clean", "tiny"]), positions: saved)[3] == .init(key: key("clean")), "Stale key: the proven key is kept while nothing fits")
+    check(matcher.match(icons(["shown", "clean", "jdk"]), positions: saved, isOrderReliable: false)[1] == .init(key: key("clean")), "Stale key: a doubtful order does not refute the proven key")
+    let chain = saved.merging([key("web", "a"): 700, key("web", "b"): 1080, key("clean"): 1075]) { $1 }
+    check(matcher.match(icons(["shown", "clean", "web", "toolbox"]), positions: chain)[2] == .init(key: key("web", "b")), "Stale key: an icon with a proven key counts as a neighbor")
+    var renamed = saved
+    renamed[key("clean", "New")] = 1090
+    check(matcher.match(icons(["clean"]), positions: renamed)[0].alternates.count == 2, "Stale key: another saved key voids the proof")
+
+    let twins = [key("shown"): 307, key("web", "a"): 857, key("web", "b"): 985, key("web", "c"): 1002, key("web", "d"): 1011, key("jdk"): 1019]
+    let unclear = matcher.match(icons(["shown", "web", "web", "jdk"]), positions: twins)
+    check(Set(unclear[1...2].flatMap { [$0.key!] + $0.alternates }) == Set(["a", "b", "c", "d"].map { key("web", $0) }), "Stale key: keys that cannot be told apart are all kept with the icons")
+
+    let paired = [key("web", "a"): 300, key("web", "b"): 900]
+    _ = matcher.match(icons(["web", "web"]), positions: paired)
+    check(matcher.match(icons(["web"]), positions: paired)[0] == .init(key: key("web", "a")), "Stale key: a folded second icon keeps its own key")
+
+    check(MenuBarAgentLayout.order(["x", "lead", "y"], keepingTogether: ["lead": ["late", "early"]], positions: ["early": 1, "x": 5, "lead": 7, "y": 9, "late": 20])
+        == ["x", "early", "lead", "late", "y"], "Stale key: uncertain keys move together")
+}
 do {
     let staleCollapsedSpacer = CGRect(x: 1180, y: 0, width: 856, height: 24)
     let hostedCollapsed = SpacerGeometry(

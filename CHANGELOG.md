@@ -2,6 +2,13 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Icons shown in the wrong place and not moved by Apply (macOS 27)**: macOS keeps the saved position of an icon that its app has since renamed, and BarTidy could take that old entry for the icon's own. The Layout Manager then showed the icon in the wrong place, and Apply moved the old entry instead of the icon. BarTidy now tells them apart by the neighboring icons, and after Apply it checks where the icon ended up and corrects the move if needed (the menu bar then restarts more than once).
+- **Hidden icons reordered after a relaunch (macOS 27)**: icons that BarTidy moved back into their zone together, e.g. after icons were ⌘-dragged while it was not running, ended up sorted by app identifier. They now keep their order.
+- **Endless "preparing" spinner (macOS 27)**: after BarTidy moved icons back by itself, the Layout Manager kept showing the progress text and hid the Apply button.
+
 ## [1.0.0] - 2026-12-29
 
 Starts the 1.x line for macOS 14 and later. A later 2.x line will require macOS 27; 1.x then continues for macOS 14-26 with fixes for serious bugs only.

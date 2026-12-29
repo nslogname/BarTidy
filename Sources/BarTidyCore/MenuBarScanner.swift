@@ -75,12 +75,18 @@ public final class MenuBarScanner {
         let isControlCenter: Bool
         /// macOS 27+: key in MenuBarAgent's saved positions.
         var agentKey: String? = nil
+        var alternateAgentKeys: [String] = []
         var isCoveredByMenus = false
     }
 
     /// macOS 27+: every item last seen by Accessibility. Items folded into the system « overflow (by a
     /// collapsed spacer or a crowded notch bar) are no longer listed, so they are restored from here.
     private var concealedHostedItems: [String: MenuBarItemSnapshot] = [:]
+
+    private var agentKeyMatcher = AgentKeyMatcher()
+
+    /// An icon's reported frame may reach this far over the edge of the spacer beside it.
+    private static let spacerEdgeTolerance: CGFloat = 3
 
     /// macOS 26: last proven source app of each Control Center-hosted status window, used only while
     /// Accessibility momentarily fails to report the item (e.g. a busy app hitting the messaging timeout).
@@ -349,10 +355,7 @@ public final class MenuBarScanner {
             }
             return SectionClassifier.classifyHosted(itemFrame: frame, geometry: geometry)
         }
-        let raw = Self.assigningAgentKeys(
-            to: entries.map(Self.rawItem(from:)),
-            positions: positions
-        )
+        let raw = assigningAgentKeys(to: entries.map(Self.rawItem(from:)), positions: positions, geometry: geometry, anchors: anchors)
         let visible = Self.buildSnapshots(from: raw, language: language) { section($0.frame, $0.agentKey) }
         let visibleKeys = Set(visible.map(\.id))
         let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
@@ -407,36 +410,49 @@ public final class MenuBarScanner {
         )
     }
 
-    /// Pairs hosted items with their MenuBarAgent keys. An app's items and its saved keys are both matched
-    /// right to left, because folding into the « overflow always removes an app's leftmost items first.
+    /// Pairs hosted items with their MenuBarAgent keys.
     /// - Parameters:
     ///   - items: Visible raw items.
     ///   - positions: Result of `MenuBarAgentLayout.readPositions()`.
-    /// - Returns: The items with `agentKey` set where a key exists.
-    private static func assigningAgentKeys(to items: [RawItem], positions: [String: Int]) -> [RawItem] {
-        var keysByBundle: [String: [String]] = [:]
-        var nextIndexByBundle: [String: Int] = [:]
-        let rightToLeft = items.indices.sorted { items[$0].frame.maxX > items[$1].frame.maxX }
+    ///   - geometry: Current spacer geometry.
+    ///   - anchors: BarTidy's spacer keys, which tell keys in different zones apart.
+    /// - Returns: The items with their keys set where one exists.
+    private func assigningAgentKeys(
+        to items: [RawItem], positions: [String: Int], geometry: SpacerGeometry, anchors: MenuBarAgentLayout.ZoneAnchors?
+    ) -> [RawItem] {
+        var slots = items.enumerated().map { index, item in
+            let isSystem = item.bundleID == HostedMenuBarReader.menuBarAgentBundleID
+            return (edge: item.frame.maxX, item: Optional(index), icon: isSystem
+                ? AgentKeyMatcher.Icon(bundleID: nil, moduleKey: MenuBarAgentLayout.moduleKey(forIdentifier: item.title))
+                : AgentKeyMatcher.Icon(bundleID: item.bundleID))
+        }
+        // A collapsed spacer's frame is stale, but nothing left of it is visible.
+        func addSpacer(_ key: String?, frame: CGRect?, isExpanded: Bool) {
+            guard let key, let edge = isExpanded ? frame.map({ $0.maxX + Self.spacerEdgeTolerance }) : -.infinity else { return }
+            slots.append((edge, nil, .init(bundleID: nil, moduleKey: key)))
+        }
+        addSpacer(anchors?.hiddenSpacerKey, frame: geometry.hiddenSpacerFrame, isExpanded: geometry.isHiddenExpanded)
+        if geometry.isHiddenExpanded {
+            addSpacer(anchors?.alwaysHiddenSpacerKey, frame: geometry.alwaysHiddenSpacerFrame, isExpanded: geometry.isAlwaysHiddenExpanded)
+        }
+        slots.sort { $0.edge > $1.edge }
+
+        let matches = agentKeyMatcher.match(slots.map(\.icon), positions: positions, isOrderReliable: !Self.hasOverlap(items))
         var result = items
-        for index in rightToLeft {
-            let item = items[index]
-            if item.bundleID == HostedMenuBarReader.menuBarAgentBundleID {
-                result[index].agentKey = MenuBarAgentLayout.moduleKey(forIdentifier: item.title)
-                continue
-            }
-            guard let bundleID = item.bundleID else {
-                continue
-            }
-            let keys = keysByBundle[bundleID] ?? MenuBarAgentLayout.statusKeys(forBundleID: bundleID, in: positions)
-            keysByBundle[bundleID] = keys
-            let next = nextIndexByBundle[bundleID] ?? 0
-            nextIndexByBundle[bundleID] = next + 1
-            // Instances of the same app share their autosave names, hence their keys.
-            if !keys.isEmpty {
-                result[index].agentKey = keys[min(next, keys.count - 1)]
-            }
+        for (slot, match) in zip(slots, matches) {
+            guard let index = slot.item else { continue }
+            result[index].agentKey = match.key
+            result[index].alternateAgentKeys = match.alternates
         }
         return result
+    }
+
+    /// After MenuBarAgent restarted, some apps keep reporting where their icon was before the others reconnected,
+    /// which puts it on top of another icon.
+    private static func hasOverlap(_ items: [RawItem]) -> Bool {
+        // The protection indicator always lies on top of an icon while macOS hides it.
+        let frames = items.filter { $0.bundleID != ProtectionIndicator.bundleID }.map(\.frame).sorted { $0.midX < $1.midX }
+        return zip(frames, frames.dropFirst()).contains { $0.maxX > $1.midX }
     }
 
     /// Converts an Accessibility entry into the shared raw item form.
@@ -477,7 +493,8 @@ public final class MenuBarScanner {
             currentSection: section,
             customDisplayName: item.customDisplayName,
             fallbackSymbolName: item.fallbackSymbolName,
-            menuBarAgentKey: item.menuBarAgentKey
+            menuBarAgentKey: item.menuBarAgentKey,
+            alternateAgentKeys: item.alternateAgentKeys
         )
     }
 
@@ -572,6 +589,7 @@ public final class MenuBarScanner {
                     customDisplayName: friendlyName,
                     fallbackSymbolName: symbolName,
                     menuBarAgentKey: item.agentKey,
+                    alternateAgentKeys: item.alternateAgentKeys,
                     isCoveredByMenus: item.isCoveredByMenus
                 ))
             }

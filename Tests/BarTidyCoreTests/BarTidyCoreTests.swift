@@ -705,6 +705,49 @@ final class BarTidyCoreTests: XCTestCase {
                        ["status:com.example::Item-0", "status:com.example::Item-1"])
     }
 
+    func testIconsMovedBackTogetherKeepTheirOrder() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "spacer", alwaysHiddenSpacerKey: nil)
+        XCTAssertEqual(MenuBarAgentLayout.order(moving: ["c": .hidden, "a": .hidden, "b": .hidden], in: ["x", "c", "a", "b", "spacer", "y"], anchors: anchors),
+                       ["x", "spacer", "c", "a", "b", "y"])
+        XCTAssertEqual(MenuBarAgentLayout.order(moving: ["c": .shown, "a": .shown], in: ["x", "spacer", "c", "a", "y"], anchors: anchors),
+                       ["x", "c", "a", "spacer", "y"])
+    }
+
+    func testStaleMenuBarAgentKeysAreNotTakenForAnIconsKey() {
+        func key(_ app: String, _ name: String = "Item-0") -> String { MenuBarAgentLayout.statusKey(bundleID: app, autosaveName: name) }
+        func icons(_ apps: [String]) -> [AgentKeyMatcher.Icon] { apps.map { AgentKeyMatcher.Icon(bundleID: $0) } }
+        let saved = [
+            key("shown"): 235, key("clean", "Pinned"): 809, key("jdk"): 1019, key("qq"): 1070,
+            key("tiny"): 1079, key("clean"): 1087, key("toolbox"): 1096
+        ]
+        var matcher = AgentKeyMatcher()
+        XCTAssertEqual(matcher.match(icons(["shown", "jdk", "qq", "tiny", "clean", "toolbox"]), positions: saved)[4], .init(key: key("clean")))
+        XCTAssertEqual(matcher.match(icons(["clean"]), positions: saved)[0], .init(key: key("clean")), "Neighbors are folded, the proof stays")
+        XCTAssertEqual(matcher.match(icons(["shown", "jdk", "toolbox", "clean", "tiny"]), positions: saved)[3], .init(key: key("clean")), "Nothing fits, the proof stays")
+        XCTAssertEqual(matcher.match(icons(["shown", "clean", "jdk"]), positions: saved, isOrderReliable: false)[1], .init(key: key("clean")), "A doubtful order refutes nothing")
+        let chain = saved.merging([key("web", "a"): 700, key("web", "b"): 1080, key("clean"): 1075]) { $1 }
+        XCTAssertEqual(matcher.match(icons(["shown", "clean", "web", "toolbox"]), positions: chain)[2], .init(key: key("web", "b")), "A proven icon is a neighbor")
+        var renamed = saved
+        renamed[key("clean", "New")] = 1090
+        XCTAssertEqual(matcher.match(icons(["clean"]), positions: renamed)[0].alternates.count, 2, "Another saved key voids the proof")
+
+        let paired = [key("web", "a"): 300, key("web", "b"): 900]
+        _ = matcher.match(icons(["web", "web"]), positions: paired)
+        XCTAssertEqual(matcher.match(icons(["web"]), positions: paired)[0], .init(key: key("web", "a")), "The folded second icon keeps its key")
+    }
+
+    func testMenuBarAgentKeysThatCannotBeToldApartMoveTogether() {
+        func key(_ app: String, _ name: String = "Item-0") -> String { MenuBarAgentLayout.statusKey(bundleID: app, autosaveName: name) }
+        let saved = [key("shown"): 307, key("web", "a"): 857, key("web", "b"): 985, key("web", "c"): 1002, key("web", "d"): 1011, key("jdk"): 1019]
+        var matcher = AgentKeyMatcher()
+        let matches = matcher.match(["shown", "web", "web", "jdk"].map { AgentKeyMatcher.Icon(bundleID: $0) }, positions: saved)
+        XCTAssertEqual(Set(matches[1...2].flatMap { [$0.key!] + $0.alternates }), Set(["a", "b", "c", "d"].map { key("web", $0) }))
+        XCTAssertEqual(
+            MenuBarAgentLayout.order(["x", "lead", "y"], keepingTogether: ["lead": ["late", "early"]], positions: ["early": 1, "x": 5, "lead": 7, "y": 9, "late": 20]),
+            ["x", "early", "lead", "late", "y"]
+        )
+    }
+
     func testMenuBarAgentOrdersFollowZonesAndDrafts() {
         let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
         XCTAssertEqual(

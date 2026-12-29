@@ -112,6 +112,9 @@ public final class AppState: ObservableObject {
     /// Time for MenuBarAgent to re-lay out the bar after its saved positions change.
     private static let menuBarAgentSettleDelay: UInt64 = 450_000_000
 
+    /// How often applying a layout may correct a wrongly assumed key before it gives up.
+    private static let maxApplyAttempts = 4
+
     /// Minimum time between two MenuBarAgent restarts, so a burst of reconciles cannot make the bar flicker.
     private static let menuBarAgentRestartCooldown: TimeInterval = 8
 
@@ -1213,33 +1216,47 @@ public final class AppState: ObservableObject {
         }
         applyProgressText = t(.progressPreparing)
 
-        let agentKeys = Dictionary(
-            items.compactMap { item in item.menuBarAgentKey.map { (item.identity.persistenceKey, $0) } },
-            uniquingKeysWith: { first, _ in first }
-        )
-        let positions = MenuBarAgentLayout.readPositions()
-        let order = MenuBarAgentLayout.order(
-            draft: draftOrder,
-            agentKeys: agentKeys,
-            anchors: anchors,
-            toggleKey: statusBar.menuBarAgentToggleKey(),
-            positions: positions
-        )
-        guard let changed = writeMenuBarAgentOrder(order, positions: positions) else {
-            log(.warning, "写入系统菜单栏位置失败，布局未应用")
-            return
+        // Scans in between may sync the draft to a layout that is only half applied.
+        let wanted = draftOrder
+        var agentKeys: [String: String] = [:]
+        var changed = 0
+        for attempt in 1...Self.maxApplyAttempts {
+            agentKeys = Dictionary(
+                items.compactMap { item in item.menuBarAgentKey.map { (item.identity.persistenceKey, $0) } },
+                uniquingKeysWith: { first, _ in first }
+            )
+            let positions = MenuBarAgentLayout.readPositions()
+            let order = MenuBarAgentLayout.order(
+                draft: wanted,
+                agentKeys: agentKeys,
+                anchors: anchors,
+                toggleKey: statusBar.menuBarAgentToggleKey(),
+                positions: positions
+            )
+            guard let written = writeMenuBarAgentOrder(order, positions: positions) else {
+                log(.warning, "写入系统菜单栏位置失败，布局未应用")
+                return
+            }
+            changed += written
+            if written > 0 {
+                await restartMenuBarAgentToApplyLayout(ignoringCooldown: attempt > 1)
+            }
+            try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
+
+            // Where an icon ended up shows whether it uses the key it was assumed to use. If not, move it again.
+            let uncertain = items.filter { !$0.alternateAgentKeys.isEmpty }.map(\.identity.persistenceKey)
+            guard written > 0, !uncertain.isEmpty else { break }
+            await scanWithZonesOpen()
+            let found = Dictionary(items.map { ($0.identity.persistenceKey, $0.menuBarAgentKey) }, uniquingKeysWith: { first, _ in first })
+            guard uncertain.contains(where: { found[$0] != agentKeys[$0] }) else { break }
         }
-        if changed > 0 {
-            await restartMenuBarAgentToApplyLayout()
-        }
-        try? await Task.sleep(nanoseconds: Self.menuBarAgentSettleDelay)
 
         items = scanCurrentItems()
         let misplaced = items.filter { item in
             agentKeys[item.identity.persistenceKey] != nil
-                && draftOrder[item.currentSection]?.contains(item.identity.persistenceKey) == false
+                && wanted[item.currentSection]?.contains(item.identity.persistenceKey) == false
         }
-        let unmovable = draftOrder.values.joined().filter { $0 != NewItemPlacement.markerKey && agentKeys[$0] == nil }.count
+        let unmovable = wanted.values.joined().filter { $0 != NewItemPlacement.markerKey && agentKeys[$0] == nil }.count
         if misplaced.isEmpty {
             log(.healed, "布局应用完成（改写 \(changed) 个系统位置）")
         } else {
@@ -1249,6 +1266,16 @@ public final class AppState: ObservableObject {
             log(.warning, "\(unmovable) 个图标没有系统位置记录，无法移动")
         }
         syncDraftFromLive(force: true)
+    }
+
+    /// Lists the icons of all zones with the spacers between them, then puts the zones back.
+    private func scanWithZonesOpen() async {
+        let (wasHiddenExpanded, wasAlwaysHiddenExpanded) = (isHiddenExpanded, isAlwaysHiddenExpanded)
+        statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
+        await waitForSpacers(atLeast: Self.menuBarAgentSettleDelay)
+        items = scanCurrentItems()
+        statusBar.setExpanded(hidden: wasHiddenExpanded, alwaysHidden: wasAlwaysHiddenExpanded)
+        syncExpansionPublishedState()
     }
 
     /// macOS 27+: moves misplaced items into their zones by rewriting MenuBarAgent's saved positions.
@@ -1360,7 +1387,6 @@ public final class AppState: ObservableObject {
             items = scanCurrentItems()
             if !NewItemPlacement.isApplied(items: items, positions: MenuBarAgentLayout.readPositions(), isCollapsed: !isHiddenExpanded) {
                 await restartMenuBarAgentToApplyLayout()
-                applyProgressText = nil
             }
         }
         log(.healed, "已放置新应用图标：\(newApps.sorted().joined(separator: "、"))")
@@ -1518,15 +1544,20 @@ public final class AppState: ObservableObject {
 
     /// macOS 27+: MenuBarAgent reads its saved positions only when it starts, so rewritten positions have no
     /// effect on the live bar until it restarts. Skipped when it was restarted moments ago.
-    private func restartMenuBarAgentToApplyLayout() async {
-        if let last = lastMenuBarAgentRestart, Date().timeIntervalSince(last) < Self.menuBarAgentRestartCooldown {
+    private func restartMenuBarAgentToApplyLayout(ignoringCooldown: Bool = false) async {
+        if !ignoringCooldown, let last = lastMenuBarAgentRestart, Date().timeIntervalSince(last) < Self.menuBarAgentRestartCooldown {
             log(.warning, "系统菜单栏代理刚刚重启过，新布局将在下次重启代理后生效")
             return
         }
         lastMenuBarAgentRestart = Date()
+        // The Layout Manager hides its Apply button while this text is set, so it must not outlive the restart.
+        let previousProgressText = applyProgressText
         applyProgressText = t(.progressPreparing)
         let focusTask = keepWindowInFrontOnce()
-        defer { focusTask?.cancel() }
+        defer {
+            focusTask?.cancel()
+            applyProgressText = previousProgressText
+        }
         if await HostedMenuBarReader.restartMenuBarAgent() {
             log(.info, "已重启系统菜单栏代理，新布局生效")
         } else {
@@ -1556,7 +1587,11 @@ public final class AppState: ObservableObject {
     /// - Returns: Number of rewritten positions, or nil when the write did not stick.
     private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int], saved: [String: Int]? = nil) -> Int? {
         let fixed = Set(items.filter(\.isSystemImmovable).compactMap(\.menuBarAgentKey))
-        let planned = MenuBarAgentLayout.plannedPositions(for: order.map {
+        let alternates = Dictionary(
+            items.compactMap { item in item.menuBarAgentKey.map { ($0, item.alternateAgentKeys) } },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let planned = MenuBarAgentLayout.plannedPositions(for: MenuBarAgentLayout.order(order, keepingTogether: alternates, positions: positions).map {
             MenuBarAgentLayout.Slot(key: $0, position: positions[$0], isFixed: fixed.contains($0))
         })
         let target = positions.merging(planned) { _, new in new }
@@ -1765,7 +1800,7 @@ public final class AppState: ObservableObject {
     private func restoreDriftedPositions(present: [MenuBarItemSnapshot]) {
         guard let previous = positionsBeforeDrag, let anchors = statusBar.menuBarAgentAnchors() else { return }
         let positions = MenuBarAgentLayout.readPositions()
-        let presentKeys = Set(present.compactMap(\.menuBarAgentKey) + [statusBar.menuBarAgentToggleKey()].compactMap { $0 })
+        let presentKeys = Set(present.compactMap(\.menuBarAgentKey) + present.flatMap(\.alternateAgentKeys) + [statusBar.menuBarAgentToggleKey()].compactMap { $0 })
         let moves = ManualMoves.drifted(previous: previous, current: positions, present: presentKeys, anchors: anchors)
         guard !moves.isEmpty else { return }
         let order = MenuBarAgentLayout.order(

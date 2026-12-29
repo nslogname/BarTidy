@@ -152,7 +152,7 @@ public enum MenuBarAgentLayout {
     }
 
     /// Moves keys to the edge of their destination zone next to the spacer they cross, like a Cmd+drag would:
-    /// Shown items become the leftmost Shown item, Hidden / Always Hidden ones the rightmost of their zone.
+    /// Shown items become the leftmost Shown item, Hidden / Always Hidden ones the rightmost of their zone. Items moved together keep their order.
     /// - Parameters:
     ///   - moves: Destination zone by key.
     ///   - order: Current right-to-left order, spacers included.
@@ -160,7 +160,10 @@ public enum MenuBarAgentLayout {
     /// - Returns: The new right-to-left order, or nil when a needed spacer is missing from `order`.
     public static func order(moving moves: [String: MenuBarSection], in order: [String], anchors: ZoneAnchors) -> [String]? {
         var result = order.filter { moves[$0] == nil }
-        for (key, destination) in moves.sorted(by: { $0.key < $1.key }) {
+        // Each item lands right beside the spacer, so insert the farthest first to keep their order.
+        let moving = order.filter { moves[$0] != nil } + moves.keys.filter { !order.contains($0) }.sorted()
+        for key in moving.filter({ moves[$0] == .shown }) + moving.reversed().filter({ moves[$0] != .shown }) {
+            guard let destination = moves[key] else { continue }
             let anchor = destination == .alwaysHidden ? (anchors.alwaysHiddenSpacerKey ?? anchors.hiddenSpacerKey) : anchors.hiddenSpacerKey
             guard let index = result.firstIndex(of: anchor) else {
                 return nil
@@ -201,6 +204,18 @@ public enum MenuBarAgentLayout {
         }
         var seen: Set<String> = []
         return order.filter { seen.insert($0).inserted }
+    }
+
+    /// Puts the keys an icon may be using instead right next to its assumed key, so the icon moves whichever it uses.
+    /// - Parameters:
+    ///   - order: Desired right-to-left order.
+    ///   - alternates: `AgentKeyMatcher.Match.alternates` by assumed key.
+    ///   - positions: Result of `readPositions()`, whose order the keys of one icon keep.
+    public static func order(_ order: [String], keepingTogether alternates: [String: [String]], positions: [String: Int]) -> [String] {
+        let grouped = Set(order.flatMap { alternates[$0] ?? [] })
+        return order.filter { !grouped.contains($0) }.flatMap { key in
+            alternates[key].map { currentOrder(of: Set($0 + [key]), positions: positions) } ?? [key]
+        }
     }
 
     /// Computes the fewest position changes that produce a desired right-to-left order. Fixed slots keep their

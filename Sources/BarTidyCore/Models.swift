@@ -125,6 +125,8 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
     public let fallbackSymbolName: String?
     /// macOS 27+: the item's key in MenuBarAgent's `TrailingItemPreferredPositions`, used to move it.
     public let menuBarAgentKey: String?
+    /// macOS 27+: other keys the item may be using instead; see `AgentKeyMatcher`.
+    public let alternateAgentKeys: [String]
     /// Up to macOS 26: the icon's zone is open, but the front app's menus reach over it, so macOS does not draw it.
     public let isCoveredByMenus: Bool
 
@@ -142,6 +144,7 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         customDisplayName: String? = nil,
         fallbackSymbolName: String? = nil,
         menuBarAgentKey: String? = nil,
+        alternateAgentKeys: [String] = [],
         isCoveredByMenus: Bool = false
     ) {
         self.windowID = windowID
@@ -157,6 +160,7 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         self.customDisplayName = customDisplayName
         self.fallbackSymbolName = fallbackSymbolName
         self.menuBarAgentKey = menuBarAgentKey
+        self.alternateAgentKeys = alternateAgentKeys
         self.isCoveredByMenus = isCoveredByMenus
     }
 
