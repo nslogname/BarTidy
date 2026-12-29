@@ -834,11 +834,11 @@ do {
 
 // Menu bar drags, strip sorting and room in the Shown zone
 do {
-    func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false) -> MenuBarItemSnapshot {
+    func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false, isCovered: Bool = false) -> MenuBarItemSnapshot {
         MenuBarItemSnapshot(
             windowID: 1, pid: 1, bundleIdentifier: name, ownerName: name, windowTitle: "",
             identity: MenuBarItemIdentity(ownerKey: name), frame: CGRect(x: x, y: 0, width: width, height: 24),
-            isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section
+            isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section, isCoveredByMenus: isCovered
         )
     }
     let toHidden = layoutItem("a", x: 1100, section: .hidden)
@@ -885,6 +885,27 @@ do {
           "Reveal: the opened spacer takes room too")
     check(!ShownZoneRoom.hiddenZoneFits(items: shown + [dropped], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 0), "Reveal: no room once a Shown icon is dropped")
     check(ShownZoneRoom.hiddenZoneFits(items: [], toggleFrame: nil, spacerWidth: 0, leadingEdge: 1000), "Reveal: without a scan the zone opens in the bar")
+    // Frames measured on macOS 26 right after a collapse and 0.13 s later.
+    func spacers(always: CGRect, hidden: CGRect, open: Bool) -> SpacerGeometry {
+        SpacerGeometry(
+            screenBounds: CGRect(x: 0, y: 0, width: 1728, height: 1016), toggleFrame: CGRect(x: 1340, y: 0, width: 38, height: 30),
+            hiddenSpacerFrame: hidden, alwaysHiddenSpacerFrame: always, isHiddenExpanded: open, isAlwaysHiddenExpanded: open
+        )
+    }
+    func spacerFrame(_ x: CGFloat, _ width: CGFloat) -> CGRect { CGRect(x: x, y: 0, width: width, height: 30) }
+    check(!SectionClassifier.hasSettled(spacers(always: spacerFrame(1184, 5016), hidden: spacerFrame(1318, 5016), open: false))
+          && SectionClassifier.hasSettled(spacers(always: spacerFrame(-8804, 5016), hidden: spacerFrame(-3676, 5016), open: false)),
+          "Settled: collapsed spacers that have not moved yet")
+    check(!SectionClassifier.hasSettled(spacers(always: spacerFrame(-8804, 22), hidden: spacerFrame(-3676, 22), open: true))
+          && SectionClassifier.hasSettled(spacers(always: spacerFrame(1184, 22), hidden: spacerFrame(1318, 22), open: true)),
+          "Settled: opened spacers that have not moved yet")
+    // macOS 26 moves the covered "d" in front of "e".
+    let coveredZone = [layoutItem("d", x: 1205, section: .hidden, isOffscreen: true, isCovered: true),
+                       layoutItem("e", x: 1243, section: .hidden), layoutItem("c", x: 1279, section: .hidden)]
+    let settled = ["e", "d", "c"].map { layoutItem($0, x: 0, section: .hidden).id }
+    check(LiveOrder.sorted(coveredZone, settledKeys: settled).map(\.ownerName) == ["e", "d", "c"], "Order: icons covered by menus keep their places")
+    check(LiveOrder.sorted(Array(coveredZone.dropFirst()), settledKeys: settled.reversed()).map(\.ownerName) == ["e", "c"],
+          "Order: visible icons go by their frames")
     let savedMode: (String) -> ExpandPresentationMode? = {
         (try? JSONDecoder().decode(BarTidyPreferences.self, from: Data($0.utf8)))?.expandMode
     }

@@ -39,7 +39,7 @@
   </tr>
 </table>
 
-> **Compatibility at a glance:** the maintainer uses BarTidy on **macOS 27.3** and has tested it on **macOS 15.6** in a virtual machine. macOS 14 shares its code path with 15; it and macOS 26 are not yet tested. See [macOS Version Differences & Known Issues](#macos-version-differences--known-issues).
+> **Compatibility at a glance:** the maintainer uses BarTidy on **macOS 27.3** and has tested it on **macOS 15.6** and **26.6** in virtual machines. macOS 14 shares its code path with 15 but is not yet tested. See [macOS Version Differences & Known Issues](#macos-version-differences--known-issues).
 
 ---
 
@@ -319,8 +319,8 @@ BarTidy allows one running copy. A second launch hands off to the first and brin
 
 ## Roadmap
 
-- [x] Verify macOS 15 in a virtual machine
-- [ ] Verify macOS 14 and 26
+- [x] Verify macOS 15 and 26 in virtual machines
+- [ ] Verify macOS 14
 - [ ] Stop misrouted tooltips from opening at all on macOS 27
 - [ ] Reach Always Hidden items from the Popup Bar
 - [ ] Global keyboard shortcut to toggle the Hidden zone, or open Quick Search

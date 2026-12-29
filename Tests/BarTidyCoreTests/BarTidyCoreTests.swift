@@ -718,11 +718,11 @@ final class BarTidyCoreTests: XCTestCase {
         ), ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"])
     }
 
-    private func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false) -> MenuBarItemSnapshot {
+    private func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false, isCovered: Bool = false) -> MenuBarItemSnapshot {
         MenuBarItemSnapshot(
             windowID: 1, pid: 1, bundleIdentifier: name, ownerName: name, windowTitle: "",
             identity: MenuBarItemIdentity(ownerKey: name), frame: CGRect(x: x, y: 0, width: width, height: 24),
-            isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section
+            isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section, isCoveredByMenus: isCovered
         )
     }
 
@@ -793,6 +793,32 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(fits(shown + [hidden], spacer: 22, edge: 1131))
         XCTAssertFalse(fits(shown + [dropped], edge: 0))
         XCTAssertTrue(ShownZoneRoom.hiddenZoneFits(items: [], toggleFrame: nil, spacerWidth: 0, leadingEdge: 1000))
+    }
+
+    func testSpacersThatHaveNotMovedYetAreNotSettled() {
+        // Frames measured on macOS 26 right after a collapse and 0.13 s later.
+        func geometry(always: CGRect, hidden: CGRect, open: Bool) -> SpacerGeometry {
+            SpacerGeometry(
+                screenBounds: CGRect(x: 0, y: 0, width: 1728, height: 1016), toggleFrame: CGRect(x: 1340, y: 0, width: 38, height: 30),
+                hiddenSpacerFrame: hidden, alwaysHiddenSpacerFrame: always, isHiddenExpanded: open, isAlwaysHiddenExpanded: open
+            )
+        }
+        func frame(_ x: CGFloat, _ width: CGFloat) -> CGRect { CGRect(x: x, y: 0, width: width, height: 30) }
+        XCTAssertFalse(SectionClassifier.hasSettled(geometry(always: frame(1184, 5016), hidden: frame(1318, 5016), open: false)))
+        XCTAssertTrue(SectionClassifier.hasSettled(geometry(always: frame(-8804, 5016), hidden: frame(-3676, 5016), open: false)))
+        XCTAssertFalse(SectionClassifier.hasSettled(geometry(always: frame(-8804, 22), hidden: frame(-3676, 22), open: true)))
+        XCTAssertTrue(SectionClassifier.hasSettled(geometry(always: frame(1184, 22), hidden: frame(1318, 22), open: true)))
+    }
+
+    func testIconsCoveredByMenusKeepTheirOrder() {
+        // macOS 26 moves the covered "d" in front of "e"; "n" is new.
+        let covered = layoutItem("d", x: 1205, section: .hidden, isOffscreen: true, isCovered: true)
+        let rest = [layoutItem("e", x: 1243, section: .hidden), layoutItem("c", x: 1279, section: .hidden), layoutItem("n", x: 1300, section: .hidden)]
+        func order(_ items: [MenuBarItemSnapshot]) -> [String] {
+            LiveOrder.sorted(items, settledKeys: ["e", "d", "c"].map { layoutItem($0, x: 0, section: .hidden).id }).map(\.ownerName)
+        }
+        XCTAssertEqual(order([covered] + rest), ["n", "e", "d", "c"])
+        XCTAssertEqual(order(rest.reversed()), ["e", "c", "n"])
     }
 
     func testOldDefaultRevealModeBecomesAutomatic() throws {

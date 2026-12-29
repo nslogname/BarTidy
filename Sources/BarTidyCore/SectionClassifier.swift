@@ -28,6 +28,24 @@ public enum SectionClassifier {
         return true
     }
 
+    /// Whether the spacers' frames have caught up with the last expand or collapse. On macOS 26 a spacer reports its new
+    /// width at once but its new position about 0.1 s later, and until then every icon seems to be in the wrong zone.
+    /// The toggle does not move, so a settled spacer ends left of it, at most one screen away while its zone is open.
+    public static func hasSettled(_ geometry: SpacerGeometry) -> Bool {
+        guard let toggle = geometry.toggleFrame, let hidden = geometry.hiddenSpacerFrame else {
+            return true
+        }
+        let farLeft = toggle.minX - geometry.screenBounds.width
+        // The right edge of the hidden spacer is where Shown begins, so it is on screen in either state.
+        guard hidden.maxX <= toggle.minX + 6.0, hidden.maxX > farLeft else {
+            return false
+        }
+        guard let always = geometry.alwaysHiddenSpacerFrame else {
+            return true
+        }
+        return always.maxX <= hidden.minX + 6.0 && (!geometry.isAlwaysHiddenExpanded || always.maxX > farLeft)
+    }
+
     /// Classify a status item into Shown / Hidden / AlwaysHidden based on sentinel spacer positions.
     public static func classify(itemFrame: CGRect, geometry: SpacerGeometry) -> MenuBarSection {
         let midX = itemFrame.midX

@@ -259,7 +259,9 @@ public final class StatusBarController: NSObject {
     }
 
     /// macOS 27+ hosts status items in MenuBarAgent; they report a window number outside the 32-bit CGWindowID range.
+    /// macOS 26 reports such numbers too, but still draws the items in ordinary windows, owned by Control Center.
     public func isHostedMenuBar() -> Bool {
+        guard #available(macOS 27, *) else { return false }
         guard let number = toggleItem?.button?.window?.windowNumber else { return false }
         return CGWindowID(exactly: number) == nil
     }

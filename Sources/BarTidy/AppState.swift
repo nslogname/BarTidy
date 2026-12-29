@@ -28,7 +28,14 @@ public final class AppState: ObservableObject {
         }
     }
 
-    @Published public var items: [MenuBarItemSnapshot] = []
+    @Published public var items: [MenuBarItemSnapshot] = [] {
+        didSet {
+            guard !items.contains(where: \.isCoveredByMenus) else { return }
+            settledKeys = LiveOrder.sorted(items, settledKeys: []).map(\.id)
+        }
+    }
+    /// Left-to-right order of the icons in the last scan without icons covered by app menus.
+    private var settledKeys: [String] = []
     @Published public var itemIcons: [String: CapturedMenuItemIcon] = [:]
     @Published public var permissions: PermissionManager.Status = PermissionManager.currentStatus()
     @Published public private(set) var isShowingPermissionGuide = false
@@ -94,6 +101,8 @@ public final class AppState: ObservableObject {
     /// How often, and how many times, a clicked Popup Bar icon is looked up while its zone opens.
     private nonisolated static let revealPollInterval: UInt64 = 40_000_000
     private nonisolated static let revealPollCount = 25
+    private static let spacerPollInterval: UInt64 = 20_000_000
+    private static let spacerPollCount = 25
 
     private var lastMenuBarAgentRestart: Date?
 
@@ -470,12 +479,7 @@ public final class AppState: ObservableObject {
             // carry the frame they were last seen at, so their frames cannot order them.
             return matching.reversed()
         }
-        return matching.sorted { lhs, rhs in
-            if lhs.frame.minX != rhs.frame.minX {
-                return lhs.frame.minX < rhs.frame.minX
-            }
-            return lhs.windowID < rhs.windowID
-        }
+        return LiveOrder.sorted(matching, settledKeys: settledKeys)
     }
 
     // MARK: - Draft Edit Mode (Zero-Flicker Local Reordering + Confirm to Apply)
@@ -743,7 +747,7 @@ public final class AppState: ObservableObject {
         applyProgressText = t(.progressPreparing)
         statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
         syncExpansionPublishedState()
-        try? await Task.sleep(nanoseconds: 250_000_000)
+        await waitForSpacers(atLeast: 250_000_000)
 
         func resolveLiveItem(forKey key: String, in liveItems: [MenuBarItemSnapshot]) -> MenuBarItemSnapshot? {
             if let wid = plannedWindowIDByKey[key],
@@ -817,7 +821,7 @@ public final class AppState: ObservableObject {
 
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
         syncExpansionPublishedState()
-        try? await Task.sleep(nanoseconds: 200_000_000)
+        await waitForSpacers(atLeast: 200_000_000)
 
         self.items = scanCurrentItems()
         syncDraftFromLive(force: true)
@@ -956,7 +960,7 @@ public final class AppState: ObservableObject {
             target = item
             await Self.bringIntoHostedBar(item)
         } else {
-            try? await Task.sleep(nanoseconds: 150_000_000)
+            await waitForSpacers(atLeast: 150_000_000)
             let freshItems = scanCurrentItems()
             self.items = freshItems
             // Prefer the exact window so multi-instance apps never receive a click meant for a sibling instance.
@@ -1025,7 +1029,7 @@ public final class AppState: ObservableObject {
         let prevAlways = isAlwaysHiddenExpanded
 
         statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
-        try? await Task.sleep(nanoseconds: 180_000_000)
+        await waitForSpacers(atLeast: 180_000_000)
 
         // macOS 27+: items that still do not fit are folded into the system «; open it briefly so they are
         // listed and captured too.
@@ -1048,7 +1052,7 @@ public final class AppState: ObservableObject {
 
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
         syncExpansionPublishedState()
-        try? await Task.sleep(nanoseconds: 120_000_000)
+        await waitForSpacers(atLeast: 120_000_000)
         self.items = scanCurrentItems()
         syncDraftFromLive(force: false)
     }
@@ -1127,7 +1131,7 @@ public final class AppState: ObservableObject {
 
         if plan.needsTemporaryExpand {
             statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled, forMovingAnchor: true)
-            try? await Task.sleep(nanoseconds: 240_000_000)
+            await waitForSpacers(atLeast: 240_000_000)
         }
 
         let expandedGeometry = statusBar.currentGeometry()
@@ -1183,7 +1187,7 @@ public final class AppState: ObservableObject {
         if plan.needsTemporaryExpand {
             statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
             syncExpansionPublishedState()
-            try? await Task.sleep(nanoseconds: 180_000_000)
+            await waitForSpacers(atLeast: 180_000_000)
         }
 
         self.items = scanCurrentItems()
@@ -1563,6 +1567,15 @@ public final class AppState: ObservableObject {
     }
 
     // MARK: - Helpers
+
+    /// Waits after an expand or collapse until the icons can be scanned.
+    private func waitForSpacers(atLeast minimum: UInt64) async {
+        try? await Task.sleep(nanoseconds: minimum)
+        guard !statusBar.isHostedMenuBar() else { return }
+        for _ in 0..<Self.spacerPollCount where !SectionClassifier.hasSettled(statusBar.currentGeometry()) {
+            try? await Task.sleep(nanoseconds: Self.spacerPollInterval)
+        }
+    }
 
     /// Icons that can be ⌘-dragged now: dragging one covered by app menus would grab those menus.
     private func scanMovableItems() -> [MenuBarItemSnapshot] {
