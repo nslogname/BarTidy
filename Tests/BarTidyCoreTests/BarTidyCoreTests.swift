@@ -348,6 +348,8 @@ final class BarTidyCoreTests: XCTestCase {
         }
         let popover = window(1, layer: 3, CGRect(x: 1074, y: 34, width: 456, height: 985))
         let menu = window(2, layer: 101, CGRect(x: 1145, y: -41, width: 345, height: 374))
+        // macOS 15: menus have no invisible margins there, so one with a single item is this low.
+        let singleItemMenu = window(9, layer: 101, CGRect(x: 1214, y: 25, width: 97, height: 32))
         let popoverOnLowerDisplay = window(3, layer: 25, CGRect(x: 900, y: 1141, width: 226, height: 176))
         let others = [
             window(4, layer: 3, CGRect(x: 1291, y: 33, width: 22, height: 1)),
@@ -356,11 +358,11 @@ final class BarTidyCoreTests: XCTestCase {
             window(7, layer: 25, CGRect(x: 0, y: 0, width: 1728, height: 1117)),
             window(8, layer: 3, CGRect(x: 600, y: 500, width: 300, height: 300))
         ]
-        let all = [popover, menu, popoverOnLowerDisplay] + others
+        let all = [popover, menu, singleItemMenu, popoverOnLowerDisplay] + others
         let found = StatusItemPopups.popups(in: all, displays: [display, lowerDisplay], ignoring: [])
-        XCTAssertEqual(found, [popover, menu, popoverOnLowerDisplay], "no helpers, app windows, tooltips or overlays")
+        XCTAssertEqual(found, [popover, menu, singleItemMenu, popoverOnLowerDisplay], "no helpers, app windows, tooltips or overlays")
         let sinceExpansion = StatusItemPopups.popups(in: all, displays: [display, lowerDisplay], ignoring: [1, 3])
-        XCTAssertEqual(sinceExpansion, [menu], "windows open before the expansion do not count")
+        XCTAssertEqual(sinceExpansion, [menu, singleItemMenu], "windows open before the expansion do not count")
     }
 
     func testOverflowTooltipsArePreventedWhenTheCursorTouchesTheStack() {
@@ -597,6 +599,17 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("h", x: 700, section: .hidden)], positions: positions, isCollapsed: true), false, "a Hidden icon still visible while collapsed needs a restart")
     }
 
+    func testHiddenIconsReturnBehindTheSpacerAfterRenumbering() {
+        // Bluetooth appeared while the Hidden zone was open, so the spacer was not renumbered with the others.
+        let previous = ["module:Clock": 0, "status:a::Item-0": 179, "HS": 642, "status:h::Item-0": 956, "status:i::Item-0": 969, "status:quit::Item-0": 473]
+        let current = ["module:Clock": 0, "module:Bluetooth": 179, "status:a::Item-0": 195, "HS": 642, "status:h::Item-0": 446, "status:i::Item-0": 602, "status:quit::Item-0": 537]
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: nil)
+        let undone = NewItemPlacement.undoingSpacerDrift(in: current, previous: previous, anchors: anchors)
+        XCTAssertEqual(undone?.order, ["module:Clock", "module:Bluetooth", "status:a::Item-0", "status:quit::Item-0", "HS", "status:h::Item-0", "status:i::Item-0"])
+        XCTAssertEqual(undone?.positions, previous)
+        XCTAssertNil(NewItemPlacement.undoingSpacerDrift(in: previous.mapValues { $0 + 16 }, previous: previous, anchors: anchors))
+    }
+
     func testReleaseNotesParserHandlesGitHubReleaseMarkdown() {
         let markdown = """
         ## BarTidy v0.2.1
@@ -765,6 +778,31 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(room(shown + [hidden], [shown[0].id, shown[1].id]), 11)
         XCTAssertEqual(room(shown + [folded], live + [folded.id], edge: 1190), 0)
         XCTAssertNil(room([hidden], []))
+    }
+
+    func testHiddenZoneOpensInTheBarOnlyWhenItFits() {
+        let shown = [layoutItem("a", x: 1200, section: .shown), layoutItem("b", x: 1224, section: .shown)]
+        let hidden = layoutItem("h", x: 0, width: 48, section: .hidden, isOffscreen: true)
+        let dropped = layoutItem("s", x: 1240, section: .shown, isOffscreen: true)
+        func fits(_ items: [MenuBarItemSnapshot], spacer: CGFloat = 0, edge: CGFloat) -> Bool {
+            ShownZoneRoom.hiddenZoneFits(items: items, toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24), spacerWidth: spacer, leadingEdge: edge)
+        }
+        XCTAssertTrue(fits(shown + [hidden], edge: 1152))
+        XCTAssertFalse(fits(shown + [hidden], edge: 1153))
+        XCTAssertTrue(fits(shown + [hidden], spacer: 22, edge: 1130))
+        XCTAssertFalse(fits(shown + [hidden], spacer: 22, edge: 1131))
+        XCTAssertFalse(fits(shown + [dropped], edge: 0))
+        XCTAssertTrue(ShownZoneRoom.hiddenZoneFits(items: [], toggleFrame: nil, spacerWidth: 0, leadingEdge: 1000))
+    }
+
+    func testOldDefaultRevealModeBecomesAutomatic() throws {
+        func mode(_ json: String) throws -> ExpandPresentationMode {
+            try JSONDecoder().decode(BarTidyPreferences.self, from: Data(json.utf8)).expandMode
+        }
+        XCTAssertEqual(try mode("{}"), .automatic)
+        XCTAssertEqual(try mode(#"{"expandMode":"inline"}"#), .automatic)
+        XCTAssertEqual(try mode(#"{"expandMode":"alwaysInline"}"#), .inline)
+        XCTAssertEqual(try mode(#"{"expandMode":"popupBar"}"#), .popupBar)
     }
 
     func testGapsSurviveSavingAndAreNotIcons() throws {

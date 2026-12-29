@@ -141,10 +141,13 @@ private struct GeneralPreferencesView: View {
                     Text("한국어").tag(AppLanguage.ko)
                 }
 
-                Picker(appState.t(.labelExpandMode), selection: $appState.preferences.expandMode) {
+                Picker(selection: $appState.preferences.expandMode) {
                     ForEach(ExpandPresentationMode.allCases) { mode in
                         Text(mode.localizedTitle(lang: lang)).tag(mode)
                     }
+                } label: {
+                    Text(appState.t(.labelExpandMode))
+                    Text(appState.t(.expandModeHint))
                 }
                 .pickerStyle(.radioGroup)
 
@@ -174,9 +177,10 @@ private struct GeneralPreferencesView: View {
                     .onAppear { appState.refreshProtectionIndicatorStyle() }
                 }
 
-                if appState.preferences.expandMode == .popupBar {
+                if appState.preferences.expandMode != .inline {
                     Toggle(appState.t(.togglePopupAutoCollapse), isOn: $appState.preferences.collapseAfterPopupClick)
-                } else {
+                }
+                if appState.preferences.expandMode != .popupBar {
                     HStack {
                         Text(appState.t(.labelAutoCollapseDelay))
                         Spacer()

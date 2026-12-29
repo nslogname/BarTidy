@@ -26,6 +26,9 @@ public enum StatusItemPopups {
     /// Status items and the 1pt helper windows some apps keep under their icon are smaller.
     private static let minimumHeight: CGFloat = 40
 
+    /// A menu with a single item is 32pt high on macOS 15, which draws no invisible margins around it.
+    private static let minimumMenuHeight: CGFloat = 20
+
     /// Every window currently on screen.
     public static func onscreenWindows() -> [Window] {
         let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? []
@@ -53,7 +56,7 @@ public enum StatusItemPopups {
         windows.filter { window in
             window.layer > 0
                 && window.layer != StrayTooltipSweeper.toolTipWindowLevel
-                && window.frame.height >= minimumHeight
+                && window.frame.height >= (window.layer == menuWindowLevel ? minimumMenuHeight : minimumHeight)
                 && !ignored.contains(window.windowNumber)
                 && (window.layer == menuWindowLevel || displays.contains { display in
                     display.contains(CGPoint(x: window.frame.midX, y: window.frame.minY))

@@ -84,6 +84,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case sectionAlwaysHiddenSubtitle
 
     // Expand modes
+    case expandAutomatic
+    case expandModeHint
     case expandInline
     case expandPopupBar
 
@@ -382,19 +384,33 @@ public enum L10n {
         ],
 
         // Expand modes
+        .expandAutomatic: [
+            .zhHans: "自动",
+            .zhHant: "自動",
+            .en: "Automatic",
+            .ja: "自動",
+            .ko: "자동"
+        ],
+        .expandModeHint: [
+            .zhHans: "自动：在菜单栏展开，图标放不下时改用悬浮条。",
+            .zhHant: "自動：在選單列展開，圖示放不下時改用懸浮列。",
+            .en: "Automatic uses the menu bar, or the Popup Bar when the icons don't fit.",
+            .ja: "自動：メニューバーで展開し、収まらないときはポップアップバーに表示します。",
+            .ko: "자동: 메뉴 막대에서 펼치고, 아이콘이 다 들어가지 않으면 팝업 막대를 사용합니다."
+        ],
         .expandInline: [
-            .zhHans: "原生菜单栏展开",
-            .zhHant: "原生選單列展開",
-            .en: "Expand in Menu Bar",
-            .ja: "メニューバー内で展開",
-            .ko: "메뉴 막대에서 바로 펼치기"
+            .zhHans: "菜单栏",
+            .zhHant: "選單列",
+            .en: "Menu bar",
+            .ja: "メニューバー",
+            .ko: "메뉴 막대"
         ],
         .expandPopupBar: [
-            .zhHans: "二级悬浮条（推荐刘海屏）",
-            .zhHant: "二級懸浮列（推薦瀏海螢幕）",
-            .en: "Secondary Popup Bar (Notch friendly)",
-            .ja: "ポップアップバー（ノッチ画面向け）",
-            .ko: "보조 팝업 막대 (노치 화면 권장)"
+            .zhHans: "悬浮条",
+            .zhHant: "懸浮列",
+            .en: "Popup Bar",
+            .ja: "ポップアップバー",
+            .ko: "팝업 막대"
         ],
 
         // Icon style

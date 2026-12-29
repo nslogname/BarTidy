@@ -359,6 +359,8 @@ do {
     }
     let popover = window(1, layer: 3, CGRect(x: 1074, y: 34, width: 456, height: 985))
     let menu = window(2, layer: 101, CGRect(x: 1145, y: -41, width: 345, height: 374))
+    // macOS 15: menus have no invisible margins there, so one with a single item is this low.
+    let singleItemMenu = window(9, layer: 101, CGRect(x: 1214, y: 25, width: 97, height: 32))
     let popoverOnLowerDisplay = window(3, layer: 25, CGRect(x: 900, y: 1141, width: 226, height: 176))
     let others = [
         window(4, layer: 3, CGRect(x: 1291, y: 33, width: 22, height: 1)),
@@ -367,11 +369,11 @@ do {
         window(7, layer: 25, CGRect(x: 0, y: 0, width: 1728, height: 1117)),
         window(8, layer: 3, CGRect(x: 600, y: 500, width: 300, height: 300))
     ]
-    let all = [popover, menu, popoverOnLowerDisplay] + others
+    let all = [popover, menu, singleItemMenu, popoverOnLowerDisplay] + others
     let found = StatusItemPopups.popups(in: all, displays: [display, lowerDisplay], ignoring: [])
-    check(found == [popover, menu, popoverOnLowerDisplay], "StatusItemPopups: menus and popovers under a menu bar, no helpers, app windows, tooltips or overlays")
+    check(found == [popover, menu, singleItemMenu, popoverOnLowerDisplay], "StatusItemPopups: menus and popovers under a menu bar, no helpers, app windows, tooltips or overlays")
     let sinceExpansion = StatusItemPopups.popups(in: all, displays: [display, lowerDisplay], ignoring: [1, 3])
-    check(sinceExpansion == [menu], "StatusItemPopups: windows open before the expansion do not count")
+    check(sinceExpansion == [menu, singleItemMenu], "StatusItemPopups: windows open before the expansion do not count")
 }
 
 // Icons stacked under « get a mouse enter from any cursor path over it
@@ -428,6 +430,15 @@ do {
     check(place([fresh], at: 50, layout: [marker], section: .alwaysHidden) == ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", "status:h::Item-0", "always", fresh], "NewItemPlacement: an empty section uses the edge next to the spacer")
     check(place(["status:h::Item-1"], at: 50, layout: ["b#0", marker, "a#0"], section: .shown) == ["module:Clock", "status:a::Item-0", "status:b::Item-0", "hidden", "status:h::Item-0", "status:h::Item-1", "always"], "NewItemPlacement: a second icon joins its app's section")
     check(NewItemPlacement.undoingDrift(in: ["status:a::Item-0": 124, "status:b::Item-0": 324, "hidden": 300, fresh: 90], previous: positions) == ["status:a::Item-0": 100, "status:b::Item-0": 200, "hidden": 300, fresh: 90], "NewItemPlacement: registering an icon cannot push Shown icons past the spacer")
+    // Bluetooth appeared while the Hidden zone was open, so the spacer was not renumbered with the others.
+    let beforeBluetooth = ["module:Clock": 0, "status:a::Item-0": 179, "HS": 642, "status:h::Item-0": 956, "status:i::Item-0": 969, "status:quit::Item-0": 473]
+    let afterBluetooth = ["module:Clock": 0, "module:Bluetooth": 179, "status:a::Item-0": 195, "HS": 642, "status:h::Item-0": 446, "status:i::Item-0": 602, "status:quit::Item-0": 537]
+    let spacer = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: nil)
+    let undone = NewItemPlacement.undoingSpacerDrift(in: afterBluetooth, previous: beforeBluetooth, anchors: spacer)
+    check(undone?.order == ["module:Clock", "module:Bluetooth", "status:a::Item-0", "status:quit::Item-0", "HS", "status:h::Item-0", "status:i::Item-0"]
+        && undone?.positions == beforeBluetooth, "Spacer drift: Hidden icons return behind the spacer, the new icon keeps its neighbors")
+    check(NewItemPlacement.undoingSpacerDrift(in: beforeBluetooth.mapValues { $0 + 16 }, previous: beforeBluetooth, anchors: spacer) == nil,
+          "Spacer drift: renumbering that keeps every icon on its side is left alone")
     check(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("b", x: 800, section: .shown)], positions: positions, isCollapsed: true) == true, "NewItemPlacement: icons in saved order count as applied")
     check(NewItemPlacement.isApplied(items: [item("a", x: 800, section: .shown), item("b", x: 900, section: .shown)], positions: positions, isCollapsed: true) == false, "NewItemPlacement: icons out of saved order need a restart")
     check(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("h", x: 700, section: .hidden)], positions: positions, isCollapsed: true) == false, "NewItemPlacement: a Hidden icon still visible while collapsed needs a restart")
@@ -866,6 +877,20 @@ do {
           "Room: an icon added in the draft takes its own width")
     check(ShownZoneRoom.remainingIcons(items: shown, draftShown: shown.map(\.id), toggleFrame: toggle, leadingEdge: 1210) == 0,
           "Room: a full bar has no room")
+    let dropped = layoutItem("s", x: 1240, section: .shown, isOffscreen: true)
+    check(ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1152), "Reveal: a zone that just fits opens in the bar")
+    check(!ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1153), "Reveal: a zone 1pt too wide does not fit")
+    check(ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, spacerWidth: 22, leadingEdge: 1130)
+          && !ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, spacerWidth: 22, leadingEdge: 1131),
+          "Reveal: the opened spacer takes room too")
+    check(!ShownZoneRoom.hiddenZoneFits(items: shown + [dropped], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 0), "Reveal: no room once a Shown icon is dropped")
+    check(ShownZoneRoom.hiddenZoneFits(items: [], toggleFrame: nil, spacerWidth: 0, leadingEdge: 1000), "Reveal: without a scan the zone opens in the bar")
+    let savedMode: (String) -> ExpandPresentationMode? = {
+        (try? JSONDecoder().decode(BarTidyPreferences.self, from: Data($0.utf8)))?.expandMode
+    }
+    check(savedMode("{}") == .automatic && savedMode(#"{"expandMode":"inline"}"#) == .automatic, "Reveal: the old default becomes automatic")
+    check(savedMode(#"{"expandMode":"popupBar"}"#) == .popupBar && savedMode(#"{"expandMode":"alwaysInline"}"#) == .inline,
+          "Reveal: a mode chosen by hand is kept")
     var gapPreferences = BarTidyPreferences()
     gapPreferences.gaps = [MenuBarGap(width: 20, mark: .symbol, symbolName: "leaf.fill", color: .green)]
     gapPreferences.showsZoneDividers = true

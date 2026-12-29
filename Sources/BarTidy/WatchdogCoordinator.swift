@@ -30,12 +30,7 @@ public final class WatchdogCoordinator {
                 queue: .main
             ) { [weak self] note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-                let ownerKey = app.bundleIdentifier ?? app.localizedName ?? "pid-\(app.processIdentifier)"
-                let displayName = app.localizedName ?? ownerKey
-                Task { @MainActor [weak self] in
-                    self?.onAppLaunched?(ownerKey, displayName)
-                    self?.scheduleFollowUpChecks(reason: "应用启动: \(displayName)")
-                }
+                Task { @MainActor [weak self] in self?.appLaunched(app) }
             }
         )
 
@@ -46,11 +41,7 @@ public final class WatchdogCoordinator {
                 queue: .main
             ) { [weak self] note in
                 guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
-                let ownerKey = app.bundleIdentifier ?? app.localizedName ?? "pid-\(app.processIdentifier)"
-                let displayName = app.localizedName ?? ownerKey
-                Task { @MainActor [weak self] in
-                    self?.onAppTerminated?(ownerKey, displayName)
-                }
+                Task { @MainActor [weak self] in self?.appTerminated(app) }
             }
         )
 
@@ -100,8 +91,25 @@ public final class WatchdogCoordinator {
         pendingDebounceTask = nil
     }
 
-    /// Many macOS menu bar apps create their NSStatusItem 0.5–2.5 seconds after launching.
-    /// Run a gentle two-stage check so newly spawned items are rescued promptly without polling spam.
+    /// Also called directly for `LSUIElement` apps, because macOS posts no launch or quit notification for them.
+    public func appLaunched(_ app: NSRunningApplication) {
+        let (ownerKey, displayName) = Self.names(of: app)
+        onAppLaunched?(ownerKey, displayName)
+        scheduleFollowUpChecks(reason: "应用启动: \(displayName)")
+    }
+
+    public func appTerminated(_ app: NSRunningApplication) {
+        let (ownerKey, displayName) = Self.names(of: app)
+        onAppTerminated?(ownerKey, displayName)
+    }
+
+    private static func names(of app: NSRunningApplication) -> (ownerKey: String, displayName: String) {
+        let ownerKey = app.bundleIdentifier ?? app.localizedName ?? "pid-\(app.processIdentifier)"
+        return (ownerKey, app.localizedName ?? ownerKey)
+    }
+
+    /// Most macOS menu bar apps create their NSStatusItem 0.5–2.5 seconds after launching, slow ones take longer.
+    /// Run a gentle staged check so newly spawned items are rescued promptly without polling spam.
     private func scheduleFollowUpChecks(reason: String) {
         pendingDebounceTask?.cancel()
         pendingDebounceTask = Task { @MainActor [weak self] in
@@ -112,6 +120,10 @@ public final class WatchdogCoordinator {
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             guard !Task.isCancelled else { return }
             self?.onEnvironmentChanged?("\(reason)（二次确认）")
+
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            guard !Task.isCancelled else { return }
+            self?.onEnvironmentChanged?("\(reason)（延迟确认）")
         }
     }
 }

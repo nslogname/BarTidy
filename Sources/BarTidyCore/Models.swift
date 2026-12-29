@@ -49,13 +49,17 @@ public enum MenuBarIconStyle: String, Codable, CaseIterable, Identifiable, Senda
 }
 
 public enum ExpandPresentationMode: String, Codable, CaseIterable, Identifiable, Sendable {
-    case inline
+    /// Expands in the menu bar and opens the Popup Bar only when the icons do not fit there. Before 1.0 this value
+    /// was the default and always expanded in the menu bar, so saved settings move on to the automatic choice.
+    case automatic = "inline"
+    case inline = "alwaysInline"
     case popupBar
 
     public var id: String { rawValue }
 
     public func localizedTitle(lang: AppLanguage) -> String {
         switch self {
+        case .automatic: return L10n.text(.expandAutomatic, lang: lang)
         case .inline: return L10n.text(.expandInline, lang: lang)
         case .popupBar: return L10n.text(.expandPopupBar, lang: lang)
         }
@@ -121,6 +125,8 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
     public let fallbackSymbolName: String?
     /// macOS 27+: the item's key in MenuBarAgent's `TrailingItemPreferredPositions`, used to move it.
     public let menuBarAgentKey: String?
+    /// Up to macOS 26: the icon's zone is open, but the front app's menus reach over it, so macOS does not draw it.
+    public let isCoveredByMenus: Bool
 
     public init(
         windowID: CGWindowID,
@@ -135,7 +141,8 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         currentSection: MenuBarSection,
         customDisplayName: String? = nil,
         fallbackSymbolName: String? = nil,
-        menuBarAgentKey: String? = nil
+        menuBarAgentKey: String? = nil,
+        isCoveredByMenus: Bool = false
     ) {
         self.windowID = windowID
         self.pid = pid
@@ -150,6 +157,7 @@ public struct MenuBarItemSnapshot: Identifiable, Hashable, Sendable {
         self.customDisplayName = customDisplayName
         self.fallbackSymbolName = fallbackSymbolName
         self.menuBarAgentKey = menuBarAgentKey
+        self.isCoveredByMenus = isCoveredByMenus
     }
 
     public var displayName: String {
@@ -209,8 +217,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var knownMenuBarAgentKeys: [String]?
     /// macOS 27+: apps already checked for a folded, unregistered icon, so each one is checked only once.
     public var appsCheckedForNewItems: [String] = []
-    /// Reveal style when expanding hidden items (inline is instant & rock-solid by default).
-    public var expandMode: ExpandPresentationMode = .inline
+    /// Reveal style when expanding hidden items.
+    public var expandMode: ExpandPresentationMode = .automatic
     /// Draw items with captured menu bar glyphs (default) or always with their app icons.
     public var iconStyle: MenuBarIconStyle = .captured
     /// Enable the 3rd "Always Hidden" zone with its own sentinel spacer.
@@ -247,7 +255,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.defaultSectionForNewItems = try c.decodeIfPresent(MenuBarSection.self, forKey: .defaultSectionForNewItems) ?? .shown
         self.knownMenuBarAgentKeys = try c.decodeIfPresent([String].self, forKey: .knownMenuBarAgentKeys)
         self.appsCheckedForNewItems = try c.decodeIfPresent([String].self, forKey: .appsCheckedForNewItems) ?? []
-        self.expandMode = try c.decodeIfPresent(ExpandPresentationMode.self, forKey: .expandMode) ?? .inline
+        self.expandMode = try c.decodeIfPresent(ExpandPresentationMode.self, forKey: .expandMode) ?? .automatic
         self.iconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .iconStyle) ?? .captured
         self.alwaysHiddenEnabled = try c.decodeIfPresent(Bool.self, forKey: .alwaysHiddenEnabled) ?? true
         self.hoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .hoverToExpand) ?? false

@@ -58,6 +58,37 @@ public enum NewItemPlacement {
         current.merging(previous.filter { current[$0.key] != nil }) { _, before in before }
     }
 
+    /// Finds icons that ended up on the other side of the Hidden spacer although nobody moved them. The spacer is out
+    /// of the bar while the Hidden zone is open, so when any new icon, a system one included, makes MenuBarAgent
+    /// renumber the bar meanwhile, the spacer keeps its old position and Hidden icons get lower ones.
+    /// - Parameters:
+    ///   - current: Saved positions now.
+    ///   - previous: The last saved positions known to be right.
+    ///   - anchors: BarTidy's spacer keys.
+    /// - Returns: The right-to-left order to write and the positions to plan it from, or nil when every icon is still
+    ///   on its side. New icons stay next to the icon on their right and have no position yet.
+    public static func undoingSpacerDrift(
+        in current: [String: Int], previous: [String: Int], anchors: MenuBarAgentLayout.ZoneAnchors
+    ) -> (order: [String], positions: [String: Int])? {
+        let spacers = [anchors.hiddenSpacerKey, anchors.alwaysHiddenSpacerKey]
+        guard let before = previous[anchors.hiddenSpacerKey], let now = current[anchors.hiddenSpacerKey],
+              previous.contains(where: { key, position in
+                  !spacers.contains(key) && current[key].map { ($0 > now) != (position > before) } == true
+              }) else {
+            return nil
+        }
+        let positions = undoingDrift(in: current, previous: previous).filter { previous[$0.key] != nil }
+        var order = MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions)
+        var neighbor: String?
+        for key in MenuBarAgentLayout.currentOrder(of: Set(current.keys), positions: current) where !spacers.contains(key) {
+            if positions[key] == nil {
+                order.insert(key, at: neighbor.flatMap(order.firstIndex(of:)).map { $0 + 1 } ?? 0)
+            }
+            neighbor = key
+        }
+        return (order, positions)
+    }
+
     /// Right-to-left order with new icons in place. An icon of an app whose other icons all share a section joins
     /// them there; every other one goes to the marker.
     /// - Parameters:

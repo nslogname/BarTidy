@@ -1,7 +1,7 @@
 import Foundation
 import CoreGraphics
 
-/// Estimates how many more icons fit into the Shown zone before macOS runs out of menu bar.
+/// Estimates how many icons fit into the menu bar before macOS runs out of room.
 public enum ShownZoneRoom {
     /// - Parameters:
     ///   - items: The latest scan.
@@ -26,5 +26,28 @@ public enum ShownZoneRoom {
         let added = items.filter { wanted.contains($0.id) && !drawn.contains($0.id) }.map(\.frame.width).reduce(0, +)
         let removed = visible.filter { !wanted.contains($0.id) }.map(\.frame.width).reduce(0, +)
         return max(0, Int((leftmost - leadingEdge - added + removed) / typicalWidth))
+    }
+
+    /// Whether the Hidden zone can open in the menu bar without macOS dropping icons.
+    /// - Parameters:
+    ///   - items: The latest scan. Collapsed icons keep the width they had when they were last visible.
+    ///   - toggleFrame: Frame of the ••• toggle.
+    ///   - spacerWidth: Width of the opened hidden spacer, which stands between the two zones.
+    ///   - leadingEdge: Where the room for icons starts.
+    public static func hiddenZoneFits(
+        items: [MenuBarItemSnapshot],
+        toggleFrame: CGRect?,
+        spacerWidth: CGFloat,
+        leadingEdge: CGFloat
+    ) -> Bool {
+        let shown = items.filter { $0.currentSection == .shown }
+        guard !shown.contains(where: \.isOffscreen) else {
+            return false
+        }
+        guard let leftmost = (shown.map(\.frame.minX) + [toggleFrame?.minX].compactMap { $0 }).min() else {
+            return true
+        }
+        let needed = items.filter { $0.currentSection == .hidden }.map(\.frame.width).reduce(spacerWidth, +)
+        return needed <= leftmost - leadingEdge
     }
 }

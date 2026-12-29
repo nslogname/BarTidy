@@ -39,7 +39,7 @@
   </tr>
 </table>
 
-> **Compatibility at a glance:** the maintainer has tested BarTidy on **macOS 27.3** only. The macOS 14/15 and 26 paths are implemented but not yet verified on hardware. See [macOS Version Differences & Known Issues](#macos-version-differences--known-issues).
+> **Compatibility at a glance:** the maintainer uses BarTidy on **macOS 27.3** and has tested it on **macOS 15.6** in a virtual machine. macOS 14 shares its code path with 15; it and macOS 26 are not yet tested. See [macOS Version Differences & Known Issues](#macos-version-differences--known-issues).
 
 ---
 
@@ -50,7 +50,7 @@
 <p align="center">
   <img src="docs/images/reveal-modes.png" alt="BarTidy collapsed, inline expanded and Popup Bar reveal modes" width="100%" />
   <br />
-  <sub><b>Top:</b> collapsed menu bar with the <code>•••</code> toggle. <b>Middle:</b> inline expansion, shown as <code>○○○</code>. <b>Bottom:</b> the Popup Bar, a floating panel that suits notch screens.</sub>
+  <sub><b>Top:</b> collapsed menu bar with the <code>•••</code> toggle. <b>Middle:</b> inline expansion, shown as <code>○○○</code>. <b>Bottom:</b> the Popup Bar, a floating panel for icons that do not fit in the menu bar.</sub>
 </p>
 
 ### Layout Manager (Live Menu Bar Icon Capture)
@@ -97,7 +97,7 @@ flowchart LR
 
 | Action | Behavior |
 |---|---|
-| **Left-click `•••`** | Show or hide the Hidden zone (inline, or in the Popup Bar, depending on Reveal Mode). The icon becomes `○○○` while it is open. |
+| **Left-click `•••`** | Show or hide the Hidden zone (in the menu bar, or in the Popup Bar when the icons do not fit; see Reveal Mode). The icon becomes `○○○` while it is open. |
 | **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. |
 | **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). |
 | **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
@@ -113,7 +113,7 @@ flowchart LR
 | Tab | Section | Options |
 |---|---|---|
 | **Layout** | — | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging, dividers between zones · Gaps: empty space, lines, dots or symbols between icons (macOS 27+). A notice appears when spacing is tight. |
-| **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
+| **General** | Display & Expansion | Language · Reveal Mode (Automatic / Menu bar / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
 | | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
 | | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
 | | Software Updates | Check for updates on launch |
@@ -205,13 +205,14 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 - **Misrouted tooltips.** Icons that do not fit are stacked under `«` and still react to the cursor there, so touching `«` could open the tooltip of a folded app (seen with JetBrains Toolbox) about a second later, wherever the cursor was by then. BarTidy tries to cancel these tooltips before they open. Some still appear; BarTidy closes them, usually within a second or two.
 - **“System & App Protection Override” indicator.** macOS shows it while any app uses Accessibility access, and BarTidy cannot fold it. On macOS 27.3+ choose under **General** whether to hide it, show it as a pill, or show it as an icon. When it is hidden and macOS brings the icon back, for example after a MenuBarAgent restart, it can show for a second or two before it is removed again. “Show pill” also clears the list of apps for which the pill was hidden, for example by Disbar.
 - **No Always Hidden in the Popup Bar.** Always Hidden items are reached with `Option`+click on `•••`, or managed in the Layout Manager.
-- **Popup Bar clicks on folded items** expand the zone first, then forward the click. This has not been checked for every app.
+- **Popup Bar clicks on folded items** expand the zone first (and open `«` on macOS 27 if the icon does not fit), then forward the click. This has not been checked for every app.
 - **Crowded notch screens.** With many icons, some are folded behind `«`, and the Popup Bar lists only the Hidden zone.
 - **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
 - **System item spacing is fixed.** Wi-Fi, Clock, Battery and Control Center keep their spacing on macOS 27. Neither BarTidy nor the global spacing keys change it, and no public API controls it.
 - **Blank previews.** An icon folded since the last scan may show its app icon, or a blank, until it has been shown once.
 - **New apps may open the Hidden zone once.** BarTidy saves the position of the **New Apps Default** marker for a new app as it launches, so its icon usually appears there at once. If no icon shows up within a few seconds, BarTidy opens the zone for about 1.5 seconds, because macOS may not register a new icon while it is collapsed. This also happens for apps without a menu bar icon. You can drag the marker anywhere in the Layout Manager; it does not affect apps whose icon has appeared before.
 - **Default zone for new apps works on macOS 27 only.** On macOS 14-26, new icons stay where macOS puts them.
+- **Icons covered by app menus only take a plain click.** On macOS 14-26, right-clicking or Option-clicking such an icon in the Popup Bar works like a normal click.
 
 ### Temporary workarounds
 
@@ -318,7 +319,8 @@ BarTidy allows one running copy. A second launch hands off to the first and brin
 
 ## Roadmap
 
-- [ ] Verify macOS 14/15 and 26 on real hardware
+- [x] Verify macOS 15 in a virtual machine
+- [ ] Verify macOS 14 and 26
 - [ ] Stop misrouted tooltips from opening at all on macOS 27
 - [ ] Reach Always Hidden items from the Popup Bar
 - [ ] Global keyboard shortcut to toggle the Hidden zone, or open Quick Search

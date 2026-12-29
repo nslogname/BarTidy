@@ -288,7 +288,10 @@ public struct LayoutManagerView: View {
                     .foregroundStyle(.tertiary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(appState.t(.footerDefaultHint))
-                    Text(appState.t(.newAppsBadgeHint))
+                    // Only macOS 27 has the marker this explains.
+                    if appState.draftOrder.values.contains(where: { $0.contains(NewItemPlacement.markerKey) }) {
+                        Text(appState.t(.newAppsBadgeHint))
+                    }
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)

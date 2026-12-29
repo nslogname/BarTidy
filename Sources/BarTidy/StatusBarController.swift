@@ -22,6 +22,8 @@ public final class StatusBarController: NSObject {
     public static let toggleLength: CGFloat = 22
     /// Clearance below the hosted menu bar's width limit for a single item (half the screen width on macOS 27).
     public static let hostedSpacerLimitMargin: CGFloat = 8
+    /// Measured on macOS 27.3: with the notch ending at 956.5, icons stay in the bar down to x = 1002 and fold at 998.
+    private static let hostedOverflowMargin: CGFloat = 44
     /// Assumed per-item selection padding when it cannot be measured (the toggle itself is folded away).
     public static let fallbackHostedItemPadding: CGFloat = 32
 
@@ -47,6 +49,8 @@ public final class StatusBarController: NSObject {
     public var onToggleClick: ((_ includeAlwaysHidden: Bool) -> Void)?
     public var onRightClickMenu: ((_ sender: NSStatusBarButton) -> Void)?
     public var onHoverEnter: (() -> Void)?
+    /// macOS 27+: called before the hidden spacer goes back into the bar at its saved position.
+    public var onHiddenSpacerWillReturn: (() -> Void)?
 
     public override init() {
         super.init()
@@ -204,6 +208,11 @@ public final class StatusBarController: NSObject {
         return appKitToCGRect(window.frame)
     }
 
+    /// The bar width the toggle takes up. Up to macOS 26 that is its window, 7pt wider than the button on each side.
+    public func toggleSlotFrameCG() -> CGRect? {
+        isHostedMenuBar() ? toggleScreenFrameCG() : toggleScreenFrameAppKit().map(appKitToCGRect)
+    }
+
     public func toggleScreenFrameAppKit() -> CGRect? {
         toggleItem?.button?.window?.frame
     }
@@ -233,6 +242,20 @@ public final class StatusBarController: NSObject {
     public func statusItemLeadingEdge() -> CGFloat? {
         guard let screen = NSScreen.screens.first else { return nil }
         return screen.auxiliaryTopRightArea.map { screen.frame.maxX - $0.width } ?? screen.frame.midX
+    }
+
+    /// Where macOS stops drawing status items on the display with the toggle: right of the notch or of the front app's
+    /// menus, whichever reaches further. macOS 27 folds icons a little earlier to keep room for its « button.
+    public func expansionLeadingEdge() -> CGFloat? {
+        let toggle = toggleScreenFrameAppKit() ?? .zero
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: toggle.midX, y: toggle.midY)) })
+            ?? NSScreen.screens.first else {
+            return nil
+        }
+        let notch = screen.auxiliaryTopRightArea.map { screen.frame.maxX - $0.width }
+        let menus = HostedMenuBarReader.appMenusTrailingEdge().flatMap { (screen.frame.minX...screen.frame.maxX).contains($0) ? $0 : nil }
+        let edge = [notch, menus].compactMap { $0 }.max() ?? screen.frame.midX
+        return isHostedMenuBar() ? edge + Self.hostedOverflowMargin : edge
     }
 
     /// macOS 27+ hosts status items in MenuBarAgent; they report a window number outside the 32-bit CGWindowID range.
@@ -335,11 +358,23 @@ public final class StatusBarController: NSObject {
             return
         }
         guard hiddenSpacerItem == nil else { return }
+        onHiddenSpacerWillReturn?()
         let spacer = statusBar.statusItem(withLength: Self.collapsedSpacerLength)
         spacer.autosaveName = Self.hiddenSpacerAutosaveName
         spacer.button?.appearsDisabled = true
         spacer.button?.title = ""
         hiddenSpacerItem = spacer
+    }
+
+    /// Bar width the hidden spacer takes while the Hidden zone is open, including the padding macOS adds.
+    /// It is 0 on macOS 27 unless a divider is drawn, because the spacer is out of the bar then.
+    public func openedHiddenSpacerWidth() -> CGFloat {
+        if isHostedMenuBar() {
+            let staysInBar = showsZoneDividers || !Self.removesHiddenSpacerWhenExpanded
+            return staysInBar ? Self.expandedSpacerLength + hostedItemPadding() : 0
+        }
+        let toggleWidth = toggleItem?.button?.window?.frame.width ?? Self.toggleLength
+        return Self.expandedSpacerLength + max(0, toggleWidth - Self.toggleLength)
     }
 
     /// macOS 27 lays out status items in MenuBarAgent and drops any item whose slot (length plus the system

@@ -28,6 +28,9 @@ public enum HostedMenuBarReader {
     /// Per-app Accessibility timeout, so one hung app cannot stall a scan for the 6s system default.
     private static let messagingTimeout: Float = 0.25
 
+    /// Shorter, because a click on the toggle waits for the answer.
+    private static let appMenusTimeout: Float = 0.1
+
     /// Menu bar items sit within this distance of y = 0; overflowed items report positions far below it.
     private static let menuBarBandTolerance: CGFloat = 12
 
@@ -39,6 +42,9 @@ public enum HostedMenuBarReader {
     private static let liveActivitySubrole = "AXLiveActivity"
 
     private static let extrasMenuBarAttribute = "AXExtrasMenuBar"
+
+    /// How far an item's Accessibility center may be from its window's center.
+    private static let pressTolerance: CGFloat = 4
 
     /// How long to wait for a restarted MenuBarAgent, how often to poll, and how long items need to reconnect.
     private static let restartTimeout: TimeInterval = 10
@@ -60,7 +66,18 @@ public enum HostedMenuBarReader {
         for app in NSWorkspace.shared.runningApplications where app.processIdentifier > 0 && app.processIdentifier != ownPID {
             entries.append(contentsOf: readEntries(of: app))
         }
-        return entries
+        let slots = readBarLayout().slots
+        return entries.map { entry in
+            // An app reports its icon up to 2pt wider or narrower than its slot, which adds up over a whole zone.
+            guard entry.bundleID != menuBarAgentBundleID,
+                  let slot = slots.first(where: { $0.minX <= entry.frame.midX && entry.frame.midX < $0.maxX }) else {
+                return entry
+            }
+            return Entry(
+                pid: entry.pid, bundleID: entry.bundleID, ownerName: entry.ownerName, identifier: entry.identifier,
+                accessibilityDescription: entry.accessibilityDescription, frame: slot
+            )
+        }
     }
 
     /// Reads the visible status items of the given apps only.
@@ -163,6 +180,17 @@ public enum HostedMenuBarReader {
             }
         }
         return false
+    }
+
+    /// Where the menus of the app that owns the menu bar end.
+    /// - Returns: The right edge of its last menu, or nil without Accessibility permission or when BarTidy owns the bar.
+    public static func appMenusTrailingEdge() -> CGFloat? {
+        guard let app = NSWorkspace.shared.menuBarOwningApplication, app.processIdentifier != getpid() else {
+            return nil
+        }
+        let appElement = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(appElement, appMenusTimeout)
+        return element(appElement, kAXMenuBarAttribute).flatMap { children(of: $0).last }.flatMap(frame(of:))?.maxX
     }
 
     /// Whether MenuBarAgent currently shows the « button, i.e. some items are folded away.
@@ -286,6 +314,24 @@ public enum HostedMenuBarReader {
                 frame: frame
             )
         }
+    }
+
+    /// Presses a status item through Accessibility, which also reaches one macOS does not draw.
+    /// - Parameters:
+    ///   - pid: Process owning the item.
+    ///   - itemFrame: Frame of the item's window; the item at the same center is pressed.
+    /// - Returns: False when no item is there.
+    static func pressItem(of pid: pid_t, at itemFrame: CGRect) -> Bool {
+        let appElement = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(appElement, messagingTimeout)
+        guard let bar = element(appElement, extrasMenuBarAttribute),
+              let item = menuBarItems(in: bar).first(where: { frame(of: $0).map { abs($0.midX - itemFrame.midX) <= pressTolerance } ?? false }) else {
+            return false
+        }
+        AXUIElementSetMessagingTimeout(item, messagingTimeout)
+        let result = AXUIElementPerformAction(item, kAXPressAction as CFString)
+        // An app that opens a menu answers only after the menu closes, so a timeout counts as pressed.
+        return result == .success || result == .cannotComplete
     }
 
     /// Flattens the extras bar children: MenuBarAgent wraps each system item in an `AXGroup` hosting view.

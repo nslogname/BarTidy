@@ -38,6 +38,12 @@ public final class ClickForwarder: @unchecked Sendable {
             return false
         }
 
+        if item.isCoveredByMenus {
+            // A click there would land on the front app's menus. Status items only support a plain press,
+            // so right and Option-clicks become one too.
+            return HostedMenuBarReader.pressItem(of: item.pid, at: liveFrame)
+        }
+
         let targetPoint = CGPoint(x: liveFrame.midX, y: liveFrame.midY)
         let isSlowApp = item.bundleIdentifier.map { Self.slowResponderBundleIDs.contains($0) } ?? false
 
