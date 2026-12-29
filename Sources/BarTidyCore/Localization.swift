@@ -188,6 +188,7 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case spacingPresetCustomFormat
     case spacingValueDefault
     case spacingTightHint
+    case spacingSystemItemsHint
     case btnRestoreSpacingDefaults
     case spacingPendingRelaunchNotice
     case btnRelaunchMenuBarApps
@@ -1066,6 +1067,13 @@ public enum L10n {
             .en: "Custom (spacing %@, padding %@)",
             .ja: "カスタム（間隔 %@、余白 %@）",
             .ko: "사용자 지정 (간격 %@, 여백 %@)"
+        ],
+        .spacingSystemItemsHint: [
+            .zhHans: "macOS 27 上，此设置对 Wi-Fi、控制中心和时钟等系统图标无效，它们的间距是固定的。",
+            .zhHant: "在 macOS 27 上，此設定對 Wi-Fi、控制中心和時鐘等系統圖示無效，它們的間距是固定的。",
+            .en: "On macOS 27, this does not affect system icons such as Wi-Fi, Control Center and the clock. Their spacing is fixed.",
+            .ja: "macOS 27 では、Wi-Fi、コントロールセンター、時計などのシステムアイコンには適用されません。これらの間隔は固定です。",
+            .ko: "macOS 27에서는 Wi-Fi, 제어 센터, 시계 등 시스템 아이콘에 적용되지 않습니다. 이 아이콘들의 간격은 고정되어 있습니다."
         ],
         .spacingTightHint: [
             .zhHans: "极紧凑时图标几乎相贴，截取的图标预览可能带上相邻图标的边缘。",

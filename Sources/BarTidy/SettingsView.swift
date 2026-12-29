@@ -262,6 +262,12 @@ private struct GeneralPreferencesView: View {
                     .tag(MenuBarSpacingPreset?.none)
                 }
             }
+            if #available(macOS 27, *) {
+                Text(appState.t(.spacingSystemItemsHint))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             if overrides.isCramped {
                 Text(appState.t(.spacingTightHint))
                     .font(.caption)

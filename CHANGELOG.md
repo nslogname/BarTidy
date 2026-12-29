@@ -16,6 +16,7 @@ All notable changes to **BarTidy** will be documented in this file.
 - **Choose how the “System & App Protection Override” indicator looks (macOS 27.3+)**: macOS keeps it in the menu bar while any app uses Accessibility access, including BarTidy, and never folds it. General settings now offers three choices: hide it, show the Live Activity pill, or show the icon. BarTidy changes nothing until you choose. While hidden, the icon is removed again when macOS brings it back, for example after a MenuBarAgent restart. The way the icon is removed comes from [Disbar](https://github.com/stuible/disbar) (MIT).
 
 ### Changed
+- **Icon spacing explains its limit on macOS 27**: The setting now says that it does not affect system icons such as Wi-Fi, Control Center and the clock.
 - **Enable Always Hidden Zone moved**: It is now under Layout → Options instead of General.
 
 ### Fixed
