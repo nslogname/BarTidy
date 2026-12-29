@@ -236,6 +236,7 @@ BarTidy
 │   ├── MenuBarAgentLayout.swift         # macOS 27: saved-position planner and zone anchors
 │   ├── MenuBarSpacing.swift             # Icon spacing presets and their global keys
 │   ├── OverflowTouchTracker.swift       # Tracks touches of « to cancel tooltips early (macOS 27)
+│   ├── StatusItemPopups.swift           # Finds open icon menus and popovers; auto-collapse waits for them
 │   ├── StrayTooltipSweeper.swift        # Closes misrouted tooltips (macOS 27)
 │   ├── IconMover.swift                  # Cmd+Drag moves (macOS 14/15/26)
 │   ├── IconCaptureEngine.swift          # Icon previews, disk cache, app-icon fallback

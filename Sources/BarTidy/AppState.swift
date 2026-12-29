@@ -131,6 +131,9 @@ public final class AppState: ObservableObject {
     private var isLoadingPreferences = false
     private var autoCollapseTask: Task<Void, Never>?
 
+    /// Windows on screen when the zones last expanded; only popups opened since then hold back auto-collapse.
+    private var windowsBeforeExpansion: Set<CGWindowID> = []
+
     private var strayTooltipTask: Task<Void, Never>?
 
     /// When each stray tooltip still on screen was last clicked away, so a fading one is not clicked again.
@@ -748,6 +751,7 @@ public final class AppState: ObservableObject {
         hidePopupBar()
 
         let needAlways = (item.currentSection == .alwaysHidden)
+        rememberWindowsBeforeExpansion()
         statusBar.setExpanded(hidden: true, alwaysHidden: needAlways)
         syncExpansionPublishedState()
         try? await Task.sleep(nanoseconds: 150_000_000)
@@ -1290,6 +1294,9 @@ public final class AppState: ObservableObject {
     }
 
     private func setExpansionState(hidden: Bool, alwaysHidden: Bool) {
+        if hidden || alwaysHidden {
+            rememberWindowsBeforeExpansion()
+        }
         statusBar.setExpanded(hidden: hidden, alwaysHidden: alwaysHidden)
         syncExpansionPublishedState()
         if hidden || alwaysHidden {
@@ -1312,13 +1319,42 @@ public final class AppState: ObservableObject {
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             while !Task.isCancelled {
                 guard let self, (self.isHiddenExpanded || self.isAlwaysHiddenExpanded) else { return }
-                if Self.isCursorNearMenuBar() {
+                // Collapsing takes the icon away, which closes the menu or popover the user is still looking at.
+                if Self.isCursorNearMenuBar() || self.isStatusItemPopupOpen() {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     continue
                 }
                 self.setExpansionState(hidden: false, alwaysHidden: false)
                 return
             }
+        }
+    }
+
+    private func rememberWindowsBeforeExpansion() {
+        // Going from Hidden to Always Hidden must not write off a popup that is already open.
+        guard !isHiddenExpanded, !isAlwaysHiddenExpanded else { return }
+        windowsBeforeExpansion = Set(StatusItemPopups.onscreenWindows().map(\.windowNumber))
+    }
+
+    private func isStatusItemPopupOpen() -> Bool {
+        let displays = NSScreen.screens
+            .compactMap { $0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID }
+            .map(CGDisplayBounds)
+        let popups = StatusItemPopups.popups(
+            in: StatusItemPopups.onscreenWindows(), displays: displays, ignoring: windowsBeforeExpansion
+        )
+        return !statusItemOwners(among: Set(popups.map(\.pid))).isEmpty
+    }
+
+    /// Picks the apps that own a status item. BarTidy itself is left out.
+    /// - Parameter pids: Apps to check.
+    private func statusItemOwners(among pids: Set<pid_t>) -> Set<pid_t> {
+        // By bundle ID as well: `items` keeps the old PID of an app that relaunched while its icon is folded.
+        let iconApps = Set((preferences.knownMenuBarAgentKeys ?? []).compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:)))
+        let itemPIDs = Set(items.map(\.pid))
+        return pids.filter { pid in
+            pid != getpid() && (itemPIDs.contains(pid)
+                || NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(iconApps.contains) == true)
         }
     }
 
@@ -1379,13 +1415,7 @@ public final class AppState: ObservableObject {
         guard !tooltips.isEmpty, permissions.accessibilityGranted else {
             return
         }
-        // By bundle ID as well: `items` keeps the old PID of an app that relaunched while its icon is folded.
-        let iconApps = Set((preferences.knownMenuBarAgentKeys ?? []).compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:)))
-        let owners = Set(items.map(\.pid)).union(
-            tooltips.map(\.pid).filter { pid in
-                NSRunningApplication(processIdentifier: pid)?.bundleIdentifier.map(iconApps.contains) == true
-            }
-        )
+        let owners = statusItemOwners(among: Set(tooltips.map(\.pid)))
         let now = Date()
         let frontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier
         // Cheap pass first: only read the owners' icons through Accessibility when a tooltip could be stray.

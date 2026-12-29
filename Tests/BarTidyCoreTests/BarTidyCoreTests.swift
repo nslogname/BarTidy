@@ -307,6 +307,29 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
     }
 
+    func testStatusItemPopupsHoldBackAutoCollapse() {
+        let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
+        let lowerDisplay = CGRect(x: 0, y: 1117, width: 1920, height: 1080)
+        func window(_ id: CGWindowID, layer: Int, _ frame: CGRect) -> StatusItemPopups.Window {
+            StatusItemPopups.Window(windowNumber: id, pid: 10, layer: layer, frame: frame)
+        }
+        let popover = window(1, layer: 3, CGRect(x: 1074, y: 34, width: 456, height: 985))
+        let menu = window(2, layer: 101, CGRect(x: 1145, y: -41, width: 345, height: 374))
+        let popoverOnLowerDisplay = window(3, layer: 25, CGRect(x: 900, y: 1141, width: 226, height: 176))
+        let others = [
+            window(4, layer: 3, CGRect(x: 1291, y: 33, width: 22, height: 1)),
+            window(5, layer: 0, CGRect(x: 1298, y: 33, width: 430, height: 987)),
+            window(6, layer: 103, CGRect(x: 1243, y: 40, width: 120, height: 44)),
+            window(7, layer: 25, CGRect(x: 0, y: 0, width: 1728, height: 1117)),
+            window(8, layer: 3, CGRect(x: 600, y: 500, width: 300, height: 300))
+        ]
+        let all = [popover, menu, popoverOnLowerDisplay] + others
+        let found = StatusItemPopups.popups(in: all, displays: [display, lowerDisplay], ignoring: [])
+        XCTAssertEqual(found, [popover, menu, popoverOnLowerDisplay], "no helpers, app windows, tooltips or overlays")
+        let sinceExpansion = StatusItemPopups.popups(in: all, displays: [display, lowerDisplay], ignoring: [1, 3])
+        XCTAssertEqual(sinceExpansion, [menu], "windows open before the expansion do not count")
+    }
+
     func testOverflowTooltipsArePreventedWhenTheCursorTouchesTheStack() {
         let stack = CGRect(x: 985, y: 0, width: 27, height: 33)
         XCTAssertEqual(StrayTooltipSweeper.cursorCrossed(stack, from: CGPoint(x: 1000, y: 16), to: CGPoint(x: 1000, y: 16)), true, "resting on «")

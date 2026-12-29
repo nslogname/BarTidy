@@ -23,7 +23,7 @@ public enum StrayTooltipSweeper {
     }
 
     /// Window level AppKit tooltips use (observed on macOS 27; there is no named CGWindowLevelKey for it).
-    private static let toolTipWindowLevel = 103
+    static let toolTipWindowLevel = 103
 
     /// Status item tooltips open right below the menu bar; anything lower may belong to a regular app window.
     private static let menuBarTooltipMaxTop: CGFloat = 48

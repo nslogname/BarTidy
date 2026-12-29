@@ -236,6 +236,7 @@ BarTidy
 │   ├── MenuBarAgentLayout.swift         # macOS 27：保存位置的规划与分区锚点
 │   ├── MenuBarSpacing.swift             # 图标间距预设及其全局键
 │   ├── OverflowTouchTracker.swift       # 记录鼠标碰到 «，提前取消提示框（macOS 27）
+│   ├── StatusItemPopups.swift           # 识别图标打开的菜单和弹窗，自动收起会等它们关闭
 │   ├── StrayTooltipSweeper.swift        # 关闭错位的提示框（macOS 27）
 │   ├── IconMover.swift                  # Cmd+拖动移动（macOS 14/15/26）
 │   ├── IconCaptureEngine.swift          # 图标预览、磁盘缓存、App 图标回退
