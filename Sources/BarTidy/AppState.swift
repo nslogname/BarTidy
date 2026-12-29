@@ -92,6 +92,10 @@ public final class AppState: ObservableObject {
     /// Height (pt) below a display's top edge where the cursor still counts as "on the menu bar" for auto-collapse.
     private static let menuBarHoverBand: CGFloat = 48
 
+    /// Distance (pt) from the menu bar to the first item of the right-click menu. AppKit draws 5pt of menu above that
+    /// item, and a menu that touches the bar has its first item folded away.
+    private static let contextMenuGap: CGFloat = 6
+
     private let preferencesStore = PreferencesStore()
     private let scanner = MenuBarScanner()
     private let reconciler = ReconcilerEngine()
@@ -251,6 +255,10 @@ public final class AppState: ObservableObject {
             }
         }
 
+        statusBar.onFillSpacerWillAppear = { [weak self] spacerKey in
+            self?.saveFillSpacerPosition(besideSpacer: spacerKey) ?? false
+        }
+
         statusBar.onHiddenSpacerWillReturn = { [weak self] in
             self?.undoSpacerDrift()
         }
@@ -280,9 +288,11 @@ public final class AppState: ObservableObject {
 
         watchdog.onPeriodicTick = { [weak self] in
             Task { @MainActor [weak self] in
-                // Never touches the cursor; spacers only once per app never seen before.
                 self?.refreshPermissions()
                 await self?.placeNewItemsIfNeeded()
+                await self?.rescueStrayShownItems()
+                // A display may have been connected or disconnected.
+                self?.statusBar.syncFillSpacers()
             }
         }
 
@@ -334,19 +344,44 @@ public final class AppState: ObservableObject {
         isShowingPermissionGuide = !hasPostponedPermissionGuide && permissions.needsGuide(preferences: preferences)
     }
 
-    /// Picks up grants made in System Settings, then does the alignment that launch had to skip without Accessibility.
+    /// Picks up grants made in System Settings, then does the alignment that launch had to skip without them.
     public func followPermissionGrants() async {
         let current = PermissionManager.currentStatus()
         guard current != permissions else { return }
-        let isNewlyTrusted = current.accessibilityGranted && !permissions.accessibilityGranted
+        let isNewlyTrusted = current.canArrangeIcons && !permissions.canArrangeIcons
         permissions = current
         if isNewlyTrusted {
             await reconcileAndRefresh(trigger: "授权后对齐", quietIfClean: true, forceCapturePreviews: true, rescueOnly: false)
         }
     }
 
+    /// macOS 27+: asks for access to the saved icon positions, then arranges the icons.
+    public func requestLayoutAccess() async {
+        guard chooseLayoutFolder() else { return }
+        await followPermissionGrants()
+    }
+
+    private func chooseLayoutFolder() -> Bool {
+        requestAccess(to: MenuBarAgentLayout.settingsFolder, message: t(.permLayoutPanelMessage))
+    }
+
+    /// Lets the user pick a protected folder; choosing it in an open panel is what grants access, also after a relaunch.
+    /// - Returns: True when the right folder was chosen.
+    private func requestAccess(to folder: URL, message: String) -> Bool {
+        let folder = folder.standardizedFileURL
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = folder
+        panel.message = message
+        panel.prompt = t(.protectionAccessAllow)
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK && panel.url?.standardizedFileURL.path == folder.path
+    }
+
     public func closePermissionGuide() {
-        if !permissions.accessibilityGranted {
+        if !permissions.canArrangeIcons {
             hasPostponedPermissionGuide = true
         } else if !permissions.screenRecordingGranted {
             preferences.skipsScreenRecording = true
@@ -714,6 +749,13 @@ public final class AppState: ObservableObject {
         }
 
         if statusBar.isHostedMenuBar() {
+            if !permissions.layoutAccessGranted, chooseLayoutFolder() {
+                refreshPermissions()
+            }
+            guard permissions.layoutAccessGranted else {
+                log(.warning, "布局规则已保存，但没有菜单栏布局的访问权限，无法移动图标")
+                return
+            }
             await applyDraftThroughMenuBarAgent()
             return
         }
@@ -1078,11 +1120,24 @@ public final class AppState: ObservableObject {
 
     // MARK: - Self-Healing Reconciler Loop
 
+    /// macOS 14-26: rescues Shown icons that slipped into a hidden zone although no app started or quit, for example
+    /// when an app creates its icon anew. macOS 27 keeps icons in place by itself.
+    private func rescueStrayShownItems() async {
+        // A rescue opens the zones and drags with the cursor, so it waits while the user is at the menu bar.
+        guard !statusBar.isHostedMenuBar(), permissions.accessibilityGranted, !isHiddenExpanded, !isAlwaysHiddenExpanded,
+              !isPopupBarVisible, !isMenuBarDragActive, NSEvent.pressedMouseButtons == 0,
+              !Self.isCursorNearMenuBar(), !isStatusItemPopupOpen() else {
+            return
+        }
+        await reconcileAndRefresh(trigger: "定时检查", quietIfClean: true, rescueOnly: true, isPeriodic: true)
+    }
+
     public func reconcileAndRefresh(
         trigger: String,
         quietIfClean: Bool = false,
         forceCapturePreviews: Bool = false,
-        rescueOnly: Bool = false
+        rescueOnly: Bool = false,
+        isPeriodic: Bool = false
     ) async {
         guard !isReconciling else { return }
         isReconciling = true
@@ -1101,7 +1156,8 @@ public final class AppState: ObservableObject {
             items: initialItems.filter { !$0.isCoveredByMenus },
             preferences: preferences,
             geometry: initialGeometry,
-            rescueOnly: rescueOnly
+            rescueOnly: rescueOnly,
+            isPeriodic: isPeriodic
         )
 
         if plan.actions.isEmpty {
@@ -1127,6 +1183,10 @@ public final class AppState: ObservableObject {
         if statusBar.isHostedMenuBar() {
             await reconcileThroughMenuBarAgent(plan.actions, trigger: trigger, forceCapturePreviews: forceCapturePreviews)
             return
+        }
+
+        if rescueOnly {
+            plan.actions.forEach { reconciler.recordRescueAttempt(for: $0.item.identity) }
         }
 
         let prevHidden = isHiddenExpanded
@@ -1287,7 +1347,7 @@ public final class AppState: ObservableObject {
             $0.item.currentSection != $0.destination && $0.item.menuBarAgentKey != nil
                 && preferences.explicitRule(for: $0.item.identity) != nil
         }
-        if !pending.isEmpty, let anchors = statusBar.menuBarAgentAnchors() {
+        if !pending.isEmpty, permissions.layoutAccessGranted, let anchors = statusBar.menuBarAgentAnchors() {
             let positions = MenuBarAgentLayout.readPositions()
             // Order against every saved key, so a move lands right next to the spacer even when the zone's
             // other items have not been seen since launch.
@@ -1358,7 +1418,7 @@ public final class AppState: ObservableObject {
         if await revealUnregisteredIcons(of: Set(settled.compactMap(\.bundleIdentifier)), positions: positions) {
             positions = MenuBarAgentLayout.readPositions()
         }
-        let newKeys = NewItemPlacement.newKeys(positions: positions, known: Set(knownKeys).union(reservedItemKeys), runningBundleIDs: running)
+        let newKeys = NewItemPlacement.newKeys(positions: positions, known: AgentKeyAliases.current().reading(Set(knownKeys)).union(reservedItemKeys), runningBundleIDs: running)
         guard !newKeys.isEmpty else {
             if !undoSpacerDrift() {
                 positionsBeforeNewItems = positions
@@ -1448,7 +1508,7 @@ public final class AppState: ObservableObject {
         }
         let positions = MenuBarAgentLayout.readPositions()
         guard !positions.isEmpty,
-              let key = NewItemPlacement.keyToReserve(bundleID: bundleID, positions: positions, known: Set(knownKeys)),
+              let key = NewItemPlacement.keyToReserve(bundleID: bundleID, positions: positions, known: AgentKeyAliases.current().reading(Set(knownKeys))),
               let order = orderWithItemsAtMarker([key], positions: positions, anchors: anchors),
               writeMenuBarAgentOrder(order, positions: positions) != nil else {
             return
@@ -1586,6 +1646,7 @@ public final class AppState: ObservableObject {
     ///   - saved: What MenuBarAgent has saved now, when that differs from `positions`.
     /// - Returns: Number of rewritten positions, or nil when the write did not stick.
     private func writeMenuBarAgentOrder(_ order: [String], positions: [String: Int], saved: [String: Int]? = nil) -> Int? {
+        let order = MenuBarAgentLayout.order(order, placingFillSpacers: statusBar.menuBarAgentFillSpacerKeys())
         let fixed = Set(items.filter(\.isSystemImmovable).compactMap(\.menuBarAgentKey))
         let alternates = Dictionary(
             items.compactMap { item in item.menuBarAgentKey.map { ($0, item.alternateAgentKeys) } },
@@ -1599,6 +1660,15 @@ public final class AppState: ObservableObject {
         guard MenuBarAgentLayout.writePositions(updates) else { return nil }
         positionsBeforeNewItems = MenuBarAgentLayout.readPositions()
         return updates.count
+    }
+
+    /// Makes sure a fill spacer has its place next to its zone spacer before it goes into the bar.
+    private func saveFillSpacerPosition(besideSpacer spacerKey: String) -> Bool {
+        let positions = MenuBarAgentLayout.readPositions()
+        guard positions[spacerKey] != nil else { return false }
+        let order = MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions)
+        return MenuBarAgentLayout.order(order, placingFillSpacers: statusBar.menuBarAgentFillSpacerKeys()) == order
+            || writeMenuBarAgentOrder(order, positions: positions) != nil
     }
 
     // MARK: - Helpers
@@ -1658,7 +1728,7 @@ public final class AppState: ObservableObject {
         }
         if style != .pill {
             var canEdit = await Task.detached { ProtectionIndicator.canEditList() }.value
-            if !canEdit, requestProtectionIndicatorAccess() {
+            if !canEdit, requestAccess(to: ProtectionIndicator.settingsFolder, message: t(.protectionAccessMessage)) {
                 canEdit = await Task.detached { ProtectionIndicator.canEditList() }.value
             }
             guard canEdit else {
@@ -1677,21 +1747,6 @@ public final class AppState: ObservableObject {
         startProtectionIndicatorWatch()
         let title = style.localizedTitle(lang: .zhHans)
         log(isSaved ? .info : .warning, isSaved ? "「系统与App保护覆盖」已设为：\(title)" : "「系统与App保护覆盖」未能完全设为：\(title)")
-    }
-
-    /// Lets the user pick the settings folder; choosing it in an open panel is what grants access.
-    /// - Returns: True when the right folder was chosen.
-    private func requestProtectionIndicatorAccess() -> Bool {
-        let folder = ProtectionIndicator.settingsFolder.standardizedFileURL
-        let panel = NSOpenPanel()
-        panel.canChooseFiles = false
-        panel.canChooseDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.directoryURL = folder
-        panel.message = t(.protectionAccessMessage)
-        panel.prompt = t(.protectionAccessAllow)
-        NSApp.activate(ignoringOtherApps: true)
-        return panel.runModal() == .OK && panel.url?.standardizedFileURL.path == folder.path
     }
 
     /// Removes the icon whenever it is on screen. macOS brings it back after login, wake or a MenuBarAgent restart.
@@ -2013,7 +2068,10 @@ public final class AppState: ObservableObject {
         menu.addItem(.separator())
         menu.addItem(quitItem)
 
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+        guard let window = button.window else { return }
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let barBottom = min(frame.minY, window.screen?.visibleFrame.maxY ?? frame.minY)
+        menu.popUp(positioning: nil, at: NSPoint(x: frame.minX, y: barBottom - Self.contextMenuGap), in: nil)
     }
 }
 

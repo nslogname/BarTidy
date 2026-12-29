@@ -38,6 +38,19 @@ struct PermissionGuideView: View {
                         PermissionManager.openAccessibilitySettings()
                     }
                 )
+                if PermissionManager.needsLayoutAccess {
+                    PermissionGuideRow(
+                        appState: appState,
+                        systemImage: "menubar.rectangle",
+                        title: appState.t(.permLayoutTitle),
+                        badge: appState.t(.permGuideRequired),
+                        detail: appState.t(.permLayoutDetail),
+                        steps: appState.t(.permLayoutSteps),
+                        buttonTitle: appState.t(.btnAllowAccess),
+                        isGranted: status.layoutAccessGranted,
+                        onRequest: { Task { await appState.requestLayoutAccess() } }
+                    )
+                }
                 PermissionGuideRow(
                     appState: appState,
                     systemImage: "camera.viewfinder",
@@ -56,7 +69,7 @@ struct PermissionGuideView: View {
             Spacer(minLength: 0)
 
             HStack(spacing: 8) {
-                if !status.accessibilityGranted {
+                if !status.canArrangeIcons {
                     ProgressView()
                         .controlSize(.small)
                     Text(appState.t(.permGuideWaiting))
@@ -64,13 +77,13 @@ struct PermissionGuideView: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                if !status.accessibilityGranted {
+                if !status.canArrangeIcons {
                     Button(appState.t(.permGuideLater)) { appState.closePermissionGuide() }
                 }
                 Button(appState.t(.permGuideContinue)) { appState.closePermissionGuide() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(!status.accessibilityGranted)
+                    .disabled(!status.canArrangeIcons)
             }
         }
         .frame(maxWidth: 560)
@@ -93,6 +106,7 @@ private struct PermissionGuideRow: View {
     let badge: String
     let detail: String
     let steps: String
+    var buttonTitle: String?
     let isGranted: Bool
     let onRequest: () -> Void
 
@@ -128,7 +142,7 @@ private struct PermissionGuideRow: View {
                 Label(appState.t(.permGranted), systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             } else {
-                Button(appState.t(.btnOpenSystemSettings), action: onRequest)
+                Button(buttonTitle ?? appState.t(.btnOpenSystemSettings), action: onRequest)
             }
         }
         .padding(14)

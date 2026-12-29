@@ -418,6 +418,18 @@ private struct DiagnosticsView: View {
                     }
                 )
 
+                if PermissionManager.needsLayoutAccess {
+                    PermissionCard(
+                        title: appState.t(.permLayoutTitle),
+                        detail: appState.t(.permLayoutDetail),
+                        grantedLabel: appState.t(.permGranted),
+                        notGrantedLabel: appState.t(.permNotGranted),
+                        buttonTitle: appState.t(.btnAllowAccess),
+                        granted: appState.permissions.layoutAccessGranted,
+                        onRequest: { Task { await appState.requestLayoutAccess() } }
+                    )
+                }
+
                 PermissionCard(
                     title: appState.t(.permScreenRecordingTitle),
                     detail: appState.t(.permScreenRecordingDetail),

@@ -248,6 +248,11 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case permGuideWaiting
     case permGuideLater
     case permGuideContinue
+    case permLayoutTitle
+    case permLayoutDetail
+    case permLayoutSteps
+    case permLayoutPanelMessage
+    case btnAllowAccess
     case logsHeading
     case btnRefreshPermissions
     case btnRunSelfHeal
@@ -1217,6 +1222,41 @@ public enum L10n {
             .en: "Required",
             .ja: "必須",
             .ko: "필수"
+        ],
+        .permLayoutTitle: [
+            .zhHans: "菜单栏布局访问",
+            .zhHant: "選單列配置存取",
+            .en: "Menu Bar Layout Access",
+            .ja: "メニューバー配置へのアクセス",
+            .ko: "메뉴 막대 배치 접근"
+        ],
+        .permLayoutDetail: [
+            .zhHans: "macOS 27 把图标顺序保存在受保护的文件夹里，移动和隐藏图标需要访问它",
+            .zhHant: "macOS 27 將圖示順序存放在受保護的檔案夾中，移動和隱藏圖示需要存取它",
+            .en: "macOS 27 keeps the icon order in a protected folder. BarTidy needs it to move and hide icons.",
+            .ja: "macOS 27 はアイコンの順序を保護されたフォルダに保存します。アイコンの移動と非表示に必要です",
+            .ko: "macOS 27은 아이콘 순서를 보호된 폴더에 저장합니다. 아이콘을 옮기고 숨기려면 필요합니다"
+        ],
+        .permLayoutSteps: [
+            .zhHans: "1. 点右边的「允许访问…」\n2. 在打开的窗口里直接点「允许」，不用选别的",
+            .zhHant: "1. 按右邊的「允許存取…」\n2. 在打開的視窗中直接按「允許」，不需選擇其他項目",
+            .en: "1. Click Allow Access… on the right\n2. In the window that opens, just click Allow; there is nothing to select",
+            .ja: "1. 右の「アクセスを許可…」をクリック\n2. 開いたウインドウで、何も選ばずに「許可」をクリック",
+            .ko: "1. 오른쪽의 '접근 허용…'을 클릭\n2. 열린 창에서 다른 항목을 선택하지 말고 '허용'을 클릭"
+        ],
+        .permLayoutPanelMessage: [
+            .zhHans: "请直接点「允许」选择这个 Preferences 文件夹。BarTidy 只修改其中保存的菜单栏图标位置。",
+            .zhHant: "請直接按「允許」選擇這個 Preferences 檔案夾。BarTidy 只會修改其中儲存的選單列圖示位置。",
+            .en: "Click Allow to choose this “Preferences” folder. BarTidy only changes the menu bar icon positions saved in it.",
+            .ja: "「許可」をクリックして、この「Preferences」フォルダを選択してください。BarTidy はここに保存されたメニューバーアイコンの位置だけを変更します。",
+            .ko: "'허용'을 클릭해 이 'Preferences' 폴더를 선택하세요. BarTidy는 여기에 저장된 메뉴 막대 아이콘 위치만 변경합니다."
+        ],
+        .btnAllowAccess: [
+            .zhHans: "允许访问…",
+            .zhHant: "允許存取…",
+            .en: "Allow Access…",
+            .ja: "アクセスを許可…",
+            .ko: "접근 허용…"
         ],
         .permGuideOptional: [
             .zhHans: "可选",

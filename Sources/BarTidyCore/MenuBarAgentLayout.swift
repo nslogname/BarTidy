@@ -49,14 +49,40 @@ public enum MenuBarAgentLayout {
         "com.apple.menuextra.battery": "module:Battery"
     ]
 
+    /// Folder of MenuBarAgent's preferences. macOS keeps other apps out until the user picks it in an open panel.
+    public static var settingsFolder: URL {
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Library/Group Containers/com.apple.MenuBar/Library/Preferences", isDirectory: true)
+    }
+
     /// The preferences domain, addressed by path because it lives in MenuBarAgent's group container.
     private static var domain: CFString {
-        (NSHomeDirectory() + "/Library/Group Containers/com.apple.MenuBar/Library/Preferences/com.apple.MenuBar") as CFString
+        settingsFolder.appendingPathComponent("com.apple.MenuBar").path as CFString
+    }
+
+    /// Whether macOS lets BarTidy use the saved positions. Never shows a prompt.
+    public static func isAccessible() -> Bool {
+        _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return CFPreferencesCopyKeyList(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost) != nil
     }
 
     /// Reads every saved position.
-    /// - Returns: Positions by plist key; empty when unavailable.
+    /// - Returns: Positions by plist key, always with the app's bundle ID (see `AgentKeyAliases`); empty when unavailable.
     public static func readPositions() -> [String: Int] {
+        AgentKeyAliases.current().reading(savedPositions())
+    }
+
+    /// Keeps BarTidy's layout after it was moved to another folder. Call before its items go into the bar.
+    /// - Parameter item: Autosave name of an item that is always there.
+    public static func adoptOwnPositions(item: String) {
+        let saved = savedPositions()
+        guard let app = AgentKeyAliases.App.current, let positions = AgentKeyAliases.current().handingOver(app, item: item, in: saved) else {
+            return
+        }
+        save(positions)
+    }
+
+    private static func savedPositions() -> [String: Int] {
         _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         let raw = CFPreferencesCopyValue(positionsKey as CFString, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         guard let dict = raw as? [String: Any] else {
@@ -67,7 +93,7 @@ public enum MenuBarAgentLayout {
 
     /// Merges `updates` into the saved positions; MenuBarAgent re-lays out the bar right away.
     /// - Parameter updates: New positions by plist key.
-    /// - Returns: True when reading the domain back shows every update.
+    /// - Returns: True when the write went through and reading the domain back shows every update.
     @discardableResult
     public static func writePositions(_ updates: [String: Int]) -> Bool {
         guard !updates.isEmpty else {
@@ -77,7 +103,10 @@ public enum MenuBarAgentLayout {
         for (key, position) in updates {
             merged[key] = max(0, position)
         }
-        store(merged)
+        // A refused write still reads back as if it had worked.
+        guard store(merged) else {
+            return false
+        }
         let stored = readPositions()
         return updates.allSatisfy { stored[$0.key] == max(0, $0.value) }
     }
@@ -92,9 +121,15 @@ public enum MenuBarAgentLayout {
         store(current.filter { !keys.contains($0.key) })
     }
 
-    private static func store(_ positions: [String: Int]) {
+    @discardableResult
+    private static func store(_ positions: [String: Int]) -> Bool {
+        save(AgentKeyAliases.current().writing(positions))
+    }
+
+    @discardableResult
+    private static func save(_ positions: [String: Int]) -> Bool {
         CFPreferencesSetValue(positionsKey as CFString, positions as CFDictionary, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
-        _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
+        return CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
     }
 
     /// Zone of an item from its saved position, valid whether or not the item is currently visible.
@@ -111,6 +146,14 @@ public enum MenuBarAgentLayout {
             return .alwaysHidden
         }
         return position > hiddenBoundary ? .hidden : .shown
+    }
+
+    /// Puts each fill spacer directly left of its zone spacer, so no icon can sit between them.
+    /// - Parameters:
+    ///   - order: Keys, rightmost first.
+    ///   - fillKeys: Fill spacer keys by the key of the spacer they follow, whether or not `order` holds them.
+    public static func order(_ order: [String], placingFillSpacers fillKeys: [String: String]) -> [String] {
+        order.filter { !fillKeys.values.contains($0) }.flatMap { key in [key] + (fillKeys[key].map { [$0] } ?? []) }
     }
 
     /// Plist key of a third-party status item.
@@ -173,7 +216,8 @@ public enum MenuBarAgentLayout {
         return result
     }
 
-    /// Right-to-left order for a Layout Manager draft. The toggle keeps the number of Shown items on its right.
+    /// Right-to-left order for a Layout Manager draft. The toggle keeps the number of Shown items on its right,
+    /// not counting icons that join or leave the zone.
     /// - Parameters:
     ///   - draft: Persistence keys per zone, left to right.
     ///   - agentKeys: MenuBarAgent key by persistence key; items without one are skipped.
@@ -193,8 +237,11 @@ public enum MenuBarAgentLayout {
         }
         var shown = rightToLeft(.shown)
         if let toggleKey, let togglePosition = positions[toggleKey] {
-            let onItsRight = shown.filter { (positions[$0] ?? Int.max) < togglePosition }.count
-            shown.insert(toggleKey, at: min(onItsRight, shown.count))
+            let zoneEnd = positions[anchors.hiddenSpacerKey] ?? Int.max
+            let staying = shown.filter { (positions[$0] ?? Int.max) < zoneEnd }
+            let onItsRight = staying.filter { positions[$0]! < togglePosition }.count
+            let rightNeighbor = staying.prefix(onItsRight).last.flatMap(shown.firstIndex(of:))
+            shown.insert(toggleKey, at: rightNeighbor.map { $0 + 1 } ?? 0)
         }
         var order = shown + [anchors.hiddenSpacerKey] + rightToLeft(.hidden)
         if let alwaysHiddenKey = anchors.alwaysHiddenSpacerKey {

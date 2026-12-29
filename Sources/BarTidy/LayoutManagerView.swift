@@ -23,7 +23,7 @@ public struct LayoutManagerView: View {
         VStack(alignment: .leading, spacing: 14) {
             headerBar
 
-            if !appState.permissions.screenRecordingGranted || !appState.permissions.accessibilityGranted {
+            if !appState.permissions.screenRecordingGranted || !appState.permissions.canArrangeIcons {
                 permissionsNoticeBar
             }
 
@@ -154,6 +154,11 @@ public struct LayoutManagerView: View {
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
+                if !appState.permissions.layoutAccessGranted {
+                    Text(appState.t(.permLayoutDetail))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
 
             Spacer()
@@ -169,6 +174,12 @@ public struct LayoutManagerView: View {
                 Button(appState.t(.btnGrantAccessibility)) {
                     PermissionManager.requestAccessibility()
                     PermissionManager.openAccessibilitySettings()
+                }
+                .controlSize(.small)
+            }
+            if !appState.permissions.layoutAccessGranted {
+                Button(appState.t(.btnAllowAccess)) {
+                    Task { await appState.requestLayoutAccess() }
                 }
                 .controlSize(.small)
             }

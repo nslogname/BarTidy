@@ -281,6 +281,7 @@ BarTidy has **no telemetry**. It only connects to GitHub: to check for updates o
 While a permission is missing, BarTidy opens a guide on launch that shows how to grant it.
 
 - **Accessibility** (called **System & App Protection Override** since macOS 27.3; required for moving icons, Popup Bar clicks, and reading items on macOS 26 and 27): used to synthesize `⌘`+drag moves and clicks, read the menu bar layout, and rescue offscreen icons.
+- **Menu bar layout access** (macOS 27, required for moving icons): macOS keeps the icon order in a protected folder. BarTidy opens a window where you click **Allow** once; Full Disk Access is not needed.
 - **Screen Recording** (optional): used by ScreenCaptureKit for previews of menu bar icons. Without it, BarTidy shows app icons or SF Symbols.
 
 What BarTidy writes to disk:

@@ -8,16 +8,24 @@ public enum PermissionManager {
     public struct Status: Equatable, Sendable {
         public let accessibilityGranted: Bool
         public let screenRecordingGranted: Bool
+        /// macOS 27+: access to the icon positions MenuBarAgent saves. Always true on older versions.
+        public let layoutAccessGranted: Bool
 
-        public init(accessibilityGranted: Bool, screenRecordingGranted: Bool) {
+        public init(accessibilityGranted: Bool, screenRecordingGranted: Bool, layoutAccessGranted: Bool = true) {
             self.accessibilityGranted = accessibilityGranted
             self.screenRecordingGranted = screenRecordingGranted
+            self.layoutAccessGranted = layoutAccessGranted
+        }
+
+        /// Whether BarTidy may move icons.
+        public var canArrangeIcons: Bool {
+            accessibilityGranted && layoutAccessGranted
         }
 
         /// Whether to show the permission guide. Screen Recording is optional: it only counts while it would be used
         /// and until the user has gone on without it.
         public func needsGuide(preferences: BarTidyPreferences) -> Bool {
-            if !accessibilityGranted { return true }
+            if !canArrangeIcons { return true }
             return !screenRecordingGranted && preferences.iconStyle == .captured && !preferences.skipsScreenRecording
         }
     }
@@ -27,10 +35,17 @@ public enum PermissionManager {
         ProtectionIndicator.isSupported
     }
 
+    /// macOS 27+ keeps the icon order in a protected folder.
+    public static var needsLayoutAccess: Bool {
+        if #available(macOS 27, *) { return true }
+        return false
+    }
+
     public static func currentStatus() -> Status {
         Status(
             accessibilityGranted: AXIsProcessTrusted(),
-            screenRecordingGranted: CGPreflightScreenCaptureAccess()
+            screenRecordingGranted: CGPreflightScreenCaptureAccess(),
+            layoutAccessGranted: !needsLayoutAccess || MenuBarAgentLayout.isAccessible()
         )
     }
 

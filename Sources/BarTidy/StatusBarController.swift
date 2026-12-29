@@ -27,14 +27,33 @@ public final class StatusBarController: NSObject {
     /// Assumed per-item selection padding when it cannot be measured (the toggle itself is folded away).
     public static let fallbackHostedItemPadding: CGFloat = 32
 
+    /// Time MenuBarAgent gets to lay out one spacer change before the next.
+    private static let spacerLayoutDelay: TimeInterval = 0.02
+    /// How often to look for a new spacer in the bar before going on without it.
+    private nonisolated static let spacerLayoutAttempts = 8
+
     public static let toggleAutosaveName = "BarTidy.Toggle"
     public static let hiddenSpacerAutosaveName = "BarTidy.HiddenSpacer"
     public static let alwaysHiddenSpacerAutosaveName = "BarTidy.AlwaysHiddenSpacer"
+    /// Autosave names of the fill spacers, by the name of the zone spacer each one follows.
+    private static let fillSpacerAutosaveNames = [
+        hiddenSpacerAutosaveName: "BarTidy.FillSpacer",
+        alwaysHiddenSpacerAutosaveName: "BarTidy.AlwaysHiddenFillSpacer"
+    ]
 
     private let statusBar = NSStatusBar.system
     private var toggleItem: NSStatusItem!
     private var hiddenSpacerItem: NSStatusItem!
     private var alwaysHiddenSpacerItem: NSStatusItem?
+    /// macOS 27: second barriers left of the zone spacers, by the zone spacer's autosave name. Only in the bar while needed.
+    private var fillSpacerItems: [String: NSStatusItem] = [:]
+    /// macOS 27: length of the hidden zone's fill spacer while that zone opens or closes; nil when none is needed.
+    private var fillGuardLength: CGFloat?
+    /// Bar width that spacer takes.
+    private var fillGuardWidth: CGFloat = 0
+    /// How much narrower the always-hidden spacer is while only the Hidden zone is open. Without that room, the « button
+    /// flashes when the zone closes.
+    private var alwaysHiddenSpareWidth: CGFloat = 0
     private var gapItems: [String: NSStatusItem] = [:]
     private var showsZoneDividers = false
 
@@ -51,6 +70,9 @@ public final class StatusBarController: NSObject {
     public var onHoverEnter: (() -> Void)?
     /// macOS 27+: called before the hidden spacer goes back into the bar at its saved position.
     public var onHiddenSpacerWillReturn: (() -> Void)?
+    /// macOS 27+: called before a fill spacer goes into the bar, with the key of the zone spacer it follows.
+    /// Returns whether it has a saved position to go to.
+    public var onFillSpacerWillAppear: ((_ spacerKey: String) -> Bool)?
 
     public override init() {
         super.init()
@@ -58,6 +80,9 @@ public final class StatusBarController: NSObject {
 
     public func setup(alwaysHiddenEnabled: Bool, hoverEnabled: Bool, showsZoneDividers: Bool, language: AppLanguage = .system) {
         self.showsZoneDividers = showsZoneDividers
+        if #available(macOS 27, *) {
+            MenuBarAgentLayout.adoptOwnPositions(item: Self.hiddenSpacerAutosaveName)
+        }
         let toggle = statusBar.statusItem(withLength: Self.toggleLength)
         toggle.autosaveName = Self.toggleAutosaveName
         if let button = toggle.button {
@@ -180,6 +205,7 @@ public final class StatusBarController: NSObject {
         hoverMonitorTimer?.invalidate()
         hoverMonitorTimer = nil
         hiddenSpacerItem?.length = 0
+        fillSpacerItems.values.forEach { $0.length = 0 }
         alwaysHiddenSpacerItem?.length = 0
     }
 
@@ -277,6 +303,15 @@ public final class StatusBarController: NSObject {
         )
     }
 
+    /// macOS 27+: keys of the fill spacers in MenuBarAgent's saved positions, by the key of the zone spacer each one follows.
+    public func menuBarAgentFillSpacerKeys() -> [String: String] {
+        guard let bundleID = Bundle.main.bundleIdentifier else { return [:] }
+        return Dictionary(uniqueKeysWithValues: Self.fillSpacerAutosaveNames.map { spacer, fill in
+            (MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: spacer),
+             MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: fill))
+        })
+    }
+
     /// macOS 27+: key of the ••• toggle in MenuBarAgent's saved positions.
     public func menuBarAgentToggleKey() -> String? {
         Bundle.main.bundleIdentifier.map { MenuBarAgentLayout.statusKey(bundleID: $0, autosaveName: Self.toggleAutosaveName) }
@@ -318,7 +353,45 @@ public final class StatusBarController: NSObject {
 
     private func applyExpansionVisuals() {
         updateToggleIcon()
+        guard guardHiddenIconsWithFillSpacer() else {
+            finishExpansion()
+            return
+        }
+        whenLaidOut(slotWidth: fillGuardLength == nil ? nil : fillGuardWidth) { [weak self] in
+            guard let self else { return }
+            self.applySpacers()
+            let hiddenSpacerWidth = self.collapsedLength(for: self.toggleItem) + self.hostedItemPadding()
+            self.whenLaidOut(slotWidth: self.isHiddenExpanded ? nil : hiddenSpacerWidth) { [weak self] in
+                self?.finishExpansion()
+            }
+        }
+    }
 
+    private func finishExpansion() {
+        if !isHiddenExpanded {
+            alwaysHiddenSpareWidth = 0
+        }
+        applySpacers()
+        syncFillSpacers()
+    }
+
+    /// Runs `action` once MenuBarAgent has had time to lay out the last change.
+    /// - Parameter slotWidth: Also waits until a slot this wide is in the bar, since a new item takes longer at times.
+    private func whenLaidOut(slotWidth: CGFloat?, attemptsLeft: Int = spacerLayoutAttempts, _ action: @escaping @MainActor () -> Void) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.spacerLayoutDelay) { [weak self] in
+            guard let self else { return }
+            let isLaidOut = slotWidth.map { width in
+                HostedMenuBarReader.readBarLayout().slots.contains { abs($0.width - width) <= 1 }
+            } ?? true
+            if isLaidOut || attemptsLeft <= 1 {
+                action()
+            } else {
+                self.whenLaidOut(slotWidth: slotWidth, attemptsLeft: attemptsLeft - 1, action)
+            }
+        }
+    }
+
+    private func applySpacers() {
         let openLen = isMovingAnchorActive ? Self.movingAnchorSpacerLength : Self.expandedSpacerLength
 
         // macOS 27 only: remove the hidden spacer while expanded instead of shrinking it.
@@ -336,7 +409,7 @@ public final class StatusBarController: NSObject {
 
         // Always-hidden spacer
         if let alwaysSpacer = alwaysHiddenSpacerItem, let alwaysBtn = alwaysSpacer.button {
-            alwaysSpacer.length = isAlwaysHiddenExpanded ? openLen : collapsedLength(for: alwaysSpacer)
+            alwaysSpacer.length = isAlwaysHiddenExpanded ? openLen : collapsedLength(for: alwaysSpacer) - alwaysHiddenSpareWidth
             alwaysBtn.title = ""
             alwaysBtn.image = dividerImage(isExpanded: isAlwaysHiddenExpanded, width: openLen)
             alwaysBtn.appearsDisabled = alwaysBtn.image == nil
@@ -366,6 +439,80 @@ public final class StatusBarController: NSObject {
         spacer.button?.appearsDisabled = true
         spacer.button?.title = ""
         hiddenSpacerItem = spacer
+    }
+
+    /// macOS 27: MenuBarAgent lays the bar out after every single spacer change, so when the hidden spacer and a wide fill
+    /// spacer come or go, hidden icons jump to the far left in between. While the hidden spacer changes, the fill spacer is
+    /// therefore only as wide as the room left of it, so the icons appear and go close to their place.
+    /// Narrowing the hidden spacer instead would make the system « button flash.
+    /// - Returns: Whether the fill spacer changed, so the hidden spacer has to wait until that is laid out.
+    private func guardHiddenIconsWithFillSpacer() -> Bool {
+        let name = Self.hiddenSpacerAutosaveName
+        guard isHostedMenuBar(), hasScreenWithoutNotch, !isMovingAnchorActive,
+              isHiddenExpanded == (fillSpacerItems[name] != nil), let toggle = toggleScreenFrameCG(),
+              let leadingEdge = expansionLeadingEdge() else {
+            return false
+        }
+        if isHiddenExpanded {
+            // The narrowest icon takes just the padding, so this much is enough to leave no room for any.
+            let padding = hostedItemPadding()
+            let slotWidth = collapsedLength(for: toggleItem) + padding
+            let spacerEdge = HostedMenuBarReader.readBarLayout().slots.first { $0.width >= slotWidth - 1 }?.minX ?? toggle.minX - slotWidth
+            let room = spacerEdge - (leadingEdge - Self.hostedOverflowMargin)
+            fillGuardLength = room > padding ? max(0, room - 2 * padding + Self.hostedSpacerLimitMargin) : nil
+            fillGuardWidth = fillGuardLength.map { $0 + padding } ?? 0
+            // The always-hidden spacer and its fill spacer only have to reach past the left end of the screen together.
+            let screenEdge = toggleItem.button?.window?.screen?.frame.minX ?? 0
+            let neededWidth = spacerEdge - screenEdge + Self.hostedOverflowMargin
+            alwaysHiddenSpareWidth = fillGuardLength == nil ? 0 : max(0, slotWidth - neededWidth)
+        } else {
+            guard hiddenSpacerItem.map({ $0.length <= Self.expandedSpacerLength }) ?? true else { return false }
+            onHiddenSpacerWillReturn?()
+        }
+        setFillSpacer(besideSpacer: name, length: fillGuardLength)
+        return true
+    }
+
+    /// macOS 27: a spacer can be half the screen wide at most. With few icons and no notch, that leaves room at its left
+    /// where the icons it hides would show, so a second one takes that room. It stays when there are many icons, or hidden
+    /// ones would show for a moment when several apps quit.
+    public func syncFillSpacers() {
+        let hasRoom = isHostedMenuBar() && hasScreenWithoutNotch
+        setFillSpacer(
+            besideSpacer: Self.hiddenSpacerAutosaveName,
+            length: hasRoom && !isHiddenExpanded ? collapsedLength(for: toggleItem) : nil
+        )
+        setFillSpacer(
+            besideSpacer: Self.alwaysHiddenSpacerAutosaveName,
+            length: hasRoom && !isAlwaysHiddenExpanded && alwaysHiddenSpacerItem != nil ? collapsedLength(for: toggleItem) : nil
+        )
+    }
+
+    private var hasScreenWithoutNotch: Bool {
+        NSScreen.screens.contains { $0.auxiliaryTopRightArea == nil }
+    }
+
+    /// Adds, resizes or (with a nil length) removes the fill spacer of a zone spacer.
+    private func setFillSpacer(besideSpacer spacerName: String, length: CGFloat?) {
+        guard let length else {
+            if let spacer = fillSpacerItems.removeValue(forKey: spacerName) {
+                statusBar.removeStatusItem(spacer)
+            }
+            return
+        }
+        if let spacer = fillSpacerItems[spacerName] {
+            spacer.length = length
+            return
+        }
+        guard let bundleID = Bundle.main.bundleIdentifier,
+              onFillSpacerWillAppear?(MenuBarAgentLayout.statusKey(bundleID: bundleID, autosaveName: spacerName)) == true else {
+            return
+        }
+        let spacer = statusBar.statusItem(withLength: length)
+        spacer.autosaveName = Self.fillSpacerAutosaveNames[spacerName]
+        spacer.button?.appearsDisabled = true
+        spacer.button?.title = ""
+        fillSpacerItems[spacerName] = spacer
     }
 
     /// Bar width the hidden spacer takes while the Hidden zone is open, including the padding macOS adds.

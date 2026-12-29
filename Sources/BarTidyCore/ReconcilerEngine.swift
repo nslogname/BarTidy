@@ -48,9 +48,16 @@ public final class ReconcilerEngine {
     private var knownWindowIDsByOwner: [String: Set<CGWindowID>] = [:]
     private var recentlyRelaunchedOwners: [String: Date] = [:]
     private var retryRecords: [String: RetryRecord] = [:]
+    /// Rescues of icons that have not been seen in place since. Only slows down the periodic check.
+    private var rescueAttempts: [String: RetryRecord] = [:]
     /// False until the first consistent pass records the windows that already existed when BarTidy started.
     /// Those windows are the user's existing layout, not newly spawned items, so they must not count as brand new.
     private var hasEstablishedBaseline = false
+
+    /// Wait before the periodic check rescues the same icon again; doubles each time up to the maximum. An icon may
+    /// never stay, for example on a full menu bar, and every rescue takes over the cursor.
+    private static let periodicRescueDelay: TimeInterval = 30
+    private static let maxPeriodicRescueDelay: TimeInterval = 1800
 
     /// Maximum consecutive auto-retries before pausing for a longer cooldown (never permanent).
     public let maxFastAttempts: Int
@@ -85,6 +92,14 @@ public final class ReconcilerEngine {
     /// Clears all backoff timers (e.g. when user clicks "Rescan & Rescue All").
     public func resetAllBackoffs() {
         retryRecords.removeAll()
+        rescueAttempts.removeAll()
+    }
+
+    /// Call for every rescue that is about to run, whatever its outcome.
+    public func recordRescueAttempt(for identity: MenuBarItemIdentity, at now: Date = Date()) {
+        let attempts = (rescueAttempts[identity.persistenceKey]?.attempts ?? 0) + 1
+        let delay = min(Self.periodicRescueDelay * pow(2, Double(attempts - 1)), Self.maxPeriodicRescueDelay)
+        rescueAttempts[identity.persistenceKey] = RetryRecord(attempts: attempts, nextEligibleDate: now.addingTimeInterval(delay))
     }
 
     /// Records the outcome of executing a move action to drive bounded exponential backoff.
@@ -121,12 +136,14 @@ public final class ReconcilerEngine {
     /// Evaluates current menu bar snapshots against user preferences and produces a safe reconciliation plan.
     /// - Parameter rescueOnly: When true (used for all background/automatic Watchdog triggers), ONLY rescues
     ///   items that should be `.shown` yet are genuinely trapped `isOffscreen == true`. Never touches hidden/alwaysHidden items.
+    /// - Parameter isPeriodic: True for the timer's checks, which wait longer each time an icon does not stay rescued.
     public func planActions(
         items: [MenuBarItemSnapshot],
         preferences: BarTidyPreferences,
         geometry: SpacerGeometry,
         now: Date = Date(),
-        rescueOnly: Bool = false
+        rescueOnly: Bool = false,
+        isPeriodic: Bool = false
     ) -> ReconcilePlan {
         // Circuit breaker 1: never act on an inconsistent/mid-transition spacer layout.
         guard SectionClassifier.isGeometryConsistent(geometry) else {
@@ -145,7 +162,10 @@ public final class ReconcilerEngine {
             let ownerKey = item.identity.ownerKey
             let previousIDs = knownWindowIDsByOwner[ownerKey] ?? []
             let isBrandNewWindow = hasEstablishedBaseline && !previousIDs.contains(item.windowID)
-            knownWindowIDsByOwner[ownerKey, default: []].insert(item.windowID)
+            // A new icon that is still out of sight stays new, so that a rescue that failed is tried again.
+            if !isBrandNewWindow || !item.isOffscreen {
+                knownWindowIDsByOwner[ownerKey, default: []].insert(item.windowID)
+            }
 
             guard !item.isSystemImmovable else { continue }
 
@@ -159,6 +179,12 @@ public final class ReconcilerEngine {
 
             // Background Watchdog mode: strictly rescue items that WANT to be .shown but are trapped offscreen!
             if rescueOnly {
+                if item.currentSection == .shown && !item.isOffscreen {
+                    rescueAttempts.removeValue(forKey: item.identity.persistenceKey)
+                }
+                if isPeriodic, let record = rescueAttempts[item.identity.persistenceKey], now < record.nextEligibleDate {
+                    continue
+                }
                 if desired == .shown && item.isOffscreen {
                     if explicitRule == .shown || (preferences.autoHealOnAppLaunch && (isRelaunched || isBrandNewWindow)) {
                         if explicitRule == nil { unruledRescueCount += 1 }
@@ -212,5 +238,6 @@ public final class ReconcilerEngine {
     private func clearBackoff(forOwner ownerKey: String) {
         let prefix = "\(ownerKey)#"
         retryRecords = retryRecords.filter { key, _ in !key.hasPrefix(prefix) }
+        rescueAttempts = rescueAttempts.filter { key, _ in !key.hasPrefix(prefix) }
     }
 }

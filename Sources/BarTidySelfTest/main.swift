@@ -246,6 +246,50 @@ do {
     check(plan.actions.isEmpty, "Circuit breaker blocks runaway mass-rescue (>3 unruled items at once)")
 }
 
+// 7b. Regression: the periodic check rescues a Shown icon whose app never relaunched, without grabbing the cursor over and over
+do {
+    let engine = ReconcilerEngine()
+    var prefs = BarTidyPreferences()
+    let id = MenuBarItemIdentity(ownerKey: "com.example.vpn", itemIndex: 0)
+    prefs.itemRules[id.persistenceKey] = .shown
+    let collapsed = SpacerGeometry(
+        screenBounds: CGRect(x: 0, y: 0, width: 1728, height: 1117),
+        toggleFrame: CGRect(x: 1500, y: 0, width: 24, height: 24),
+        hiddenSpacerFrame: CGRect(x: -3800, y: 0, width: 5_000, height: 24),
+        alwaysHiddenSpacerFrame: CGRect(x: -8820, y: 0, width: 5_000, height: 24),
+        isHiddenExpanded: false,
+        isAlwaysHiddenExpanded: false
+    )
+    let trapped = MenuBarItemSnapshot(
+        windowID: 3003, pid: 99, bundleIdentifier: "com.example.vpn", ownerName: "VPN", windowTitle: "Item-0",
+        identity: id, frame: CGRect(x: -8700, y: 0, width: 24, height: 24),
+        isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+    )
+    let start = Date(timeIntervalSince1970: 1_700_000_000)
+    let counts = [0.0, 6, 30, 60, 90].map { seconds -> Int in
+        let now = start.addingTimeInterval(seconds)
+        let plan = engine.planActions(items: [trapped], preferences: prefs, geometry: collapsed, now: now, rescueOnly: true, isPeriodic: true)
+        plan.actions.forEach { engine.recordRescueAttempt(for: $0.item.identity, at: now) }
+        return plan.actions.count
+    }
+    check(counts == [1, 0, 1, 0, 1], "Periodic check rescues a trapped Shown icon at growing intervals")
+}
+
+// 7e. macOS 27: the second barrier stays directly left of the hidden spacer
+check(MenuBarAgentLayout.order(["a", "HS", "h", "F1", "AH", "x"], placingFillSpacers: ["HS": "F1", "AH": "F2"]) == ["a", "HS", "F1", "h", "AH", "F2", "x"], "Fill spacers follow their zone spacers")
+
+// 7c. Regression: macOS 27 saves apps outside /Applications under their executable name
+do {
+    let aliases = AgentKeyAliases().updated(with: [
+        .init(bundleID: "com.example.tool", executableName: "Tool", path: "/Users/me/Applications/Tool.app"),
+        .init(bundleID: "com.example.chat", executableName: "Chat", path: "/Applications/Chat.app")
+    ])
+    let saved = ["status:Tool::Item-0": 325, "status:com.example.tool::Item-0": 349, "status:com.example.chat::Item-0": 40]
+    let positions = aliases.reading(saved)
+    check(positions == ["status:com.example.tool::Item-0": 325, "status:com.example.chat::Item-0": 40], "AgentKeyAliases: reads the entry macOS uses")
+    check(aliases.writing(positions) == ["status:Tool::Item-0": 325, "status:com.example.chat::Item-0": 40], "AgentKeyAliases: writes under the name macOS looks for")
+}
+
 // 8. Regression: rescueOnly background mode never touches Hidden/AlwaysHidden items (prevents flicker loops)
 do {
     let engine = ReconcilerEngine()
@@ -345,6 +389,8 @@ do {
     prefs.skipsScreenRecording = true
     check(!status(true, false).needsGuide(preferences: prefs), "PermissionGuide: Screen Recording skipped")
     check(status(false, true).needsGuide(preferences: prefs), "PermissionGuide: Accessibility cannot be skipped for good")
+    let withoutLayout = PermissionManager.Status(accessibilityGranted: true, screenRecordingGranted: true, layoutAccessGranted: false)
+    check(withoutLayout.needsGuide(preferences: prefs) && !withoutLayout.canArrangeIcons, "PermissionGuide: layout access missing on macOS 27")
     prefs.skipsScreenRecording = false
     prefs.iconStyle = .appIcon
     check(!status(true, false).needsGuide(preferences: prefs), "PermissionGuide: app icons need no Screen Recording")
@@ -867,6 +913,15 @@ do {
         agentKeys: ["p": "P", "q": "Q", "h1": "H1", "h2": "H2", "z": "Z"],
         anchors: agentAnchors, toggleKey: "T", positions: ["Q": 10, "T": 20, "P": 30]
     ) == ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"], "MenuBarAgent: a draft becomes a right-to-left order and the toggle keeps its neighbors")
+    let toggleKeys = ["a": "A", "s": "S", "x": "X"]
+    check(MenuBarAgentLayout.order(
+        draft: [.shown: ["s", "a", "x"]], agentKeys: toggleKeys, anchors: agentAnchors, toggleKey: "T",
+        positions: ["A": 10, "T": 20, "S": 30, "HS": 40, "X": 50, "AHS": 60]
+    ) == ["X", "A", "T", "S", "HS", "AHS"], "MenuBarAgent: an icon moved to Shown does not push the toggle past another icon")
+    check(MenuBarAgentLayout.order(
+        draft: [.shown: ["s", "a"], .hidden: ["x"]], agentKeys: toggleKeys, anchors: agentAnchors, toggleKey: "T",
+        positions: ["X": 5, "A": 10, "T": 20, "S": 30, "HS": 40, "AHS": 60]
+    ) == ["A", "T", "S", "HS", "X", "AHS"], "MenuBarAgent: the toggle stays in place when that icon goes back to Hidden")
 }
 
 // Menu bar drags, strip sorting and room in the Shown zone

@@ -168,6 +168,65 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertTrue(plan.actions.isEmpty)
     }
 
+    func testPeriodicCheckRescuesShownIconWithoutARelaunchAndBacksOff() {
+        // Arrange: a Shown icon that slipped into the Hidden zone although its app never relaunched.
+        let engine = ReconcilerEngine()
+        var prefs = BarTidyPreferences()
+        let identity = MenuBarItemIdentity(ownerKey: "com.example.vpn", itemIndex: 0)
+        prefs.itemRules[identity.persistenceKey] = .shown
+        func icon(isOffscreen: Bool) -> MenuBarItemSnapshot {
+            MenuBarItemSnapshot(
+                windowID: 3003, pid: 99, bundleIdentifier: "com.example.vpn", ownerName: "VPN", windowTitle: "Item-0",
+                identity: identity, frame: CGRect(x: isOffscreen ? -4100 : 1300, y: 0, width: 24, height: 24),
+                isOffscreen: isOffscreen, isSystemImmovable: false, currentSection: isOffscreen ? .hidden : .shown
+            )
+        }
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        func rescues(after seconds: TimeInterval, isOffscreen: Bool = true, isPeriodic: Bool = true) -> Int {
+            let now = start.addingTimeInterval(seconds)
+            let plan = engine.planActions(
+                items: [icon(isOffscreen: isOffscreen)], preferences: prefs, geometry: makeCollapsedGeometry(),
+                now: now, rescueOnly: true, isPeriodic: isPeriodic
+            )
+            plan.actions.forEach { engine.recordRescueAttempt(for: $0.item.identity, at: now) }
+            return plan.actions.count
+        }
+
+        // Act & Assert: rescued at once, then at growing intervals while it does not stay.
+        XCTAssertEqual(rescues(after: 0), 1)
+        XCTAssertEqual(rescues(after: 6), 0)
+        XCTAssertEqual(rescues(after: 30), 1)
+        XCTAssertEqual(rescues(after: 60), 0)
+        XCTAssertEqual(rescues(after: 90), 1)
+        // Other triggers do not wait.
+        XCTAssertEqual(rescues(after: 96, isPeriodic: false), 1)
+        // Seen in place again: the next disappearance is handled at once.
+        XCTAssertEqual(rescues(after: 102, isOffscreen: false), 0)
+        XCTAssertEqual(rescues(after: 108), 1)
+    }
+
+    func testNewIconWithoutARuleIsRescuedAgainWhenTheFirstTryFailed() {
+        let engine = ReconcilerEngine()
+        let prefs = BarTidyPreferences()
+        let icon = MenuBarItemSnapshot(
+            windowID: 3003, pid: 99, bundleIdentifier: "com.example.vpn", ownerName: "VPN", windowTitle: "Item-0",
+            identity: MenuBarItemIdentity(ownerKey: "com.example.vpn", itemIndex: 0), frame: CGRect(x: -4100, y: 0, width: 24, height: 24),
+            isOffscreen: true, isSystemImmovable: false, currentSection: .hidden
+        )
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        func rescues(_ items: [MenuBarItemSnapshot], after seconds: TimeInterval) -> Int {
+            let now = start.addingTimeInterval(seconds)
+            let plan = engine.planActions(items: items, preferences: prefs, geometry: makeCollapsedGeometry(), now: now, rescueOnly: true, isPeriodic: true)
+            plan.actions.forEach { engine.recordRescueAttempt(for: $0.item.identity, at: now) }
+            return plan.actions.count
+        }
+
+        XCTAssertEqual(rescues([], after: 0), 0, "baseline")
+        XCTAssertEqual(rescues([icon], after: 6), 1)
+        XCTAssertEqual(rescues([icon], after: 12), 0)
+        XCTAssertEqual(rescues([icon], after: 36), 1)
+    }
+
     func testStartupBaselineDoesNotRescueUnruledHiddenItems() {
         let engine = ReconcilerEngine()
         var prefs = BarTidyPreferences()
@@ -335,6 +394,9 @@ final class BarTidyCoreTests: XCTestCase {
         prefs.skipsScreenRecording = true
         XCTAssertFalse(status(true, false).needsGuide(preferences: prefs))
         XCTAssertTrue(status(false, true).needsGuide(preferences: prefs), "Accessibility cannot be skipped for good")
+        let withoutLayout = PermissionManager.Status(accessibilityGranted: true, screenRecordingGranted: true, layoutAccessGranted: false)
+        XCTAssertTrue(withoutLayout.needsGuide(preferences: prefs), "macOS 27 cannot arrange icons without layout access")
+        XCTAssertFalse(withoutLayout.canArrangeIcons)
         prefs.skipsScreenRecording = false
         prefs.iconStyle = .appIcon
         XCTAssertFalse(status(true, false).needsGuide(preferences: prefs), "app icons need no Screen Recording")
@@ -599,6 +661,46 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("h", x: 700, section: .hidden)], positions: positions, isCollapsed: true), false, "a Hidden icon still visible while collapsed needs a restart")
     }
 
+    func testFillSpacersFollowTheirZoneSpacers() {
+        let fillKeys = ["HS": "F1", "AH": "F2"]
+        XCTAssertEqual(MenuBarAgentLayout.order(["a", "HS", "h", "F1", "AH", "x"], placingFillSpacers: fillKeys), ["a", "HS", "F1", "h", "AH", "F2", "x"])
+        XCTAssertEqual(MenuBarAgentLayout.order(["a", "HS", "h"], placingFillSpacers: fillKeys), ["a", "HS", "F1", "h"])
+        XCTAssertEqual(MenuBarAgentLayout.order(["a", "h"], placingFillSpacers: fillKeys), ["a", "h"])
+    }
+
+    func testAppsOutsideApplicationsAreSavedUnderTheirExecutableName() {
+        // Arrange: MenuBarAgent saves "Tool" for ~/Applications/Tool.app; the entry under its bundle ID is stale.
+        let aliases = AgentKeyAliases().updated(with: [
+            .init(bundleID: "com.example.tool", executableName: "Tool", path: "/Users/me/Applications/Tool.app"),
+            .init(bundleID: "com.example.chat", executableName: "Chat", path: "/Applications/Sub/Chat.app"),
+            .init(bundleID: "com.apple.campo", executableName: "campo", path: "/System/Library/CoreServices/campo.app")
+        ])
+        let saved = ["module:Clock": 0, "status:Tool::Item-0": 325, "status:com.example.tool::Item-0": 349, "status:com.example.chat::Item-0": 40, "status:Other::Item-0": 50]
+
+        // Act
+        let positions = aliases.reading(saved)
+
+        // Assert
+        XCTAssertEqual(positions, ["module:Clock": 0, "status:com.example.tool::Item-0": 325, "status:com.example.chat::Item-0": 40, "status:Other::Item-0": 50])
+        XCTAssertEqual(aliases.writing(positions), ["module:Clock": 0, "status:Tool::Item-0": 325, "status:com.example.chat::Item-0": 40, "status:Other::Item-0": 50])
+        XCTAssertTrue(aliases.reading(["status:Tool::Item-0"]).contains("status:com.example.tool::Item-0"), "known before its app ran")
+
+        XCTAssertEqual(aliases.reading(["status:com.example.tool::Item-0": 349]), [:], "a stale entry alone does not count either")
+
+        // Moving the app keeps its positions under the name MenuBarAgent looks for now.
+        let tool = AgentKeyAliases.App(bundleID: "com.example.tool", executableName: "Tool", path: "/Users/me/Applications/Tool.app")
+        XCTAssertEqual(
+            aliases.handingOver(tool, item: "Item-0", in: ["status:com.example.tool::Item-0": 349, "status:com.example.tool::Item-1": 350, "module:Clock": 0]),
+            ["status:Tool::Item-0": 349, "status:Tool::Item-1": 350, "module:Clock": 0]
+        )
+        XCTAssertNil(aliases.handingOver(tool, item: "Item-0", in: saved), "already saved under the current name")
+
+        // Moved into /Applications and relaunched: the bundle ID counts again.
+        let moved = aliases.updated(with: [.init(bundleID: "com.example.tool", executableName: "Tool", path: "/Applications/Tool.app")])
+        XCTAssertEqual(moved.reading(saved), saved)
+        XCTAssertEqual(moved.writing(saved), saved)
+    }
+
     func testHiddenIconsReturnBehindTheSpacerAfterRenumbering() {
         // Bluetooth appeared while the Hidden zone was open, so the spacer was not renumbered with the others.
         let previous = ["module:Clock": 0, "status:a::Item-0": 179, "HS": 642, "status:h::Item-0": 956, "status:i::Item-0": 969, "status:quit::Item-0": 473]
@@ -759,6 +861,19 @@ final class BarTidyCoreTests: XCTestCase {
             agentKeys: ["p": "P", "q": "Q", "h1": "H1", "h2": "H2", "z": "Z"],
             anchors: anchors, toggleKey: "T", positions: ["Q": 10, "T": 20, "P": 30]
         ), ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"])
+    }
+
+    func testToggleStaysBetweenItsNeighborsWhenAnIconChangesZone() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
+        let keys = ["a": "A", "s": "S", "x": "X"]
+        XCTAssertEqual(MenuBarAgentLayout.order(
+            draft: [.shown: ["s", "a", "x"]], agentKeys: keys, anchors: anchors, toggleKey: "T",
+            positions: ["A": 10, "T": 20, "S": 30, "HS": 40, "X": 50, "AHS": 60]
+        ), ["X", "A", "T", "S", "HS", "AHS"])
+        XCTAssertEqual(MenuBarAgentLayout.order(
+            draft: [.shown: ["s", "a"], .hidden: ["x"]], agentKeys: keys, anchors: anchors, toggleKey: "T",
+            positions: ["X": 5, "A": 10, "T": 20, "S": 30, "HS": 40, "AHS": 60]
+        ), ["A", "T", "S", "HS", "X", "AHS"])
     }
 
     private func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false, isCovered: Bool = false) -> MenuBarItemSnapshot {
