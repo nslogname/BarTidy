@@ -134,6 +134,23 @@ private struct GeneralPreferencesView: View {
                 Toggle(appState.t(.toggleAlwaysHidden), isOn: $appState.preferences.alwaysHiddenEnabled)
                 Toggle(appState.t(.toggleHoverExpand), isOn: $appState.preferences.hoverToExpand)
 
+                if ProtectionIndicator.isSupported {
+                    Picker(selection: Binding(
+                        get: { appState.protectionIndicatorStyle },
+                        set: { style in Task { await appState.setProtectionIndicatorStyle(style) } }
+                    )) {
+                        ForEach(ProtectionIndicatorStyle.allCases) { style in
+                            Text(style.localizedTitle(lang: lang)).tag(style)
+                        }
+                    } label: {
+                        Text(appState.t(.labelProtectionIndicator))
+                        Text(appState.t(.protectionIndicatorHint))
+                    }
+                    .pickerStyle(.radioGroup)
+                    .disabled(appState.isChangingProtectionIndicator)
+                    .onAppear { appState.refreshProtectionIndicatorStyle() }
+                }
+
                 if appState.preferences.expandMode == .popupBar {
                     Toggle(appState.t(.togglePopupAutoCollapse), isOn: $appState.preferences.collapseAfterPopupClick)
                 } else {

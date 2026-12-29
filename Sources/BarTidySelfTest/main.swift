@@ -318,6 +318,22 @@ do {
     }
 }
 
+// Hiding the Protection Override icon only touches its own entry in Control Center's list
+do {
+    let icon: [String: Any] = ["bundle": ["_0": ProtectionIndicator.bundleID]]
+    let other: [String: Any] = ["bundle": ["_0": "com.example.app"]]
+    let list: [Any] = [other, ["isAllowed": true, "note": "kept"], icon, ["isAllowed": true, "location": icon]]
+    let updated = ProtectionIndicator.list(list, settingAllowed: false)
+    let expected: [Any] = [other, ["isAllowed": true, "note": "kept"], icon, ["isAllowed": false, "location": icon]]
+    check(updated.map { ($0 as NSArray).isEqual(to: expected) } == true, "ProtectionIndicator: only the icon's own entry changes")
+    check(ProtectionIndicator.list([other, ["isAllowed": true]], settingAllowed: false) == nil, "ProtectionIndicator: no entry, no write")
+    check(ProtectionIndicator.list([icon], settingAllowed: false) == nil, "ProtectionIndicator: odd list is refused")
+    check(ProtectionIndicator.list([icon, ["allowed": true]], settingAllowed: false) == nil, "ProtectionIndicator: unknown entry format is refused")
+    check(ProtectionIndicator.style(hidesIcon: true, isPillAllowed: false) == .hidden, "ProtectionIndicator: icon hidden, pill off")
+    check(ProtectionIndicator.style(hidesIcon: false, isPillAllowed: false) == .icon, "ProtectionIndicator: pill off shows the icon")
+    check(ProtectionIndicator.style(hidesIcon: true, isPillAllowed: true) == .pill, "ProtectionIndicator: a pill turned on in System Settings wins")
+}
+
 // Menus and popovers opened from an icon hold back auto-collapse
 do {
     let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)

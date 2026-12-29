@@ -307,6 +307,24 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(MenuBarSpacing.currentOverrides(applicationID: domain).isCustomized)
     }
 
+    func testHidingProtectionIndicatorOnlyChangesItsOwnEntry() {
+        let icon: [String: Any] = ["bundle": ["_0": ProtectionIndicator.bundleID]]
+        let other: [String: Any] = ["bundle": ["_0": "com.example.app"]]
+        let list: [Any] = [other, ["isAllowed": true, "note": "kept"], icon, ["isAllowed": true, "location": icon]]
+        let updated = ProtectionIndicator.list(list, settingAllowed: false)
+        let expected: [Any] = [other, ["isAllowed": true, "note": "kept"], icon, ["isAllowed": false, "location": icon]]
+        XCTAssertEqual(updated as NSArray?, expected as NSArray)
+        XCTAssertNil(ProtectionIndicator.list([other, ["isAllowed": true]], settingAllowed: false), "no entry, no write")
+        XCTAssertNil(ProtectionIndicator.list([icon], settingAllowed: false), "odd list is refused")
+        XCTAssertNil(ProtectionIndicator.list([icon, ["allowed": true]], settingAllowed: false), "unknown entry format is refused")
+    }
+
+    func testProtectionIndicatorStyleFollowsSystemPillSetting() {
+        XCTAssertEqual(ProtectionIndicator.style(hidesIcon: true, isPillAllowed: false), .hidden)
+        XCTAssertEqual(ProtectionIndicator.style(hidesIcon: false, isPillAllowed: false), .icon)
+        XCTAssertEqual(ProtectionIndicator.style(hidesIcon: true, isPillAllowed: true), .pill, "turned on in System Settings")
+    }
+
     func testStatusItemPopupsHoldBackAutoCollapse() {
         let display = CGRect(x: 0, y: 0, width: 1728, height: 1117)
         let lowerDisplay = CGRect(x: 0, y: 1117, width: 1920, height: 1080)

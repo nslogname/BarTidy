@@ -106,6 +106,23 @@ public enum HostedMenuBarReader {
         return BarLayout(slots: slots, liveActivities: liveActivities)
     }
 
+    /// Whether MenuBarAgent draws an icon of `bundleID` right now. An app's own extras bar keeps listing an icon that
+    /// MenuBarAgent has removed, so this looks at the agent's slots.
+    public static func isIconDrawn(bundleID: String) -> Bool {
+        let apps = NSWorkspace.shared.runningApplications
+        guard let agent = apps.first(where: { $0.bundleIdentifier == menuBarAgentBundleID }),
+              let owner = apps.first(where: { $0.bundleIdentifier == bundleID }) else {
+            return false
+        }
+        let agentElement = AXUIElementCreateApplication(agent.processIdentifier)
+        AXUIElementSetMessagingTimeout(agentElement, messagingTimeout)
+        let windows = (attribute(agentElement, kAXWindowsAttribute) as? [AXUIElement]) ?? []
+        return windows.flatMap(children(of:)).flatMap(children(of:)).contains { item in
+            var pid: pid_t = 0
+            return AXUIElementGetPid(item, &pid) == .success && pid == owner.processIdentifier
+        }
+    }
+
     /// Opens or closes the system « overflow. While open, every folded item is laid out in the menu bar and
     /// reported by Accessibility like a visible one.
     /// - Parameter expanded: Desired state.

@@ -7,6 +7,8 @@ All notable changes to **BarTidy** will be documented in this file.
 ### Added
 - **Choose where new icons go (macOS 27)**: The "New Apps Default" label in the Layout Manager is now a marker you can drag into any zone, between any two icons. The icon of an app BarTidy has not seen before appears there, usually at once and even if the app creates it late; later manual moves are kept. An app that names its icon can take about 10 s longer. A further icon of a known app joins that app's other icons. MenuBarAgent is restarted only if the move did not take effect.
 
+- **Choose how the “System & App Protection Override” indicator looks (macOS 27.3+)**: macOS keeps it in the menu bar while any app uses Accessibility access, including BarTidy, and never folds it. General settings now offers three choices: hide it, show the Live Activity pill, or show the icon. BarTidy changes nothing until you choose. While hidden, the icon is removed again when macOS brings it back, for example after a MenuBarAgent restart. The way the icon is removed comes from [Disbar](https://github.com/stuible/disbar) (MIT).
+
 ### Fixed
 - **Default zone for new apps had no effect on macOS 27**: Choosing Hidden did nothing, and icons of `LSUIElement` apps were never noticed because macOS posts no launch notification for them. Always Hidden can now be chosen too.
 - **Names of folded apps popped up near the menu bar (macOS 27)**: Icons that do not fit are stacked under the « button, so touching it opened a folded app's tooltip, such as JetBrains Toolbox, about a second later. BarTidy now tries to cancel it before it opens, also for a few seconds after the zone collapsed and « disappeared; any that still appear are closed.

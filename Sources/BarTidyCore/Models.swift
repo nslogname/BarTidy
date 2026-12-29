@@ -223,6 +223,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var autoHealOnAppLaunch: Bool = true
     /// Automatically re-collapse Popup Bar after forwarding a click to a hidden item.
     public var collapseAfterPopupClick: Bool = true
+    /// macOS 27.3+: keep the "System & App Protection Override" icon out of the menu bar (see `ProtectionIndicator`).
+    public var hidesProtectionIndicator: Bool = false
     /// Automatically check GitHub Releases for newer versions on startup (non-intrusive).
     public var autoCheckForUpdates: Bool = true
 
@@ -244,6 +246,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.autoCollapseSeconds = try c.decodeIfPresent(Double.self, forKey: .autoCollapseSeconds) ?? 8.0
         self.autoHealOnAppLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoHealOnAppLaunch) ?? true
         self.collapseAfterPopupClick = try c.decodeIfPresent(Bool.self, forKey: .collapseAfterPopupClick) ?? true
+        self.hidesProtectionIndicator = try c.decodeIfPresent(Bool.self, forKey: .hidesProtectionIndicator) ?? false
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
     }
 

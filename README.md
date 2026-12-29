@@ -112,7 +112,7 @@ flowchart LR
 | Tab | Section | Options |
 |---|---|---|
 | **Layout** | — | Edit the zones with live previews, then **Apply**. A notice appears when spacing is tight. |
-| **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Enable Always Hidden Zone · Auto-expand on hover · Auto-collapse delay · Auto-collapse after a Popup Bar click |
+| **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Enable Always Hidden Zone · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
 | | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
 | | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
 | | Software Updates | Check for updates on launch |
@@ -200,7 +200,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 ### Known issues (macOS 27)
 
 - **Misrouted tooltips.** Icons that do not fit are stacked under `«` and still react to the cursor there, so touching `«` could open the tooltip of a folded app (seen with JetBrains Toolbox) about a second later, wherever the cursor was by then. BarTidy tries to cancel these tooltips before they open. Some still appear; BarTidy closes them, usually within a second or two.
-- **Live Activity pill.** The system "Accessibility Service" indicator is always visible and cannot be folded.
+- **“System & App Protection Override” indicator.** macOS shows it while any app uses Accessibility access, and BarTidy cannot fold it. On macOS 27.3+ choose under **General** whether to hide it, show it as a pill, or show it as an icon. When it is hidden and macOS brings the icon back, for example after a MenuBarAgent restart, it can show for a second or two before it is removed again. “Show pill” also clears the list of apps for which the pill was hidden, for example by Disbar.
 - **No Always Hidden in the Popup Bar.** Always Hidden items are reached with `Option`+click on `•••`, or managed in the Layout Manager.
 - **Popup Bar clicks on folded items** expand the zone first, then forward the click. This has not been checked for every app.
 - **Crowded notch screens.** With many icons, some are folded behind `«`, and the Popup Bar lists only the Hidden zone.
@@ -236,6 +236,7 @@ BarTidy
 │   ├── MenuBarAgentLayout.swift         # macOS 27: saved-position planner and zone anchors
 │   ├── MenuBarSpacing.swift             # Icon spacing presets and their global keys
 │   ├── OverflowTouchTracker.swift       # Tracks touches of « to cancel tooltips early (macOS 27)
+│   ├── ProtectionIndicator.swift        # System & App Protection Override: hide / pill / icon (macOS 27.3+)
 │   ├── StatusItemPopups.swift           # Finds open icon menus and popovers; auto-collapse waits for them
 │   ├── StrayTooltipSweeper.swift        # Closes misrouted tooltips (macOS 27)
 │   ├── IconMover.swift                  # Cmd+Drag moves (macOS 14/15/26)
@@ -326,6 +327,8 @@ Thanks to the Bartender creators for pioneering this style of menu bar experienc
 
 - **Independent implementation:** BarTidy is written from scratch in pure Swift. It contains no code, assets or trademarks from Bartender, and it is not affiliated with or endorsed by Bartender or Surtees Studios.
 - For a full-featured commercial suite with triggers, styling, widgets and presets, please support the original **Bartender**.
+
+The way BarTidy hides the “System & App Protection Override” icon comes from [**Disbar**](https://github.com/stuible/disbar) by Josh Stuible (MIT License).
 
 Thanks to the [**LINUX DO**](https://linux.do) community for feedback and support.
 

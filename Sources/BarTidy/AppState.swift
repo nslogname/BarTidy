@@ -136,6 +136,20 @@ public final class AppState: ObservableObject {
 
     private var strayTooltipTask: Task<Void, Never>?
 
+    @Published public private(set) var protectionIndicatorStyle: ProtectionIndicatorStyle = .icon
+
+    @Published public private(set) var isChangingProtectionIndicator = false
+
+    private var protectionIndicatorTask: Task<Void, Never>?
+
+    private static let protectionIndicatorInterval: UInt64 = 2_000_000_000
+
+    /// Removals in a row after which an icon that is still there counts as a failure.
+    private static let protectionIndicatorMaxAttempts = 3
+
+    /// Pause after a failure, so a macOS update that breaks this is not answered with constant writes.
+    private static let protectionIndicatorRetryDelay: UInt64 = 60_000_000_000
+
     /// When each stray tooltip still on screen was last clicked away, so a fading one is not clicked again.
     private var strayTooltipDismissals: [CGWindowID: Date] = [:]
 
@@ -217,6 +231,7 @@ public final class AppState: ObservableObject {
 
         watchdog.start()
         startStrayTooltipSweep()
+        startProtectionIndicatorWatch()
         observeRunningApps()
 
         Task { @MainActor in
@@ -235,6 +250,7 @@ public final class AppState: ObservableObject {
     public func shutdown() {
         autoCollapseTask?.cancel()
         strayTooltipTask?.cancel()
+        protectionIndicatorTask?.cancel()
         runningAppsObservation = nil
         MenuBarAgentLayout.removePositions(reservedItemKeys)
         watchdog.stop()
@@ -1284,13 +1300,101 @@ public final class AppState: ObservableObject {
 
     private func scanCurrentItems() -> [MenuBarItemSnapshot] {
         let geometry = statusBar.currentGeometry()
-        return scanner.scan(
+        let scanned = scanner.scan(
             geometry: geometry,
             language: preferences.language,
             ownWindowIDs: statusBar.ownWindowIDs(),
             hostedMenuBar: statusBar.isHostedMenuBar(),
             hostedAnchors: statusBar.menuBarAgentAnchors()
         )
+        // Accessibility keeps listing this icon after it was removed.
+        return preferences.hidesProtectionIndicator
+            ? scanned.filter { $0.identity.ownerKey != ProtectionIndicator.bundleID }
+            : scanned
+    }
+
+    // MARK: - System & App Protection Override Indicator (macOS 27.3+)
+
+    public func refreshProtectionIndicatorStyle() {
+        protectionIndicatorStyle = ProtectionIndicator.style(
+            hidesIcon: preferences.hidesProtectionIndicator,
+            isPillAllowed: ProtectionIndicator.isPillAllowed()
+        )
+    }
+
+    /// Applies the user's choice. Changing the icon may ask for access to Control Center's settings folder first.
+    public func setProtectionIndicatorStyle(_ style: ProtectionIndicatorStyle) async {
+        guard style != protectionIndicatorStyle, !isChangingProtectionIndicator else { return }
+        isChangingProtectionIndicator = true
+        defer {
+            refreshProtectionIndicatorStyle()
+            isChangingProtectionIndicator = false
+            refreshItemsOnly()
+        }
+        if style != .pill {
+            var canEdit = await Task.detached { ProtectionIndicator.canEditList() }.value
+            if !canEdit, requestProtectionIndicatorAccess() {
+                canEdit = await Task.detached { ProtectionIndicator.canEditList() }.value
+            }
+            guard canEdit else {
+                log(.warning, "没有控制中心设置的访问权限，无法更改「系统与App保护覆盖」图标")
+                return
+            }
+        }
+        protectionIndicatorTask?.cancel()
+        // A removal that is still running would hide the icon again.
+        await protectionIndicatorTask?.value
+        preferences.hidesProtectionIndicator = style == .hidden
+        let isSaved = await Task.detached { () -> Bool in
+            if style != .hidden { ProtectionIndicator.restoreIcon() }
+            return ProtectionIndicator.setPillAllowed(style == .pill)
+        }.value
+        startProtectionIndicatorWatch()
+        let title = style.localizedTitle(lang: .zhHans)
+        log(isSaved ? .info : .warning, isSaved ? "「系统与App保护覆盖」已设为：\(title)" : "「系统与App保护覆盖」未能完全设为：\(title)")
+    }
+
+    /// Lets the user pick the settings folder; choosing it in an open panel is what grants access.
+    /// - Returns: True when the right folder was chosen.
+    private func requestProtectionIndicatorAccess() -> Bool {
+        let folder = ProtectionIndicator.settingsFolder.standardizedFileURL
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = false
+        panel.canChooseDirectories = true
+        panel.allowsMultipleSelection = false
+        panel.directoryURL = folder
+        panel.message = t(.protectionAccessMessage)
+        panel.prompt = t(.protectionAccessAllow)
+        NSApp.activate(ignoringOtherApps: true)
+        return panel.runModal() == .OK && panel.url?.standardizedFileURL.path == folder.path
+    }
+
+    /// Removes the icon whenever it is on screen. macOS brings it back after login, wake or a MenuBarAgent restart.
+    private func startProtectionIndicatorWatch() {
+        protectionIndicatorTask?.cancel()
+        guard ProtectionIndicator.isSupported, preferences.hidesProtectionIndicator else { return }
+        protectionIndicatorTask = Task { @MainActor [weak self] in
+            var attempts = 0
+            while !Task.isCancelled {
+                guard let self else { return }
+                var delay = Self.protectionIndicatorInterval
+                if self.permissions.accessibilityGranted {
+                    let isRemoved = await Task.detached(priority: .utility) { () -> Bool? in
+                        guard HostedMenuBarReader.isIconDrawn(bundleID: ProtectionIndicator.bundleID) else { return nil }
+                        return ProtectionIndicator.removeIcon()
+                    }.value
+                    attempts = isRemoved == nil ? 0 : attempts + 1
+                    if isRemoved == true, attempts == 1 {
+                        self.log(.healed, "已隐藏「系统与App保护覆盖」图标")
+                    } else if isRemoved == false || attempts >= Self.protectionIndicatorMaxAttempts {
+                        attempts = 0
+                        self.log(.warning, "无法隐藏「系统与App保护覆盖」图标，1 分钟后重试")
+                        delay = Self.protectionIndicatorRetryDelay
+                    }
+                }
+                try? await Task.sleep(nanoseconds: delay)
+            }
+        }
     }
 
     private func setExpansionState(hidden: Bool, alwaysHidden: Bool) {

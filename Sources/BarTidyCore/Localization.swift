@@ -102,6 +102,13 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case rescueNow
     case newAppsBadge
     case newAppsBadgeHint
+    case labelProtectionIndicator
+    case protectionIndicatorHidden
+    case protectionIndicatorPill
+    case protectionIndicatorIcon
+    case protectionIndicatorHint
+    case protectionAccessMessage
+    case protectionAccessAllow
     case dropHerePlaceholder
     case footerDefaultHint
     case footerDraftPending
@@ -420,6 +427,55 @@ public enum L10n {
             .en: "New Apps Default",
             .ja: "新規アプリの既定",
             .ko: "새 앱 기본 위치"
+        ],
+        .labelProtectionIndicator: [
+            .zhHans: "「系统与App保护覆盖」提示",
+            .zhHant: "「覆蓋系統與App防護」提示",
+            .en: "“System & App Protection Override” indicator",
+            .ja: "「システムとアプリの保護の上書き」の表示",
+            .ko: "'시스템 및 앱 보호 기능 오버라이드' 표시"
+        ],
+        .protectionIndicatorHidden: [
+            .zhHans: "隐藏",
+            .zhHant: "隱藏",
+            .en: "Hide",
+            .ja: "隠す",
+            .ko: "숨기기"
+        ],
+        .protectionIndicatorPill: [
+            .zhHans: "显示胶囊",
+            .zhHant: "顯示膠囊",
+            .en: "Show pill",
+            .ja: "カプセルを表示",
+            .ko: "캡슐 표시"
+        ],
+        .protectionIndicatorIcon: [
+            .zhHans: "显示图标",
+            .zhHant: "顯示圖示",
+            .en: "Show icon",
+            .ja: "アイコンを表示",
+            .ko: "아이콘 표시"
+        ],
+        .protectionIndicatorHint: [
+            .zhHans: "有应用使用辅助功能权限时，macOS 会一直显示它，BarTidy 自己也会触发。隐藏后不再提醒，仍可在系统设置中查看哪些应用有此权限。",
+            .zhHant: "有應用程式使用輔助使用權限時，macOS 會一直顯示它，BarTidy 本身也會觸發。隱藏後不再提醒，仍可在系統設定中查看哪些應用程式有此權限。",
+            .en: "macOS keeps it in the menu bar while any app uses Accessibility access, including BarTidy. Once hidden it no longer alerts you; System Settings still lists the apps with access.",
+            .ja: "アクセシビリティ権限を使うアプリ（BarTidy を含む）があると、macOS はこれを表示し続けます。隠すと通知されなくなりますが、権限を持つアプリはシステム設定で確認できます。",
+            .ko: "손쉬운 사용 권한을 쓰는 앱(BarTidy 포함)이 있으면 macOS가 이를 계속 표시합니다. 숨기면 더 이상 알려 주지 않지만, 권한이 있는 앱은 시스템 설정에서 확인할 수 있습니다."
+        ],
+        .protectionAccessMessage: [
+            .zhHans: "请直接点「允许」选择这个 Preferences 文件夹。BarTidy 只修改控制中心菜单栏列表里这一个图标的设置。",
+            .zhHant: "請直接按「允許」選擇這個 Preferences 檔案夾。BarTidy 只會修改控制中心選單列清單裡這一個圖示的設定。",
+            .en: "Click Allow to choose this “Preferences” folder. BarTidy only changes this one icon's entry in Control Center's menu bar list.",
+            .ja: "「許可」をクリックして、この「Preferences」フォルダを選択してください。BarTidy はコントロールセンターのメニューバーリストにあるこのアイコンの設定だけを変更します。",
+            .ko: "'허용'을 클릭해 이 'Preferences' 폴더를 선택하세요. BarTidy는 제어 센터 메뉴 막대 목록에서 이 아이콘의 설정만 변경합니다."
+        ],
+        .protectionAccessAllow: [
+            .zhHans: "允许",
+            .zhHant: "允許",
+            .en: "Allow",
+            .ja: "許可",
+            .ko: "허용"
         ],
         .newAppsBadgeHint: [
             .zhHans: "「新应用默认」只对第一次出现的应用生效，以前出现过的应用保持原位。",
