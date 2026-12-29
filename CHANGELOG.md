@@ -2,7 +2,9 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-29
+
+Starts the 1.x line for macOS 14 and later. A later 2.x line will require macOS 27; 1.x then continues for macOS 14-26 with fixes for serious bugs only.
 
 ### Added
 - **Choose where new icons go (macOS 27)**: The "New Apps Default" label in the Layout Manager is now a marker you can drag into any zone, between any two icons. The icon of an app BarTidy has not seen before appears there, usually at once and even if the app creates it late; later manual moves are kept. An app that names its icon can take about 10 s longer. A further icon of a known app joins that app's other icons. MenuBarAgent is restarted only if the move did not take effect.
@@ -17,6 +19,7 @@ All notable changes to **BarTidy** will be documented in this file.
 - **Choose how the “System & App Protection Override” indicator looks (macOS 27.3+)**: macOS keeps it in the menu bar while any app uses Accessibility access, including BarTidy, and never folds it. General settings now offers three choices: hide it, show the Live Activity pill, or show the icon. BarTidy changes nothing until you choose. While hidden, the icon is removed again when macOS brings it back, for example after a MenuBarAgent restart. The way the icon is removed comes from [Disbar](https://github.com/stuible/disbar) (MIT).
 
 ### Changed
+- **Updates match your macOS version**: The update checker now lists GitHub releases and offers the newest one your macOS can run: 1.x on macOS 14-26, up to 2.x on macOS 27 and later. Drafts, prereleases and tags that are not versions are skipped. Versions before 1.0.0 do not have this check and may offer a 2.x release that macOS 14-26 cannot open, so update to 1.0.0 first.
 - **Updates install themselves**: **Update & Relaunch** downloads the new version, checks its signature, replaces the app and reopens it, using [Sparkle](https://sparkle-project.org). You can cancel while it downloads; if it fails, you can still download the DMG. Versions before this one need one last manual install.
 - **Icon spacing explains its limit on macOS 27**: The setting now says that it does not affect system icons such as Wi-Fi, Control Center and the clock.
 - **Enable Always Hidden Zone moved**: It is now under Layout → Options instead of General.
@@ -39,16 +42,6 @@ All notable changes to **BarTidy** will be documented in this file.
 - **Option-click did not open the Always Hidden zone (macOS 27)**: macOS delivers menu bar clicks without their modifier keys, so an Option-click only opened the Hidden zone. BarTidy now reads the keyboard as well.
 - **Settings window went behind other windows after Apply (macOS 27)**: Restarting MenuBarAgent made macOS activate another app. The window now returns to the front.
 - **New icons pushed Shown icons into the Hidden zone (macOS 27)**: MenuBarAgent raises the positions of neighboring icons when it registers a new one. BarTidy now puts them back.
-
-## [1.0.0] - 2026-12-27
-
-Starts the 1.x line for macOS 14 and later. A later 2.x line will require macOS 27; 1.x then continues for macOS 14-26 with fixes for serious bugs only.
-
-### Changed
-- **Updates match your macOS version**: The update checker now lists GitHub releases and offers the newest one your macOS can run: 1.x on macOS 14-26, up to 2.x on macOS 27 and later. Drafts, prereleases and tags that are not versions are skipped. Versions before 1.0.0 do not have this check and may offer a 2.x release that macOS 14-26 cannot open, so update to 1.0.0 first.
-
-### Known issues
-- **Default zone for new apps: Hidden has no effect**: New icons stay where macOS puts them. Choosing where new icons land is planned for 2.0.
 
 ## [0.2.6] - 2026-12-21
 
