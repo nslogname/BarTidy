@@ -13,6 +13,7 @@ public struct LayoutManagerView: View {
     @State private var isRefreshingPreviews: Bool = false
     @State private var hoveredItem: MenuBarItemSnapshot?
     @State private var draggingItemKey: String?
+    @State private var settingsTab: SettingsTab = .options
 
     public init(appState: AppState) {
         self.appState = appState
@@ -58,7 +59,7 @@ public struct LayoutManagerView: View {
                         )
                     }
 
-                    optionsSection
+                    settingsSection
                 }
                 .padding(.bottom, 8)
             }
@@ -209,14 +210,44 @@ public struct LayoutManagerView: View {
         )
     }
 
-    private var optionsSection: some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private enum SettingsTab {
+        case options
+        case gaps
+    }
+
+    @ViewBuilder
+    private var settingsSection: some View {
+        if appState.supportsGaps {
+            Picker("", selection: $settingsTab) {
+                Text(appState.t(.layoutOptionsTitle)).tag(SettingsTab.options)
+                Text(appState.t(.gapsTitle)).tag(SettingsTab.gaps)
+            }
+            .pickerStyle(.segmented)
+            .labelsHidden()
+            .fixedSize()
+        } else {
             Text(appState.t(.layoutOptionsTitle))
                 .font(.system(size: 14, weight: .semibold))
+        }
+        if appState.supportsGaps && settingsTab == .gaps {
+            GapSettingsView(appState: appState)
+        } else {
+            optionsSection
+        }
+    }
+
+    private var optionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
             Toggle(appState.t(.toggleAlwaysHidden), isOn: $appState.preferences.alwaysHiddenEnabled)
             Toggle(isOn: $appState.preferences.expandsWhileDragging) {
                 Text(appState.t(.toggleExpandWhileDragging))
                 Text(appState.t(.toggleExpandWhileDraggingHint))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Toggle(isOn: $appState.preferences.showsZoneDividers) {
+                Text(appState.t(.toggleZoneDividers))
+                Text(appState.t(.toggleZoneDividersHint))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
@@ -281,7 +312,7 @@ public struct LayoutManagerView: View {
                 .controlSize(.regular)
                 .disabled(appState.isReconciling)
             } else {
-                Text(appState.tf(.footerTotalCountFormat, appState.items.count))
+                Text(appState.tf(.footerTotalCountFormat, appState.items.filter { !$0.isGap }.count))
                     .font(.caption)
                     .foregroundStyle(.tertiary)
             }
@@ -302,7 +333,10 @@ private struct MenuBarStripZone: View {
     @State private var isStripHoveringDrop = false
 
     private var itemCount: Int {
-        entries.filter { $0.id != NewItemPlacement.markerKey }.count
+        entries.filter { entry in
+            if case .item(let item) = entry { return !item.isGap }
+            return false
+        }.count
     }
 
     private var stripBackground: Color {
@@ -414,6 +448,17 @@ private struct MenuBarStripZone: View {
     @ViewBuilder
     private func tile(for entry: AppState.DraftEntry) -> some View {
         switch entry {
+        case .item(let item) where item.isGap:
+            if let gap = appState.preferences.gaps.first(where: { $0.persistenceKey == entry.id }) {
+                GapTile(
+                    gap: gap,
+                    language: appState.preferences.language,
+                    isDragging: draggingItemKey == entry.id,
+                    alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
+                    onMoveTo: { move(entry.id, to: $0) },
+                    onRemove: { appState.removeGap(gap) }
+                )
+            }
         case .item(let item):
             MenuBarStripIconTile(
                 item: item,

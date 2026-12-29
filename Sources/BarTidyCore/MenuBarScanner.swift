@@ -93,6 +93,19 @@ public final class MenuBarScanner {
 
     private static let controlCenterBundleID = "com.apple.controlcenter"
 
+    /// One of BarTidy's gaps in the macOS 27+ menu bar.
+    public struct HostedGap: Sendable {
+        public let gap: MenuBarGap
+        public let agentKey: String
+        public let frame: CGRect
+
+        public init(gap: MenuBarGap, agentKey: String, frame: CGRect) {
+            self.gap = gap
+            self.agentKey = agentKey
+            self.frame = frame
+        }
+    }
+
     public init() {}
 
     /// Scan all menu bar status item windows across the current session.
@@ -102,10 +115,11 @@ public final class MenuBarScanner {
         ownPID: pid_t = ProcessInfo.processInfo.processIdentifier,
         ownWindowIDs: Set<CGWindowID> = [],
         hostedMenuBar: Bool = false,
-        hostedAnchors: MenuBarAgentLayout.ZoneAnchors? = nil
+        hostedAnchors: MenuBarAgentLayout.ZoneAnchors? = nil,
+        hostedGaps: [HostedGap] = []
     ) -> [MenuBarItemSnapshot] {
         if hostedMenuBar {
-            return scanHosted(geometry: geometry, language: language, ownPID: ownPID, anchors: hostedAnchors)
+            return scanHosted(geometry: geometry, language: language, ownPID: ownPID, anchors: hostedAnchors, gaps: hostedGaps)
         }
         // Use .optionAll so we still detect status items pushed offscreen by collapsed spacers,
         // while filtering out inactive/hidden in-screen ghost windows (`!isOnscreen && !isOffscreen`).
@@ -287,12 +301,14 @@ public final class MenuBarScanner {
     ///   - language: UI language for friendly names.
     ///   - ownPID: BarTidy's process, excluded from the scan.
     ///   - anchors: BarTidy's spacer keys in the saved positions.
+    ///   - gaps: BarTidy's gaps, listed along with the icons.
     /// - Returns: Snapshots ordered right to left.
     private func scanHosted(
         geometry: SpacerGeometry,
         language: AppLanguage,
         ownPID: pid_t,
-        anchors: MenuBarAgentLayout.ZoneAnchors?
+        anchors: MenuBarAgentLayout.ZoneAnchors?,
+        gaps: [HostedGap]
     ) -> [MenuBarItemSnapshot] {
         let positions = MenuBarAgentLayout.readPositions()
         let section: (CGRect, String?) -> MenuBarSection = { frame, key in
@@ -326,7 +342,9 @@ public final class MenuBarScanner {
         }
         concealedHostedItems = known
 
-        let all = visible + folded
+        let all = visible + folded + gaps.map { gap in
+            Self.snapshot(of: gap, section: section(gap.frame, gap.agentKey), geometry: geometry, language: language, ownPID: ownPID)
+        }
         if all.allSatisfy({ $0.menuBarAgentKey.flatMap { positions[$0] } != nil }) {
             // Instances of one app share a key, hence a position; keep their on-screen order among themselves.
             return all.sorted { lhs, rhs in
@@ -336,6 +354,26 @@ public final class MenuBarScanner {
             }
         }
         return all.sorted { $0.frame.maxX > $1.frame.maxX }
+    }
+
+    private static func snapshot(
+        of item: HostedGap, section: MenuBarSection, geometry: SpacerGeometry, language: AppLanguage, ownPID: pid_t
+    ) -> MenuBarItemSnapshot {
+        let isFolded = (section == .hidden && !geometry.isHiddenExpanded) || (section == .alwaysHidden && !geometry.isAlwaysHiddenExpanded)
+        return MenuBarItemSnapshot(
+            windowID: HostedMenuBarReader.syntheticWindowID(pid: ownPID, persistenceKey: item.gap.persistenceKey),
+            pid: ownPID,
+            bundleIdentifier: nil,
+            ownerName: "",
+            windowTitle: "",
+            identity: item.gap.identity,
+            frame: item.frame,
+            isOffscreen: isFolded,
+            isSystemImmovable: false,
+            currentSection: section,
+            customDisplayName: L10n.text(.gapName, lang: language),
+            menuBarAgentKey: item.agentKey
+        )
     }
 
     /// Pairs hosted items with their MenuBarAgent keys. An app's items and its saved keys are both matched

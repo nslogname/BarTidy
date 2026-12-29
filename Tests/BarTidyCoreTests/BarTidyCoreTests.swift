@@ -764,6 +764,28 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertNil(room([hidden], []))
     }
 
+    func testGapsSurviveSavingAndAreNotIcons() throws {
+        var preferences = BarTidyPreferences()
+        XCTAssertTrue(try JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)).gaps.isEmpty)
+        let gap = MenuBarGap(width: 20, mark: .symbol, symbolName: "leaf.fill", color: .green)
+        preferences.gaps = [gap]
+        preferences.showsZoneDividers = true
+        let decoded = try JSONDecoder().decode(BarTidyPreferences.self, from: JSONEncoder().encode(preferences))
+        XCTAssertEqual(decoded, preferences)
+        XCTAssertEqual(gap.autosaveName, "BarTidy.Gap.\(gap.id)")
+
+        let icon = layoutItem("a", x: 1200, section: .shown)
+        let gapItem = MenuBarItemSnapshot(
+            windowID: 2, pid: 1, bundleIdentifier: nil, ownerName: "", windowTitle: "", identity: gap.identity,
+            frame: CGRect(x: 1224, y: 0, width: 80, height: 24), isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+        )
+        XCTAssertTrue(gapItem.isGap)
+        XCTAssertFalse(icon.isGap)
+        XCTAssertEqual(gapItem.id, gap.persistenceKey)
+        // A wide gap takes room but does not count as a typical icon.
+        XCTAssertEqual(ShownZoneRoom.remainingIcons(items: [icon, gapItem], draftShown: [icon.id, gapItem.id], toggleFrame: nil, leadingEdge: 1080), 5)
+    }
+
     func testExpandsWhileDraggingDefaultsToOn() throws {
         XCTAssertTrue(try JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)).expandsWhileDragging)
     }

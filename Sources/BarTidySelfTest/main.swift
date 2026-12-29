@@ -863,6 +863,20 @@ do {
           "Room: an icon added in the draft takes its own width")
     check(ShownZoneRoom.remainingIcons(items: shown, draftShown: shown.map(\.id), toggleFrame: toggle, leadingEdge: 1210) == 0,
           "Room: a full bar has no room")
+    var gapPreferences = BarTidyPreferences()
+    gapPreferences.gaps = [MenuBarGap(width: 20, mark: .symbol, symbolName: "leaf.fill", color: .green)]
+    gapPreferences.showsZoneDividers = true
+    check((try? JSONDecoder().decode(BarTidyPreferences.self, from: JSONEncoder().encode(gapPreferences))) == gapPreferences,
+          "Gap: width, mark, symbol and color survive saving")
+    check((try? JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)))?.gaps == [], "Gap: older preferences have none")
+    let gapItem = MenuBarItemSnapshot(
+        windowID: 2, pid: 1, bundleIdentifier: nil, ownerName: "", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "bartidy.gap", hintTitle: gapPreferences.gaps[0].id),
+        frame: CGRect(x: 1224, y: 0, width: 80, height: 24), isOffscreen: false, isSystemImmovable: false, currentSection: .shown
+    )
+    check(gapItem.isGap && gapItem.id == gapPreferences.gaps[0].persistenceKey && !shown[0].isGap, "Gap: told apart from icons")
+    check(ShownZoneRoom.remainingIcons(items: [shown[0], gapItem], draftShown: [shown[0].id, gapItem.id], toggleFrame: nil, leadingEdge: 1080) == 5,
+          "Gap: takes room without counting as a typical icon")
     check((try? JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)))?.expandsWhileDragging == true,
           "Drag: older preferences reveal the zones by default")
 }

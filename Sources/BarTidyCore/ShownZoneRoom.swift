@@ -16,7 +16,7 @@ public enum ShownZoneRoom {
         leadingEdge: CGFloat
     ) -> Int? {
         let visible = items.filter { $0.currentSection == .shown && !$0.isOffscreen }
-        let widths = visible.filter { !$0.isSystemImmovable }.map(\.frame.width).sorted()
+        let widths = visible.filter { !$0.isSystemImmovable && !$0.isGap }.map(\.frame.width).sorted()
         guard let leftmost = (visible.map(\.frame.minX) + [toggleFrame?.minX].compactMap { $0 }).min(), !widths.isEmpty else {
             return nil
         }

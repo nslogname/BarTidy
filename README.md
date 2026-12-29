@@ -112,7 +112,7 @@ flowchart LR
 
 | Tab | Section | Options |
 |---|---|---|
-| **Layout** | — | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging. A notice appears when spacing is tight. |
+| **Layout** | — | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging, dividers between zones · Gaps: empty space, lines, dots or symbols between icons (macOS 27+). A notice appears when spacing is tight. |
 | **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
 | | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
 | | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |

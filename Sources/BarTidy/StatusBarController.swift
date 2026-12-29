@@ -33,6 +33,8 @@ public final class StatusBarController: NSObject {
     private var toggleItem: NSStatusItem!
     private var hiddenSpacerItem: NSStatusItem!
     private var alwaysHiddenSpacerItem: NSStatusItem?
+    private var gapItems: [String: NSStatusItem] = [:]
+    private var showsZoneDividers = false
 
     private var hoverMonitorTimer: Timer?
     private var isMovingAnchorActive: Bool = false
@@ -50,7 +52,8 @@ public final class StatusBarController: NSObject {
         super.init()
     }
 
-    public func setup(alwaysHiddenEnabled: Bool, hoverEnabled: Bool, language: AppLanguage = .system) {
+    public func setup(alwaysHiddenEnabled: Bool, hoverEnabled: Bool, showsZoneDividers: Bool, language: AppLanguage = .system) {
+        self.showsZoneDividers = showsZoneDividers
         let toggle = statusBar.statusItem(withLength: Self.toggleLength)
         toggle.autosaveName = Self.toggleAutosaveName
         if let button = toggle.button {
@@ -95,6 +98,43 @@ public final class StatusBarController: NSObject {
             isAlwaysHiddenExpanded = false
         }
         applyExpansionVisuals()
+    }
+
+    public func setZoneDividers(shown: Bool) {
+        guard shown != showsZoneDividers else { return }
+        showsZoneDividers = shown
+        applyExpansionVisuals()
+    }
+
+    /// macOS 27+: makes the menu bar show exactly these gaps. A new gap appears at its saved position.
+    public func syncGaps(_ gaps: [MenuBarGap]) {
+        let wanted = Set(gaps.map(\.id))
+        for (id, item) in gapItems where !wanted.contains(id) {
+            statusBar.removeStatusItem(item)
+            gapItems[id] = nil
+        }
+        for gap in gaps {
+            let item = gapItems[gap.id] ?? makeGapItem(gap)
+            item.length = gap.width
+            item.button?.image = GapImage.image(for: gap)
+        }
+    }
+
+    private func makeGapItem(_ gap: MenuBarGap) -> NSStatusItem {
+        let item = statusBar.statusItem(withLength: gap.width)
+        item.autosaveName = gap.autosaveName
+        (item.button?.cell as? NSButtonCell)?.highlightsBy = []
+        gapItems[gap.id] = item
+        return item
+    }
+
+    /// macOS 27+: a gap's key in MenuBarAgent's saved positions.
+    public func menuBarAgentKey(of gap: MenuBarGap) -> String? {
+        Bundle.main.bundleIdentifier.map { MenuBarAgentLayout.statusKey(bundleID: $0, autosaveName: gap.autosaveName) }
+    }
+
+    public func screenFrameCG(of gap: MenuBarGap) -> CGRect? {
+        gapItems[gap.id].flatMap { $0.button?.accessibilityFrame() }.map(appKitToCGRect)
     }
 
     public func updateHoverTracking(enabled: Bool) {
@@ -265,19 +305,29 @@ public final class StatusBarController: NSObject {
         if let hiddenBtn = hiddenSpacerItem?.button {
             hiddenSpacerItem.length = isHiddenExpanded ? openLen : collapsedLength(for: hiddenSpacerItem)
             hiddenBtn.title = ""
+            hiddenBtn.image = dividerImage(isExpanded: isHiddenExpanded, width: openLen)
+            hiddenBtn.appearsDisabled = hiddenBtn.image == nil
         }
 
         // Always-hidden spacer
         if let alwaysSpacer = alwaysHiddenSpacerItem, let alwaysBtn = alwaysSpacer.button {
             alwaysSpacer.length = isAlwaysHiddenExpanded ? openLen : collapsedLength(for: alwaysSpacer)
             alwaysBtn.title = ""
+            alwaysBtn.image = dividerImage(isExpanded: isAlwaysHiddenExpanded, width: openLen)
+            alwaysBtn.appearsDisabled = alwaysBtn.image == nil
         }
     }
 
+    /// While the user ⌘-drags an icon on macOS 27 the lines always show, so the zones can be told apart.
+    private func dividerImage(isExpanded: Bool, width: CGFloat) -> NSImage? {
+        guard isExpanded, showsZoneDividers || (isMovingAnchorActive && isHostedMenuBar()) else { return nil }
+        return GapImage.divider(width: width)
+    }
+
     /// macOS 27: the hidden spacer is removed only for a user expansion. Layout moves need it present
-    /// (they expand temporarily with `forMovingAnchor` and read its frame), so it is kept there.
+    /// (they expand temporarily with `forMovingAnchor` and read its frame), so it is kept there, and also to draw a divider.
     private func syncHiddenSpacerPresence() {
-        if isHiddenExpanded && !isMovingAnchorActive {
+        if isHiddenExpanded && !isMovingAnchorActive && !showsZoneDividers {
             if let spacer = hiddenSpacerItem {
                 statusBar.removeStatusItem(spacer)
                 hiddenSpacerItem = nil
@@ -347,15 +397,17 @@ public final class StatusBarController: NSObject {
             onToggleClick?(false)
             return
         }
-        if event.type == .rightMouseUp || event.modifierFlags.contains(.control) {
+        // macOS 27 delivers clicks without their modifier keys, so the keyboard is asked as well.
+        let modifiers = event.modifierFlags.union(NSEvent.modifierFlags)
+        if event.type == .rightMouseUp || modifiers.contains(.control) {
             onRightClickMenu?(sender)
             return
         }
         // Allow native Cmd+Drag repositioning of BarTidy's ••• icon anywhere in the Shown section.
-        if event.modifierFlags.contains(.command) {
+        if modifiers.contains(.command) {
             return
         }
-        let optionHeld = event.modifierFlags.contains(.option)
+        let optionHeld = modifiers.contains(.option)
         onToggleClick?(optionHeld)
     }
 

@@ -219,6 +219,10 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var hoverToExpand: Bool = false
     /// Reveal every zone while the user ⌘-drags an icon in the menu bar.
     public var expandsWhileDragging: Bool = true
+    /// macOS 27+: gaps between icons.
+    public var gaps: [MenuBarGap] = []
+    /// Draw a line where two zones meet while they are expanded.
+    public var showsZoneDividers: Bool = false
     /// Automatically re-collapse after N seconds of inactivity (0 disables auto-collapse).
     public var autoCollapseSeconds: Double = 8.0
     /// Automatically detect and rescue newly relaunched apps trapped behind a collapsed spacer.
@@ -248,6 +252,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.alwaysHiddenEnabled = try c.decodeIfPresent(Bool.self, forKey: .alwaysHiddenEnabled) ?? true
         self.hoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .hoverToExpand) ?? false
         self.expandsWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .expandsWhileDragging) ?? true
+        self.gaps = try c.decodeIfPresent([MenuBarGap].self, forKey: .gaps) ?? []
+        self.showsZoneDividers = try c.decodeIfPresent(Bool.self, forKey: .showsZoneDividers) ?? false
         self.autoCollapseSeconds = try c.decodeIfPresent(Double.self, forKey: .autoCollapseSeconds) ?? 8.0
         self.autoHealOnAppLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoHealOnAppLaunch) ?? true
         self.collapseAfterPopupClick = try c.decodeIfPresent(Bool.self, forKey: .collapseAfterPopupClick) ?? true

@@ -111,6 +111,28 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case protectionAccessAllow
     case dropHerePlaceholder
     case footerDefaultHint
+    case gapsTitle
+    case gapName
+    case gapAdd
+    case gapRemove
+    case gapsHint
+    case gapWidth
+    case gapMark
+    case gapMarkNone
+    case gapMarkLine
+    case gapMarkDot
+    case gapMarkSymbol
+    case gapColor
+    case gapColorAutomatic
+    case gapColorGray
+    case gapColorRed
+    case gapColorOrange
+    case gapColorYellow
+    case gapColorGreen
+    case gapColorBlue
+    case gapColorPurple
+    case toggleZoneDividers
+    case toggleZoneDividersHint
     case sortMenuHint
     case sortAscending
     case sortDescending
@@ -573,6 +595,160 @@ public enum L10n {
             .en: "Drop icons into any section right in the menu bar; BarTidy remembers where.",
             .ja: "メニューバー上で直接どのゾーンにも移動でき、BarTidy がその位置を記憶します。",
             .ko: "메뉴 막대에서 바로 원하는 영역으로 옮기면 BarTidy가 기억합니다."
+        ],
+        .gapsTitle: [
+            .zhHans: "间隔",
+            .zhHant: "間隔",
+            .en: "Gaps",
+            .ja: "間隔",
+            .ko: "간격"
+        ],
+        .gapName: [
+            .zhHans: "间隔",
+            .zhHant: "間隔",
+            .en: "Gap",
+            .ja: "間隔",
+            .ko: "간격"
+        ],
+        .gapAdd: [
+            .zhHans: "添加间隔",
+            .zhHant: "新增間隔",
+            .en: "Add Gap",
+            .ja: "間隔を追加",
+            .ko: "간격 추가"
+        ],
+        .gapRemove: [
+            .zhHans: "删除间隔",
+            .zhHant: "刪除間隔",
+            .en: "Remove Gap",
+            .ja: "間隔を削除",
+            .ko: "간격 삭제"
+        ],
+        .gapsHint: [
+            .zhHans: "新间隔出现在「始终显示」最左侧，在上方拖到想要的位置后点「确定应用」。宽度和样式立即生效。",
+            .zhHant: "新間隔出現在「始終顯示」最左側，在上方拖到想要的位置後點「確定套用」。寬度和樣式立即生效。",
+            .en: "A new gap appears at the left end of Shown. Drag it into place above, then click Apply. Width and style change right away.",
+            .ja: "新しい間隔は「常に表示」の左端に追加されます。上でドラッグして「適用」をクリックしてください。幅とスタイルはすぐに反映されます。",
+            .ko: "새 간격은 '항상 표시'의 왼쪽 끝에 나타납니다. 위에서 원하는 위치로 드래그한 뒤 '적용'을 클릭하세요. 너비와 스타일은 바로 반영됩니다."
+        ],
+        .gapWidth: [
+            .zhHans: "宽度",
+            .zhHant: "寬度",
+            .en: "Width",
+            .ja: "幅",
+            .ko: "너비"
+        ],
+        .gapMark: [
+            .zhHans: "标记",
+            .zhHant: "標記",
+            .en: "Mark",
+            .ja: "マーク",
+            .ko: "표시"
+        ],
+        .gapMarkNone: [
+            .zhHans: "空白",
+            .zhHant: "空白",
+            .en: "None",
+            .ja: "なし",
+            .ko: "없음"
+        ],
+        .gapMarkLine: [
+            .zhHans: "竖线",
+            .zhHant: "直線",
+            .en: "Line",
+            .ja: "縦線",
+            .ko: "세로선"
+        ],
+        .gapMarkDot: [
+            .zhHans: "圆点",
+            .zhHant: "圓點",
+            .en: "Dot",
+            .ja: "ドット",
+            .ko: "점"
+        ],
+        .gapMarkSymbol: [
+            .zhHans: "符号",
+            .zhHant: "符號",
+            .en: "Symbol",
+            .ja: "記号",
+            .ko: "기호"
+        ],
+        .gapColor: [
+            .zhHans: "颜色",
+            .zhHant: "顏色",
+            .en: "Color",
+            .ja: "色",
+            .ko: "색상"
+        ],
+        .gapColorAutomatic: [
+            .zhHans: "自动",
+            .zhHant: "自動",
+            .en: "Automatic",
+            .ja: "自動",
+            .ko: "자동"
+        ],
+        .gapColorGray: [
+            .zhHans: "灰色",
+            .zhHant: "灰色",
+            .en: "Gray",
+            .ja: "グレー",
+            .ko: "회색"
+        ],
+        .gapColorRed: [
+            .zhHans: "红色",
+            .zhHant: "紅色",
+            .en: "Red",
+            .ja: "レッド",
+            .ko: "빨간색"
+        ],
+        .gapColorOrange: [
+            .zhHans: "橙色",
+            .zhHant: "橙色",
+            .en: "Orange",
+            .ja: "オレンジ",
+            .ko: "주황색"
+        ],
+        .gapColorYellow: [
+            .zhHans: "黄色",
+            .zhHant: "黃色",
+            .en: "Yellow",
+            .ja: "イエロー",
+            .ko: "노란색"
+        ],
+        .gapColorGreen: [
+            .zhHans: "绿色",
+            .zhHant: "綠色",
+            .en: "Green",
+            .ja: "グリーン",
+            .ko: "초록색"
+        ],
+        .gapColorBlue: [
+            .zhHans: "蓝色",
+            .zhHant: "藍色",
+            .en: "Blue",
+            .ja: "ブルー",
+            .ko: "파란색"
+        ],
+        .gapColorPurple: [
+            .zhHans: "紫色",
+            .zhHant: "紫色",
+            .en: "Purple",
+            .ja: "パープル",
+            .ko: "보라색"
+        ],
+        .toggleZoneDividers: [
+            .zhHans: "展开时在分区交界处显示分隔线",
+            .zhHant: "展開時在分區交界處顯示分隔線",
+            .en: "Show a line between sections while expanded",
+            .ja: "展開中はゾーンの境目に線を表示",
+            .ko: "펼친 동안 영역 사이에 선 표시"
+        ],
+        .toggleZoneDividersHint: [
+            .zhHans: "方便看清哪些图标平时是隐藏的。",
+            .zhHant: "方便看清哪些圖示平時是隱藏的。",
+            .en: "Shows which icons are usually hidden.",
+            .ja: "普段は隠れているアイコンを見分けやすくします。",
+            .ko: "평소에 숨겨지는 아이콘을 구분하기 쉽습니다."
         ],
         .footerDefaultHint: [
             .zhHans: "拖动图标经过其他图标即可实时让位排序，排完点击右下角「确定应用」。",

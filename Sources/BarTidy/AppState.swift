@@ -12,6 +12,11 @@ public final class AppState: ObservableObject {
             preferencesStore.save(preferences)
             statusBar.configureAlwaysHiddenSpacer(enabled: preferences.alwaysHiddenEnabled)
             statusBar.updateHoverTracking(enabled: preferences.hoverToExpand)
+            statusBar.setZoneDividers(shown: preferences.showsZoneDividers)
+            if oldValue.gaps != preferences.gaps {
+                statusBar.syncGaps(preferences.gaps)
+                refreshOnceGapsSettle()
+            }
             if oldValue.language != preferences.language {
                 statusBar.updateTooltip(language: preferences.language)
                 onLanguageChanged?(preferences.language)
@@ -148,6 +153,11 @@ public final class AppState: ObservableObject {
 
     private var dragSettleTask: Task<Void, Never>?
 
+    private var gapSettleTask: Task<Void, Never>?
+
+    /// macOS places a new or resized gap a moment later; until then its frame is not its real one.
+    private static let gapSettleDelay: Duration = .milliseconds(500)
+
     /// Time the bar needs to lay out a dropped icon.
     private static let dragSettleDelay: UInt64 = 400_000_000
 
@@ -204,8 +214,12 @@ public final class AppState: ObservableObject {
         statusBar.setup(
             alwaysHiddenEnabled: preferences.alwaysHiddenEnabled,
             hoverEnabled: preferences.hoverToExpand,
+            showsZoneDividers: preferences.showsZoneDividers,
             language: preferences.language
         )
+        if #available(macOS 27, *) {
+            statusBar.syncGaps(preferences.gaps)
+        }
 
         statusBar.onToggleClick = { [weak self] includeAlwaysHidden in
             Task { @MainActor [weak self] in
@@ -275,6 +289,7 @@ public final class AppState: ObservableObject {
     public func shutdown() {
         autoCollapseTask?.cancel()
         dragSettleTask?.cancel()
+        gapSettleTask?.cancel()
         dragMonitor.stop()
         strayTooltipTask?.cancel()
         protectionIndicatorTask?.cancel()
@@ -575,10 +590,62 @@ public final class AppState: ObservableObject {
         recomputeDraftDirtyFlag()
     }
 
-    /// Sorts a strip by name. Fixed icons and the new-apps marker keep their slots.
+    // MARK: - Gaps Between Icons (macOS 27+)
+
+    public var supportsGaps: Bool {
+        statusBar.isHostedMenuBar()
+    }
+
+    /// Adds a gap at the left end of the Shown zone, in the menu bar right away and in the draft.
+    public func addGap() {
+        guard !isReconciling, let anchors = statusBar.menuBarAgentAnchors() else { return }
+        let gap = MenuBarGap()
+        let positions = MenuBarAgentLayout.readPositions()
+        // Saved before the status item exists, so it appears in its place.
+        guard let key = statusBar.menuBarAgentKey(of: gap),
+              let order = MenuBarAgentLayout.order(
+                moving: [key: .shown], in: MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions), anchors: anchors
+              ),
+              writeMenuBarAgentOrder(order, positions: positions) != nil else {
+            log(.warning, "写入系统菜单栏位置失败，未添加间隔")
+            return
+        }
+        var updated = preferences
+        updated.gaps.append(gap)
+        updated.itemRules[gap.persistenceKey] = .shown
+        preferences = updated
+        refreshItemsOnly()
+        if hasPendingDraftChanges, let first = draftOrder[.shown]?.first(where: { $0 != gap.persistenceKey }) {
+            moveDraftItem(key: gap.persistenceKey, toSection: .shown, beforeKey: first)
+        }
+    }
+
+    private func refreshOnceGapsSettle() {
+        gapSettleTask?.cancel()
+        gapSettleTask = Task { [weak self] in
+            try? await Task.sleep(for: Self.gapSettleDelay)
+            guard !Task.isCancelled else { return }
+            self?.refreshItemsOnly()
+        }
+    }
+
+    public func removeGap(_ gap: MenuBarGap) {
+        guard !isReconciling else { return }
+        var updated = preferences
+        updated.gaps.removeAll { $0.id == gap.id }
+        updated.itemRules[gap.persistenceKey] = nil
+        updated.sectionOrder = updated.sectionOrder.mapValues { $0.filter { $0 != gap.persistenceKey } }
+        preferences = updated
+        if let key = statusBar.menuBarAgentKey(of: gap) {
+            MenuBarAgentLayout.removePositions([key])
+        }
+        refreshItemsOnly()
+    }
+
+    /// Sorts a strip by name. Fixed icons, gaps and the new-apps marker keep their slots.
     public func sortDraft(in section: MenuBarSection, ascending: Bool) {
         let names = Dictionary(
-            items.filter { !$0.isSystemImmovable }.map { ($0.identity.persistenceKey, $0.displayName) },
+            items.filter { !$0.isSystemImmovable && !$0.isGap }.map { ($0.identity.persistenceKey, $0.displayName) },
             uniquingKeysWith: { first, _ in first }
         )
         draftOrder[section] = DraftSorter.sorted(draftOrder[section] ?? [], names: names, ascending: ascending)
@@ -1345,10 +1412,26 @@ public final class AppState: ObservableObject {
         }
         lastMenuBarAgentRestart = Date()
         applyProgressText = t(.progressPreparing)
+        let focusTask = keepWindowInFrontOnce()
+        defer { focusTask?.cancel() }
         if await HostedMenuBarReader.restartMenuBarAgent() {
             log(.info, "已重启系统菜单栏代理，新布局生效")
         } else {
             log(.warning, "重启系统菜单栏代理失败，新布局需要注销后重新登录才会生效")
+        }
+    }
+
+    /// macOS activates another app while MenuBarAgent restarts, which puts BarTidy's window behind that app's.
+    /// Brings the window back the first time that happens; later switches are the user's own.
+    private func keepWindowInFrontOnce() -> Task<Void, Never>? {
+        guard NSApp.isActive, let window = NSApp.keyWindow else { return nil }
+        return Task {
+            for await _ in NotificationCenter.default.notifications(named: NSApplication.didResignActiveNotification).map({ _ in () }) {
+                guard window.isVisible else { return }
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+                return
+            }
         }
     }
 
@@ -1379,7 +1462,12 @@ public final class AppState: ObservableObject {
             language: preferences.language,
             ownWindowIDs: statusBar.ownWindowIDs(),
             hostedMenuBar: statusBar.isHostedMenuBar(),
-            hostedAnchors: statusBar.menuBarAgentAnchors()
+            hostedAnchors: statusBar.menuBarAgentAnchors(),
+            hostedGaps: preferences.gaps.compactMap { gap in
+                statusBar.menuBarAgentKey(of: gap).map {
+                    MenuBarScanner.HostedGap(gap: gap, agentKey: $0, frame: statusBar.screenFrameCG(of: gap) ?? .zero)
+                }
+            }
         )
         // Accessibility keeps listing this icon after it was removed.
         return preferences.hidesProtectionIndicator

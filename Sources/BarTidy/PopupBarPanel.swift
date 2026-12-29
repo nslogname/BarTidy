@@ -125,7 +125,7 @@ private struct GlassBackdropView: NSViewRepresentable {
 private struct PopupBarContentView: View {
     @ObservedObject var appState: AppState
     private var displayedItems: [MenuBarItemSnapshot] {
-        appState.orderedItems(in: .hidden)
+        appState.orderedItems(in: .hidden).filter { !$0.isGap }
     }
 
     private let cornerShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
