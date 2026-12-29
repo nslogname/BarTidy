@@ -141,7 +141,7 @@ Every localization key must have a translation in all five languages. The self-t
 ### Option 1: Homebrew Cask (Recommended)
 
 ```bash
-brew install --cask --no-quarantine nslogname/tap/bartidy
+brew install --cask nslogname/tap/bartidy
 ```
 
 Upgrade or remove later with:

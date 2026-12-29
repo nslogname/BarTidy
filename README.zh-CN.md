@@ -141,7 +141,7 @@ flowchart LR
 ### 方式一：Homebrew Cask（推荐）
 
 ```bash
-brew install --cask --no-quarantine nslogname/tap/bartidy
+brew install --cask nslogname/tap/bartidy
 ```
 
 之后升级或卸载：
