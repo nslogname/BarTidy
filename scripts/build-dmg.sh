@@ -35,22 +35,34 @@ VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$APP_
 DMG_NAME="${APP_NAME}-${VERSION}-macos-${ARCH_LABEL}.dmg"
 DMG_PATH="$DIST_DIR/$DMG_NAME"
 
-STAGING_DIR="$(mktemp -d)"
-trap 'rm -rf "$STAGING_DIR"' EXIT
+WORK_DIR="$(mktemp -d)"
+STAGING_DIR="$WORK_DIR/staging"
+MOUNT_DIR="$WORK_DIR/mount"
+trap 'hdiutil detach "$MOUNT_DIR" -quiet 2>/dev/null || true; rm -rf "$WORK_DIR"' EXIT
+mkdir -p "$STAGING_DIR" "$MOUNT_DIR"
 
 echo "==> Staging DMG contents..."
 cp -R "$APP_BUNDLE" "$STAGING_DIR/$APP_NAME.app"
 ln -s /Applications "$STAGING_DIR/Applications"
+# Background, icon positions and volume icon of the installer window; see make-dmg-layout.sh.
+cp "$ROOT_DIR/Resources/dmg/background.tiff" "$STAGING_DIR/.background.tiff"
+cp "$ROOT_DIR/Resources/dmg/DS_Store" "$STAGING_DIR/.DS_Store"
+cp "$ROOT_DIR/Resources/AppIcon.icns" "$STAGING_DIR/.VolumeIcon.icns"
 
 echo "==> Creating compressed installer DMG: $DMG_PATH..."
 rm -f "$DMG_PATH"
+# The saved layout finds its background through the volume name, so the name stays the same in every version.
 hdiutil create \
-    -volname "$APP_NAME $VERSION" \
+    -volname "$APP_NAME" \
     -srcfolder "$STAGING_DIR" \
     -ov \
-    -format UDZO \
-    -imagekey zlib-level=9 \
-    "$DMG_PATH"
+    -format UDRW \
+    "$WORK_DIR/writable.dmg"
+# The flag that makes Finder use .VolumeIcon.icns can only be set on the mounted volume.
+hdiutil attach -nobrowse -mountpoint "$MOUNT_DIR" "$WORK_DIR/writable.dmg" -quiet
+xcrun SetFile -a C "$MOUNT_DIR"
+hdiutil detach "$MOUNT_DIR" -quiet
+hdiutil convert "$WORK_DIR/writable.dmg" -format UDZO -imagekey zlib-level=9 -o "$DMG_PATH"
 
 echo "==> Generating SHA256SUMS.txt..."
 (

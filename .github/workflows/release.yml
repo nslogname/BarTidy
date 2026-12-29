@@ -34,6 +34,10 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
             VERSION="${TAG#v}"
           fi
+          if [[ ! -f "docs/release-notes/$TAG.md" ]]; then
+            echo "Error: docs/release-notes/$TAG.md is missing; the update window shows it" >&2
+            exit 1
+          fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
@@ -135,21 +139,11 @@ jobs:
           APPCAST="dist/appcast.xml"
           SHA="$(awk '{print $1}' "$SUMS")"
 
-          cat > /tmp/release-notes.md <<EOF
-          ## BarTidy ${TAG}
-
-          Universal macOS build (**Apple Silicon + Intel**, macOS 14.0+).
-
-          ### Installation
-          1. Download \`BarTidy-${VERSION}-macos-universal.dmg\` below.
-          2. Open the DMG and drag **BarTidy.app** into **Applications**.
-          3. The app is signed with Developer ID and notarized by Apple, so it opens without extra steps.
-
-          ### Checksum (SHA-256)
-          \`\`\`
-          ${SHA}  BarTidy-${VERSION}-macos-universal.dmg
-          \`\`\`
-          EOF
+          {
+            printf '## BarTidy %s\n\n' "$TAG"
+            cat "docs/release-notes/$TAG.md"
+            printf '\n### SHA-256\n```\n%s  BarTidy-%s-macos-universal.dmg\n```\n' "$SHA" "$VERSION"
+          } > /tmp/release-notes.md
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$DMG" "$SUMS" "$APPCAST" --clobber
