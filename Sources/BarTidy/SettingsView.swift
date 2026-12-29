@@ -141,7 +141,6 @@ private struct GeneralPreferencesView: View {
                 }
                 .pickerStyle(.radioGroup)
 
-                Toggle(appState.t(.toggleAlwaysHidden), isOn: $appState.preferences.alwaysHiddenEnabled)
                 Toggle(appState.t(.toggleHoverExpand), isOn: $appState.preferences.hoverToExpand)
 
                 if ProtectionIndicator.isSupported {

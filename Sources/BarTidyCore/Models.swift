@@ -217,6 +217,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var alwaysHiddenEnabled: Bool = true
     /// Automatically expand when hovering over the BarTidy toggle icon.
     public var hoverToExpand: Bool = false
+    /// Reveal every zone while the user ⌘-drags an icon in the menu bar.
+    public var expandsWhileDragging: Bool = true
     /// Automatically re-collapse after N seconds of inactivity (0 disables auto-collapse).
     public var autoCollapseSeconds: Double = 8.0
     /// Automatically detect and rescue newly relaunched apps trapped behind a collapsed spacer.
@@ -245,6 +247,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.iconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .iconStyle) ?? .captured
         self.alwaysHiddenEnabled = try c.decodeIfPresent(Bool.self, forKey: .alwaysHiddenEnabled) ?? true
         self.hoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .hoverToExpand) ?? false
+        self.expandsWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .expandsWhileDragging) ?? true
         self.autoCollapseSeconds = try c.decodeIfPresent(Double.self, forKey: .autoCollapseSeconds) ?? 8.0
         self.autoHealOnAppLaunch = try c.decodeIfPresent(Bool.self, forKey: .autoHealOnAppLaunch) ?? true
         self.collapseAfterPopupClick = try c.decodeIfPresent(Bool.self, forKey: .collapseAfterPopupClick) ?? true

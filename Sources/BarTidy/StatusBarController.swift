@@ -188,6 +188,13 @@ public final class StatusBarController: NSObject {
         return !(notchRange.contains(frame.minX) || notchRange.contains(frame.maxX))
     }
 
+    /// Where the room for status items starts on the main display: right of the notch, or its middle without one,
+    /// since app menus take a different width in every app.
+    public func statusItemLeadingEdge() -> CGFloat? {
+        guard let screen = NSScreen.screens.first else { return nil }
+        return screen.auxiliaryTopRightArea.map { screen.frame.maxX - $0.width } ?? screen.frame.midX
+    }
+
     /// macOS 27+ hosts status items in MenuBarAgent; they report a window number outside the 32-bit CGWindowID range.
     public func isHostedMenuBar() -> Bool {
         guard let number = toggleItem?.button?.window?.windowNumber else { return false }

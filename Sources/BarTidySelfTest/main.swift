@@ -818,5 +818,54 @@ do {
     ) == ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"], "MenuBarAgent: a draft becomes a right-to-left order and the toggle keeps its neighbors")
 }
 
+// Menu bar drags, strip sorting and room in the Shown zone
+do {
+    func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false) -> MenuBarItemSnapshot {
+        MenuBarItemSnapshot(
+            windowID: 1, pid: 1, bundleIdentifier: name, ownerName: name, windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: name), frame: CGRect(x: x, y: 0, width: width, height: 24),
+            isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section
+        )
+    }
+    let toHidden = layoutItem("a", x: 1100, section: .hidden)
+    let toAlways = layoutItem("b", x: 940, section: .alwaysHidden, isOffscreen: true)
+    let folded = layoutItem("d", x: 1240, section: .alwaysHidden, isOffscreen: true)
+    let new = layoutItem("e", x: 1100, section: .hidden)
+    let relaunched = layoutItem("f", x: 1100, section: .hidden)
+    var dragPreferences = BarTidyPreferences()
+    dragPreferences.itemRules = [relaunched.id: .shown]
+    let clock = layoutItem("clock", x: 1100, section: .shown, isFixed: true)
+    let moved = [toHidden, toAlways, folded, new, relaunched, clock]
+    let previous: [String: MenuBarSection] = [toHidden.id: .shown, toAlways.id: .hidden, folded.id: .alwaysHidden, clock.id: .shown]
+    check(ManualMoves.rules(items: moved, previous: previous, preferences: dragPreferences) == [toHidden.id: .hidden, toAlways.id: .alwaysHidden, new.id: .hidden],
+          "Drag: an icon dropped in another zone gets that zone as its rule")
+
+    check(ManualMoves.drifted(
+        previous: ["a": 100, "quitShown": 500, "HS": 600, "h": 700, "quitHidden": 800, "AHS": 900],
+        current: ["a": 420, "quitShown": 500, "HS": 300, "h": 400, "quitHidden": 800, "AHS": 450],
+        present: ["a", "h"],
+        anchors: MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
+    ) == ["quitShown": .shown, "quitHidden": .hidden], "Drag: icons of quit apps keep their zone after a drop")
+
+    let keys = ["w", "marker", "a2", "s", "a1", "clock"]
+    let names = ["w": "WeChat", "a2": "app 10", "a1": "App 2", "s": "Surge"]
+    check(DraftSorter.sorted(keys, names: names, ascending: true) == ["a1", "marker", "a2", "s", "w", "clock"],
+          "Sort: A to Z leaves fixed icons and the marker in place")
+    check(DraftSorter.sorted(keys, names: names, ascending: false) == ["w", "marker", "s", "a2", "a1", "clock"],
+          "Sort: Z to A leaves fixed icons and the marker in place")
+
+    let shown = [layoutItem("a", x: 1200, section: .shown), layoutItem("b", x: 1224, section: .shown), layoutItem("w", x: 1248, width: 72, section: .shown)]
+    let hidden = layoutItem("h", x: 1100, width: 48, section: .hidden)
+    let toggle = CGRect(x: 1320, y: 0, width: 24, height: 24)
+    check(ShownZoneRoom.remainingIcons(items: shown + [hidden], draftShown: shown.map(\.id), toggleFrame: toggle, leadingEdge: 1000) == 8,
+          "Room: free width is counted in icons of typical width")
+    check(ShownZoneRoom.remainingIcons(items: shown + [hidden], draftShown: shown.map(\.id) + [hidden.id], toggleFrame: toggle, leadingEdge: 1000) == 6,
+          "Room: an icon added in the draft takes its own width")
+    check(ShownZoneRoom.remainingIcons(items: shown, draftShown: shown.map(\.id), toggleFrame: toggle, leadingEdge: 1210) == 0,
+          "Room: a full bar has no room")
+    check((try? JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)))?.expandsWhileDragging == true,
+          "Drag: older preferences reveal the zones by default")
+}
+
 print("Summary: \(passed) passed, \(failed) failed.")
 exit(failed == 0 ? 0 : 1)

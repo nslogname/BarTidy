@@ -101,6 +101,7 @@ flowchart LR
 | **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. |
 | **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). |
 | **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
+| **`⌘` + drag any icon** | Every zone opens while you drag, so you can drop the icon into any of them. BarTidy remembers the zone. |
 | **Drag in Layout Manager** | Reorder icons. Nothing changes in the menu bar until you click **Apply**. |
 | **Right-click an icon in Layout Manager** | Nudge it left or right, or send it to Shown / Hidden / Always Hidden. System items such as Clock and Control Center are fixed. |
 | **Click an icon in the Popup Bar** | Forward the click to the real icon. The right-click menu offers left, right and `Option`-click. |
@@ -111,8 +112,8 @@ flowchart LR
 
 | Tab | Section | Options |
 |---|---|---|
-| **Layout** | — | Edit the zones with live previews, then **Apply**. A notice appears when spacing is tight. |
-| **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Enable Always Hidden Zone · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
+| **Layout** | — | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging. A notice appears when spacing is tight. |
+| **General** | Display & Expansion | Language · Reveal Mode (Inline / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
 | | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
 | | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
 | | Software Updates | Check for updates on launch |

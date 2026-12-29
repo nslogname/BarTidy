@@ -701,4 +701,70 @@ final class BarTidyCoreTests: XCTestCase {
             anchors: anchors, toggleKey: "T", positions: ["Q": 10, "T": 20, "P": 30]
         ), ["Q", "T", "P", "HS", "H2", "H1", "AHS", "Z"])
     }
+
+    private func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false) -> MenuBarItemSnapshot {
+        MenuBarItemSnapshot(
+            windowID: 1, pid: 1, bundleIdentifier: name, ownerName: name, windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: name), frame: CGRect(x: x, y: 0, width: width, height: 24),
+            isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section
+        )
+    }
+
+    func testManualDragsAcrossZonesBecomeRules() {
+        let toHidden = layoutItem("a", x: 1100, section: .hidden)
+        let toAlways = layoutItem("b", x: 940, section: .alwaysHidden, isOffscreen: true)
+        let stays = layoutItem("c", x: 1240, section: .shown)
+        let folded = layoutItem("d", x: 1240, section: .alwaysHidden, isOffscreen: true)
+        let new = layoutItem("e", x: 1100, section: .hidden)
+        let relaunched = layoutItem("f", x: 1100, section: .hidden)
+        var preferences = BarTidyPreferences()
+        preferences.itemRules = [relaunched.id: .shown]
+        let clock = layoutItem("clock", x: 1100, section: .shown, isFixed: true)
+        let previous: [String: MenuBarSection] = [
+            toHidden.id: .shown, toAlways.id: .hidden, stays.id: .shown, folded.id: .alwaysHidden, clock.id: .shown
+        ]
+        let items = [toHidden, toAlways, stays, folded, new, relaunched, clock]
+        XCTAssertEqual(
+            ManualMoves.rules(items: items, previous: previous, preferences: preferences),
+            [toHidden.id: .hidden, toAlways.id: .alwaysHidden, new.id: .hidden]
+        )
+    }
+
+    func testDropsKeepIconsOfQuitAppsInTheirZone() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
+        let previous = ["a": 100, "quitShown": 500, "HS": 600, "h": 700, "quitHidden": 800, "AHS": 900]
+        let current = ["a": 420, "quitShown": 500, "HS": 300, "h": 400, "quitHidden": 800, "AHS": 450]
+        XCTAssertEqual(
+            ManualMoves.drifted(previous: previous, current: current, present: ["a", "h"], anchors: anchors),
+            ["quitShown": .shown, "quitHidden": .hidden]
+        )
+        XCTAssertTrue(ManualMoves.drifted(previous: previous, current: previous, present: [], anchors: anchors).isEmpty)
+    }
+
+    func testSortingAStripKeepsFixedIconsAndTheMarkerInPlace() {
+        let keys = ["w", "marker", "a2", "s", "a1", "clock"]
+        let names = ["w": "WeChat", "a2": "app 10", "a1": "App 2", "s": "Surge"]
+        XCTAssertEqual(DraftSorter.sorted(keys, names: names, ascending: true), ["a1", "marker", "a2", "s", "w", "clock"])
+        XCTAssertEqual(DraftSorter.sorted(keys, names: names, ascending: false), ["w", "marker", "s", "a2", "a1", "clock"])
+        XCTAssertEqual(DraftSorter.sorted(["q1", "q2"], names: ["q1": "QQ", "q2": "QQ"], ascending: false), ["q1", "q2"])
+    }
+
+    func testShownZoneRoomFollowsTheDraft() {
+        let shown = [layoutItem("a", x: 1200, section: .shown), layoutItem("b", x: 1224, section: .shown), layoutItem("w", x: 1248, width: 72, section: .shown)]
+        let hidden = layoutItem("h", x: 1100, width: 48, section: .hidden)
+        let folded = layoutItem("f", x: 1240, section: .shown, isOffscreen: true)
+        func room(_ items: [MenuBarItemSnapshot], _ draft: [String], edge: CGFloat = 1000) -> Int? {
+            ShownZoneRoom.remainingIcons(items: items, draftShown: draft, toggleFrame: CGRect(x: 1320, y: 0, width: 24, height: 24), leadingEdge: edge)
+        }
+        let live = shown.map(\.id)
+        XCTAssertEqual(room(shown + [hidden], live), 8)
+        XCTAssertEqual(room(shown + [hidden], live + [hidden.id]), 6)
+        XCTAssertEqual(room(shown + [hidden], [shown[0].id, shown[1].id]), 11)
+        XCTAssertEqual(room(shown + [folded], live + [folded.id], edge: 1190), 0)
+        XCTAssertNil(room([hidden], []))
+    }
+
+    func testExpandsWhileDraggingDefaultsToOn() throws {
+        XCTAssertTrue(try JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)).expandsWhileDragging)
+    }
 }

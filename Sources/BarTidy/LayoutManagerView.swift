@@ -57,6 +57,8 @@ public struct LayoutManagerView: View {
                             draggingItemKey: $draggingItemKey
                         )
                     }
+
+                    optionsSection
                 }
                 .padding(.bottom, 8)
             }
@@ -207,6 +209,20 @@ public struct LayoutManagerView: View {
         )
     }
 
+    private var optionsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(appState.t(.layoutOptionsTitle))
+                .font(.system(size: 14, weight: .semibold))
+            Toggle(appState.t(.toggleAlwaysHidden), isOn: $appState.preferences.alwaysHiddenEnabled)
+            Toggle(isOn: $appState.preferences.expandsWhileDragging) {
+                Text(appState.t(.toggleExpandWhileDragging))
+                Text(appState.t(.toggleExpandWhileDraggingHint))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var footerInspectorBar: some View {
         HStack(spacing: 10) {
             if let progress = appState.applyProgressText {
@@ -301,11 +317,18 @@ private struct MenuBarStripZone: View {
                 Text("(\(itemCount))")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                if section == .shown, let room = appState.remainingShownIcons() {
+                    Text("· " + (room > 0 ? appState.tf(.shownRoomFormat, room) : appState.t(.shownRoomFull)))
+                        .font(.caption)
+                        .foregroundStyle(room > 0 ? AnyShapeStyle(.secondary) : AnyShapeStyle(.orange))
+                        .help(appState.t(.shownRoomHint))
+                }
                 Spacer()
                 Text(section.localizedSubtitle(lang: appState.preferences.language))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
+                sortMenu
             }
 
             ScrollView(.horizontal, showsIndicators: false) {
@@ -358,6 +381,26 @@ private struct MenuBarStripZone: View {
                     isHovering: $isStripHoveringDrop
                 )
             )
+        }
+    }
+
+    private var sortMenu: some View {
+        Menu {
+            Button(appState.t(.sortAscending)) { sort(ascending: true) }
+            Button(appState.t(.sortDescending)) { sort(ascending: false) }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .help(appState.t(.sortMenuHint))
+        .disabled(itemCount < 2 || appState.isReconciling)
+    }
+
+    private func sort(ascending: Bool) {
+        withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
+            appState.sortDraft(in: section, ascending: ascending)
         }
     }
 

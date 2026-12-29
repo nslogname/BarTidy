@@ -111,6 +111,15 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case protectionAccessAllow
     case dropHerePlaceholder
     case footerDefaultHint
+    case sortMenuHint
+    case sortAscending
+    case sortDescending
+    case shownRoomFormat
+    case shownRoomFull
+    case shownRoomHint
+    case layoutOptionsTitle
+    case toggleExpandWhileDragging
+    case toggleExpandWhileDraggingHint
     case footerDraftPending
     case footerSystemFixed
     case footerTotalCountFormat
@@ -501,6 +510,69 @@ public enum L10n {
             .en: "Drag icons here",
             .ja: "ここにアイコンをドラッグ",
             .ko: "여기로 아이콘을 드래그하세요"
+        ],
+        .sortMenuHint: [
+            .zhHans: "按名称排序此分区",
+            .zhHant: "按名稱排序此分區",
+            .en: "Sort this section by name",
+            .ja: "このゾーンを名前順に並べ替え",
+            .ko: "이 영역을 이름순으로 정렬"
+        ],
+        .sortAscending: [
+            .zhHans: "名称 A → Z",
+            .zhHant: "名稱 A → Z",
+            .en: "Name A → Z",
+            .ja: "名前 A → Z",
+            .ko: "이름 A → Z"
+        ],
+        .sortDescending: [
+            .zhHans: "名称 Z → A",
+            .zhHant: "名稱 Z → A",
+            .en: "Name Z → A",
+            .ja: "名前 Z → A",
+            .ko: "이름 Z → A"
+        ],
+        .shownRoomFormat: [
+            .zhHans: "还能放约 %d 个",
+            .zhHant: "還能放約 %d 個",
+            .en: "Room for about %d more",
+            .ja: "あと約 %d 個",
+            .ko: "약 %d개 더 가능"
+        ],
+        .shownRoomFull: [
+            .zhHans: "已满",
+            .zhHant: "已滿",
+            .en: "Full",
+            .ja: "満杯",
+            .ko: "가득 참"
+        ],
+        .shownRoomHint: [
+            .zhHans: "按现有图标的宽度估算；放不下的图标会被系统收起。",
+            .zhHant: "依現有圖示的寬度估算；放不下的圖示會被系統收起。",
+            .en: "Estimated from the width of your icons. macOS hides icons that do not fit.",
+            .ja: "現在のアイコン幅からの目安です。入りきらないアイコンは macOS が隠します。",
+            .ko: "현재 아이콘 너비로 추정한 값입니다. 들어가지 않는 아이콘은 macOS가 숨깁니다."
+        ],
+        .layoutOptionsTitle: [
+            .zhHans: "选项",
+            .zhHant: "選項",
+            .en: "Options",
+            .ja: "オプション",
+            .ko: "옵션"
+        ],
+        .toggleExpandWhileDragging: [
+            .zhHans: "按住 ⌘ 拖动菜单栏图标时展开所有分区",
+            .zhHant: "按住 ⌘ 拖曳選單列圖示時展開所有分區",
+            .en: "Show every section while ⌘-dragging a menu bar icon",
+            .ja: "⌘ ドラッグ中はすべてのゾーンを表示",
+            .ko: "⌘ 드래그 중 모든 영역 표시"
+        ],
+        .toggleExpandWhileDraggingHint: [
+            .zhHans: "可以直接在菜单栏里把图标拖进任意分区，BarTidy 会记住。",
+            .zhHant: "可以直接在選單列裡把圖示拖進任意分區，BarTidy 會記住。",
+            .en: "Drop icons into any section right in the menu bar; BarTidy remembers where.",
+            .ja: "メニューバー上で直接どのゾーンにも移動でき、BarTidy がその位置を記憶します。",
+            .ko: "메뉴 막대에서 바로 원하는 영역으로 옮기면 BarTidy가 기억합니다."
         ],
         .footerDefaultHint: [
             .zhHans: "拖动图标经过其他图标即可实时让位排序，排完点击右下角「确定应用」。",

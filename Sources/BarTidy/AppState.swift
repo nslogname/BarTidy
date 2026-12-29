@@ -136,6 +136,23 @@ public final class AppState: ObservableObject {
 
     private var autoCollapseTask: Task<Void, Never>?
 
+    private let dragMonitor = MenuBarDragMonitor()
+
+    private var isMenuBarDragActive = false
+
+    /// Zones open before a ⌘-drag revealed them all; nil once the user or auto-collapse changed them again.
+    private var expansionBeforeDrag: (hidden: Bool, alwaysHidden: Bool)?
+
+    /// MenuBarAgent's saved positions before the drag; see `ManualMoves.drifted`.
+    private var positionsBeforeDrag: [String: Int]?
+
+    private var dragSettleTask: Task<Void, Never>?
+
+    /// Time the bar needs to lay out a dropped icon.
+    private static let dragSettleDelay: UInt64 = 400_000_000
+
+    private static let collapseDelayAfterDrag: Double = 1.5
+
     /// Windows on screen when the zones last expanded; only popups opened since then hold back auto-collapse.
     private var windowsBeforeExpansion: Set<CGWindowID> = []
 
@@ -238,6 +255,9 @@ public final class AppState: ObservableObject {
         startStrayTooltipSweep()
         startProtectionIndicatorWatch()
         observeRunningApps()
+        dragMonitor.onBegan = { [weak self] in self?.menuBarDragBegan() }
+        dragMonitor.onEnded = { [weak self] in self?.menuBarDragEnded() }
+        dragMonitor.start()
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -254,6 +274,8 @@ public final class AppState: ObservableObject {
 
     public func shutdown() {
         autoCollapseTask?.cancel()
+        dragSettleTask?.cancel()
+        dragMonitor.stop()
         strayTooltipTask?.cancel()
         protectionIndicatorTask?.cancel()
         runningAppsObservation = nil
@@ -551,6 +573,25 @@ public final class AppState: ObservableObject {
         list.insert(key, at: targetIdx)
         draftOrder[section] = list
         recomputeDraftDirtyFlag()
+    }
+
+    /// Sorts a strip by name. Fixed icons and the new-apps marker keep their slots.
+    public func sortDraft(in section: MenuBarSection, ascending: Bool) {
+        let names = Dictionary(
+            items.filter { !$0.isSystemImmovable }.map { ($0.identity.persistenceKey, $0.displayName) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        draftOrder[section] = DraftSorter.sorted(draftOrder[section] ?? [], names: names, ascending: ascending)
+        recomputeDraftDirtyFlag()
+    }
+
+    /// How many more icons fit into the Shown zone with the current draft, or nil when unknown.
+    public func remainingShownIcons() -> Int? {
+        statusBar.statusItemLeadingEdge().flatMap { edge in
+            ShownZoneRoom.remainingIcons(
+                items: items, draftShown: draftOrder[.shown] ?? [], toggleFrame: statusBar.toggleScreenFrameCG(), leadingEdge: edge
+            )
+        }
     }
 
     public func discardDraftChanges() {
@@ -1430,7 +1471,92 @@ public final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - ⌘-Dragging Icons in the Menu Bar
+
+    /// Reveals every zone so the icon can be dropped into any of them.
+    private func menuBarDragBegan() {
+        // Our own moves are ⌘-drags too.
+        guard !isReconciling else { return }
+        let hidden = isHiddenExpanded || preferences.expandsWhileDragging
+        let alwaysHidden = isAlwaysHiddenExpanded || (preferences.expandsWhileDragging && preferences.alwaysHiddenEnabled)
+        guard hidden || alwaysHidden else { return }
+        isMenuBarDragActive = true
+        dragSettleTask?.cancel()
+        autoCollapseTask?.cancel()
+        if isPopupBarVisible {
+            hidePopupBar()
+        }
+        rememberWindowsBeforeExpansion()
+        if expansionBeforeDrag == nil {
+            expansionBeforeDrag = (isHiddenExpanded, isAlwaysHiddenExpanded)
+        }
+        if positionsBeforeDrag == nil, statusBar.isHostedMenuBar() {
+            positionsBeforeDrag = MenuBarAgentLayout.readPositions()
+        }
+        // The spacers must be there, or the side an icon is dropped on means nothing.
+        statusBar.setExpanded(hidden: hidden, alwaysHidden: alwaysHidden, forMovingAnchor: true)
+        syncExpansionPublishedState()
+        startStrayTooltipSweep()
+    }
+
+    private func menuBarDragEnded() {
+        guard isMenuBarDragActive else { return }
+        isMenuBarDragActive = false
+        dragSettleTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: Self.dragSettleDelay)
+            guard let self, !Task.isCancelled else { return }
+            if !self.isReconciling {
+                self.saveManualMoves()
+            }
+            self.positionsBeforeDrag = nil
+            guard let before = self.expansionBeforeDrag else { return }
+            if before.hidden {
+                self.setExpansionState(hidden: true, alwaysHidden: before.alwaysHidden)
+                self.scheduleAutoCollapseIfNeeded()
+            } else {
+                // Stays open for another drag while the cursor is on the bar, even with auto-collapse off.
+                self.scheduleAutoCollapseIfNeeded(customDelay: Self.collapseDelayAfterDrag)
+            }
+        }
+    }
+
+    /// Makes the zone an icon was dropped in its rule.
+    private func saveManualMoves() {
+        let previous = Dictionary(items.map { ($0.identity.persistenceKey, $0.currentSection) }, uniquingKeysWith: { first, _ in first })
+        let scanned = scanCurrentItems()
+        // macOS 27 goes by the positions MenuBarAgent saves on every drop; a crowded bar folds the spacers themselves.
+        let isReliable = statusBar.isHostedMenuBar() || SectionClassifier.isGeometryConsistent(statusBar.currentGeometry())
+        let rules = isReliable ? ManualMoves.rules(items: scanned, previous: previous, preferences: preferences) : [:]
+        if !rules.isEmpty {
+            preferences.itemRules.merge(rules) { _, new in new }
+            for item in scanned {
+                if let section = rules[item.identity.persistenceKey] {
+                    log(.info, "已记住手动移动：\(item.displayName) → \(section.displayTitle)")
+                }
+            }
+        }
+        restoreDriftedPositions(present: scanned)
+        items = scanned
+        syncDraftFromLive(force: false)
+    }
+
+    /// Keeps the icons of apps that are not running in their zones after a drop.
+    private func restoreDriftedPositions(present: [MenuBarItemSnapshot]) {
+        guard let previous = positionsBeforeDrag, let anchors = statusBar.menuBarAgentAnchors() else { return }
+        let positions = MenuBarAgentLayout.readPositions()
+        let presentKeys = Set(present.compactMap(\.menuBarAgentKey) + [statusBar.menuBarAgentToggleKey()].compactMap { $0 })
+        let moves = ManualMoves.drifted(previous: previous, current: positions, present: presentKeys, anchors: anchors)
+        guard !moves.isEmpty else { return }
+        let order = MenuBarAgentLayout.order(
+            moving: moves, in: MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions), anchors: anchors
+        )
+        if order.flatMap({ writeMenuBarAgentOrder($0, positions: positions) }) == nil {
+            log(.warning, "写入系统菜单栏位置失败，\(moves.count) 个未运行应用的图标可能换了分区")
+        }
+    }
+
     private func setExpansionState(hidden: Bool, alwaysHidden: Bool) {
+        expansionBeforeDrag = nil
         if hidden || alwaysHidden {
             rememberWindowsBeforeExpansion()
         }
