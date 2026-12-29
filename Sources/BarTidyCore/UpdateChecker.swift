@@ -136,7 +136,7 @@ public struct UpdateChecker: Sendable {
     }
 
     public var releasesPageURL: URL {
-        URL(string: "https://github.com/\(owner)/\(repo)/releases")!
+        URL(string: "https://github.com/\(owner)/\(repo)/releases/latest")!
     }
 
     public static var currentAppVersion: String {
