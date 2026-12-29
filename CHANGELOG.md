@@ -2,6 +2,21 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [1.0.2] - 2026-12-30
+
+### Added
+- **Menu bar layout access (macOS 27)**: macOS 27 keeps the icon order in a protected folder. The permission guide, the Permissions tab and the Layout Manager now ask for access to it, which takes one click on Allow. Full Disk Access is not needed.
+- **Installer window**: the DMG now opens with a background, an arrow to the Applications folder and BarTidy's own disk icon.
+- **Release notes in Chinese and English**: the update window shows the Chinese text first and the English text below it.
+
+### Fixed
+- **Apply did nothing on macOS 27 (#2)**: without access to that folder, BarTidy could not move or hide any icon and did not say so. Apply now asks for the access.
+- **Apps outside the Applications folder (macOS 27)**: macOS saves their icons under another name, so BarTidy could not move them. BarTidy itself could not arrange anything when it was installed in `~/Applications`.
+- **Hidden icons still showing (macOS 27)**: on a display without a notch and with few icons, hidden icons appeared next to the app menus. The same happened to Always Hidden icons while the Hidden zone was open.
+- **macOS 14-26: Shown icons that hide by themselves** — An icon from the Shown zone that slips into a hidden zone is now put back within seconds, even when its app did not relaunch. Before, it stayed hidden until you clicked Self-Heal or switched Spaces.
+- **••• moving past other icons (macOS 27)**: moving an icon to Shown and back in the Layout Manager could leave the ••• icon one place further to the right.
+- **Right-click menu of the ••• icon**: Self-Heal, its first item, could be folded away behind a small arrow.
+
 ## [1.0.1] - 2026-12-29
 
 ### Fixed
