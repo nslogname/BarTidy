@@ -158,6 +158,8 @@ brew uninstall --cask bartidy
 3. Launch **BarTidy**.
    - The release DMG is signed with a Developer ID certificate and notarized by Apple, so it opens without extra steps.
 
+Later versions install from within BarTidy: right-click `•••` → **Check for Updates** → **Update & Relaunch**. Version 0.2.6 and earlier need one manual install first.
+
 ### Option 3: Build from Source
 
 Requires **macOS 14.0+** and **Apple Command Line Tools**. Full Xcode is needed only for XCTest.
@@ -260,6 +262,8 @@ BarTidy
 │   ├── PopupBarPanel.swift              # Popup Bar panel
 │   ├── SettingsView.swift               # Settings window
 │   ├── MenuBarAppRelauncher.swift       # Relaunches menu bar apps after a spacing change
+│   ├── UpdateInstaller.swift            # Installs updates in place through Sparkle
+│   ├── UpdateInstallViews.swift         # Update progress and buttons
 │   └── UpdateWindow.swift               # Update window
 ├── Sources/BarTidySelfTest/main.swift   # Self-test runner (Command Line Tools only)
 └── Tests/BarTidyCoreTests/              # XCTest suite
@@ -271,7 +275,7 @@ Bug fixes in classification, reconciliation or move planning add a regression ch
 
 ## Permissions & Privacy
 
-BarTidy has **no telemetry**. The only network request it makes is an update check against GitHub Releases on launch, which can be turned off under **Settings → General → Software Updates**.
+BarTidy has **no telemetry**. It only connects to GitHub: to check for updates on launch, which can be turned off under **Settings → General → Software Updates**, and to download an update when you choose to install it.
 
 While a permission is missing, BarTidy opens a guide on launch that shows how to grant it.
 
@@ -333,6 +337,8 @@ Thanks to the Bartender creators for pioneering this style of menu bar experienc
 - For a full-featured commercial suite with triggers, styling, widgets and presets, please support the original **Bartender**.
 
 The way BarTidy hides the “System & App Protection Override” icon comes from [**Disbar**](https://github.com/stuible/disbar) by Josh Stuible (MIT License).
+
+Updates are installed by [**Sparkle**](https://sparkle-project.org) (MIT License).
 
 Thanks to the [**LINUX DO**](https://linux.do) community for feedback and support.
 

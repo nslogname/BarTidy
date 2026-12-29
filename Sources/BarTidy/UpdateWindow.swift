@@ -83,6 +83,7 @@ public struct UpdateWindowView: View {
                 current: current,
                 release: release,
                 appState: appState,
+                installer: appState.updateInstaller,
                 onDismiss: onDismiss
             )
             .frame(width: 476)
@@ -129,6 +130,7 @@ private struct UpdateAvailableContentView: View {
     let current: SemVer
     let release: ReleaseInfo
     @ObservedObject var appState: AppState
+    @ObservedObject var installer: UpdateInstaller
     let onDismiss: () -> Void
 
     @State private var isHoveringReleaseLink = false
@@ -281,6 +283,12 @@ private struct UpdateAvailableContentView: View {
 
             Divider()
 
+            if installer.phase != .idle {
+                UpdateProgressRow(appState: appState, installer: installer)
+                    .padding(.horizontal, 22)
+                    .padding(.vertical, 12)
+            }
+
             // Footer Action Bar
             HStack(spacing: 10) {
                 if release.dmgDownloadURL != nil {
@@ -309,13 +317,16 @@ private struct UpdateAvailableContentView: View {
                 .keyboardShortcut(.cancelAction)
                 .controlSize(.regular)
 
-                Button(release.dmgDownloadURL != nil ? appState.t(.btnDownloadDMG) : appState.t(.btnViewReleaseNotes)) {
-                    appState.openURL(release.dmgDownloadURL ?? release.releaseURL)
-                    onDismiss()
+                if release.dmgDownloadURL != nil {
+                    UpdateButtons(release: release, appState: appState, installer: installer, onDownload: onDismiss)
+                } else {
+                    Button(appState.t(.btnViewReleaseNotes)) {
+                        appState.openURL(release.releaseURL)
+                        onDismiss()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut(.defaultAction)
-                .controlSize(.regular)
             }
             .padding(.horizontal, 22)
             .padding(.vertical, 13)

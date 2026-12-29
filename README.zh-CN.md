@@ -158,6 +158,8 @@ brew uninstall --cask bartidy
 3. 启动 **BarTidy**。
    - 发布的 DMG 使用 Developer ID 证书签名，并经过 Apple 公证，无需额外操作即可打开。
 
+之后的新版本可以在 BarTidy 里直接安装：右键点击 `•••` → **检查更新** → **更新并重启**。0.2.6 及更早的版本需要先手动安装一次。
+
 ### 方式三：从源码编译
 
 需要 **macOS 14.0+** 和 **Apple Command Line Tools**。只有 XCTest 需要完整的 Xcode。
@@ -260,6 +262,8 @@ BarTidy
 │   ├── PopupBarPanel.swift              # Popup Bar 面板
 │   ├── SettingsView.swift               # 设置窗口
 │   ├── MenuBarAppRelauncher.swift       # 间距改动后重新启动菜单栏应用
+│   ├── UpdateInstaller.swift            # 通过 Sparkle 直接安装更新
+│   ├── UpdateInstallViews.swift         # 更新进度和按钮
 │   └── UpdateWindow.swift               # 更新窗口
 ├── Sources/BarTidySelfTest/main.swift   # 自测程序（仅需 Command Line Tools）
 └── Tests/BarTidyCoreTests/              # XCTest 测试套件
@@ -271,7 +275,7 @@ BarTidy
 
 ## 权限与隐私
 
-BarTidy **不收集任何遥测数据**。它唯一的网络请求是启动时对 GitHub Releases 的更新检查，可以在 **设置 → 通用设置 → 软件更新** 中关闭。
+BarTidy **不收集任何遥测数据**。它只连接 GitHub：启动时检查更新（可以在 **设置 → 通用设置 → 软件更新** 中关闭），以及在你选择安装时下载更新。
 
 缺少权限时，BarTidy 启动后会直接打开授权引导页。
 
@@ -333,6 +337,8 @@ BarTidy 的交互设计和核心思路（三区布局 **常显 / 隐藏 / 始终
 - 如果你需要功能完整的商业套件（触发器、样式定制、小组件、预设等），请支持原版 **Bartender**。
 
 隐藏「系统与App保护覆盖」图标的方法来自 Josh Stuible 的 [**Disbar**](https://github.com/stuible/disbar)（MIT 许可证）。
+
+更新安装由 [**Sparkle**](https://sparkle-project.org)（MIT 许可证）完成。
 
 感谢 [**LINUX DO**](https://linux.do) 社区提供的反馈与支持。
 

@@ -113,7 +113,21 @@ private struct GeneralPreferencesView: View {
 
     @State private var relaunchCandidates: [String] = []
 
+    private static let updateRowID = "updateRow"
+
     var body: some View {
+        ScrollViewReader { proxy in
+            form
+                .onReceive(appState.updateInstaller.$phase.map(\.isActive).removeDuplicates()) { isUpdating in
+                    guard isUpdating else { return }
+                    // The progress row appears below the visible part; wait until it is laid out.
+                    DispatchQueue.main.async { withAnimation { proxy.scrollTo(Self.updateRowID, anchor: .bottom) } }
+                }
+        }
+    }
+
+    @ViewBuilder
+    private var form: some View {
         let lang = appState.preferences.language
         Form {
             Section(appState.t(.sectionDisplayHeading)) {
@@ -341,13 +355,8 @@ private struct GeneralPreferencesView: View {
                         .font(.subheadline.weight(.semibold))
                 }
                 HStack(spacing: 8) {
-                    if let dmgURL = release.dmgDownloadURL {
-                        Button(appState.t(.btnDownloadDMG)) {
-                            appState.openURL(dmgURL)
-                        }
-                        .buttonStyle(.borderedProminent)
+                    UpdateButtons(release: release, appState: appState, installer: appState.updateInstaller, onDownload: {})
                         .controlSize(.small)
-                    }
                     Button(appState.t(.btnViewReleaseNotes)) {
                         appState.openURL(release.releaseURL)
                     }
@@ -357,8 +366,10 @@ private struct GeneralPreferencesView: View {
                     }
                     .controlSize(.small)
                 }
+                UpdateProgressRow(appState: appState, installer: appState.updateInstaller)
             }
             .padding(.vertical, 4)
+            .id(Self.updateRowID)
 
         case .error(let message):
             HStack(spacing: 8) {

@@ -10,6 +10,9 @@ let package = Package(
         .library(name: "BarTidyCore", targets: ["BarTidyCore"]),
         .executable(name: "BarTidy", targets: ["BarTidy"])
     ],
+    dependencies: [
+        .package(url: "https://github.com/sparkle-project/Sparkle", exact: "2.11.1")
+    ],
     targets: [
         .target(
             name: "BarTidyCore",
@@ -24,8 +27,10 @@ let package = Package(
         ),
         .executableTarget(
             name: "BarTidy",
-            dependencies: ["BarTidyCore"],
+            dependencies: ["BarTidyCore", .product(name: "Sparkle", package: "Sparkle")],
             linkerSettings: [
+                // build-app.sh puts Sparkle.framework there.
+                .unsafeFlags(["-Xlinker", "-rpath", "-Xlinker", "@executable_path/../Frameworks"]),
                 .linkedFramework("AppKit"),
                 .linkedFramework("SwiftUI"),
                 .linkedFramework("ScreenCaptureKit"),

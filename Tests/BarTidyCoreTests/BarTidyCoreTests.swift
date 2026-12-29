@@ -509,7 +509,8 @@ final class BarTidyCoreTests: XCTestCase {
           "html_url": "https://github.com/nslogname/BarTidy/releases/tag/v0.2.0",
           "body": "Built-in update checker.",
           "assets": [
-            {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"}
+            {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"},
+            {"name": "appcast.xml", "browser_download_url": "https://example.com/v0.2.0/appcast.xml"}
           ]
         }]
         """.data(using: .utf8)!
@@ -517,6 +518,7 @@ final class BarTidyCoreTests: XCTestCase {
         let release = try XCTUnwrap(UpdateChecker.parseReleases(data: payload).first)
         XCTAssertEqual(release.version, SemVer("0.2.0"))
         XCTAssertEqual(release.dmgDownloadURL?.lastPathComponent, "BarTidy-0.2.0-macos-universal.dmg")
+        XCTAssertEqual(release.appcastURL?.absoluteString, "https://example.com/v0.2.0/appcast.xml")
         XCTAssertEqual(
             UpdateChecker.evaluate(currentVersion: "0.1.0", release: release),
             .updateAvailable(current: SemVer("0.1.0")!, release: release)
@@ -543,6 +545,7 @@ final class BarTidyCoreTests: XCTestCase {
         let releases = try UpdateChecker.parseReleases(data: payload)
 
         XCTAssertEqual(releases.map(\.tagName), ["v1.0.3", "v2.1.0", "v3.0.0", "v1.0.10"])
+        XCTAssertTrue(releases.allSatisfy { $0.appcastURL == nil })
         for osMajor in [14, 15, 26] {
             XCTAssertEqual(UpdateChecker.latestCompatible(in: releases, osMajor: osMajor)?.tagName, "v1.0.10")
         }

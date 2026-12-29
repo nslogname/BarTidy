@@ -85,6 +85,8 @@ public struct ReleaseInfo: Equatable, Sendable {
     public let version: SemVer
     public let releaseURL: URL
     public let dmgDownloadURL: URL?
+    /// Signed description of the DMG that Sparkle installs from; releases before 1.0.0 have none.
+    public let appcastURL: URL?
     public let releaseNotes: String
     public let publishedAt: String?
 
@@ -93,6 +95,7 @@ public struct ReleaseInfo: Equatable, Sendable {
         version: SemVer,
         releaseURL: URL,
         dmgDownloadURL: URL?,
+        appcastURL: URL? = nil,
         releaseNotes: String,
         publishedAt: String?
     ) {
@@ -100,6 +103,7 @@ public struct ReleaseInfo: Equatable, Sendable {
         self.version = version
         self.releaseURL = releaseURL
         self.dmgDownloadURL = dmgDownloadURL
+        self.appcastURL = appcastURL
         self.releaseNotes = releaseNotes
         self.publishedAt = publishedAt
     }
@@ -111,10 +115,11 @@ public enum UpdateCheckResult: Equatable, Sendable {
     case failed(String)
 }
 
-/// Pure-Swift, zero-dependency update checker backed by the GitHub Releases API.
+/// Update checker backed by the GitHub Releases API. It picks the release; `UpdateInstaller` installs it.
 public struct UpdateChecker: Sendable {
     public static let defaultRepoOwner = "nslogname"
     public static let defaultRepoName = "BarTidy"
+    private static let appcastAssetName = "appcast.xml"
     public static let homebrewUpgradeCommand = "brew upgrade --cask bartidy"
 
     public let owner: String
@@ -178,12 +183,16 @@ public struct UpdateChecker: Sendable {
             let dmgURL: URL? = payload.assets?
                 .first(where: { $0.name.lowercased().hasSuffix(".dmg") })
                 .flatMap { URL(string: $0.browser_download_url) }
+            let appcastURL: URL? = payload.assets?
+                .first(where: { $0.name == appcastAssetName })
+                .flatMap { URL(string: $0.browser_download_url) }
 
             return ReleaseInfo(
                 tagName: payload.tag_name,
                 version: version,
                 releaseURL: releaseURL,
                 dmgDownloadURL: dmgURL,
+                appcastURL: appcastURL,
                 releaseNotes: (payload.body ?? "").trimmingCharacters(in: .whitespacesAndNewlines),
                 publishedAt: payload.published_at
             )

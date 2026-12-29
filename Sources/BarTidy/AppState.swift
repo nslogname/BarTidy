@@ -132,6 +132,7 @@ public final class AppState: ObservableObject {
     private let clickForwarder = ClickForwarder()
     private let captureEngine = IconCaptureEngine()
     private let updateChecker = UpdateChecker()
+    public let updateInstaller = UpdateInstaller()
     private let updateWindowController = UpdateWindowController()
 
     private var isLoadingPreferences = false

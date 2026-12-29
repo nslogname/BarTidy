@@ -56,12 +56,20 @@ fi
 
 echo "==> Assembling $APP_BUNDLE..."
 rm -rf "$APP_BUNDLE"
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Frameworks"
 if [[ "$UNIVERSAL" == true ]]; then
     lipo -create "$ARM64_BIN" "$X64_BIN" -output "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+    BIN_DIR="$(dirname "$ARM64_BIN")"
+    ARTIFACTS_DIR="$ARM64_SCRATCH/artifacts"
 else
     cp "$BIN_PATH" "$APP_BUNDLE/Contents/MacOS/$APP_NAME"
+    ARTIFACTS_DIR="$ROOT_DIR/.build/artifacts"
 fi
+# Sparkle ships as a Universal framework. Its XPC services only serve sandboxed apps, so they are left out.
+SPARKLE_FRAMEWORK="$APP_BUNDLE/Contents/Frameworks/Sparkle.framework"
+ditto "$BIN_DIR/Sparkle.framework" "$SPARKLE_FRAMEWORK"
+rm -rf "$SPARKLE_FRAMEWORK/XPCServices" "$SPARKLE_FRAMEWORK/Versions/B/XPCServices"
+cp "$ARTIFACTS_DIR/sparkle/Sparkle/LICENSE" "$APP_BUNDLE/Contents/Resources/Sparkle-LICENSE.txt"
 cp "$ROOT_DIR/Resources/Info.plist" "$APP_BUNDLE/Contents/Info.plist"
 if [[ -f "$ROOT_DIR/Resources/AppIcon.icns" ]]; then
     cp "$ROOT_DIR/Resources/AppIcon.icns" "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
@@ -91,15 +99,16 @@ if [[ -z "${SIGN_IDENTITY:-}" ]]; then
 fi
 
 echo "==> Signing with identity: $SIGN_IDENTITY..."
-if [[ "$SIGN_IDENTITY" == "-" ]]; then
-    codesign --force --deep --sign - "$APP_BUNDLE"
-elif [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
-    # Notarization requires the hardened runtime and a secure timestamp.
-    codesign --force --deep --options runtime --timestamp --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
-else
-    codesign --force --deep --options runtime --sign "$SIGN_IDENTITY" "$APP_BUNDLE" 2>/dev/null || \
-    codesign --force --deep --sign "$SIGN_IDENTITY" "$APP_BUNDLE"
+SIGN_FLAGS=(--force)
+if [[ "$SIGN_IDENTITY" == "Developer ID Application:"* ]]; then
+    # Notarization requires the hardened runtime and a secure timestamp. Other identities have no team ID,
+    # so the hardened runtime would refuse to load Sparkle.framework.
+    SIGN_FLAGS+=(--options runtime --timestamp)
 fi
+# Inside out: a bundle's signature covers the signatures of the code nested in it.
+for code in "$SPARKLE_FRAMEWORK/Versions/B/Autoupdate" "$SPARKLE_FRAMEWORK/Versions/B/Updater.app" "$SPARKLE_FRAMEWORK" "$APP_BUNDLE"; do
+    codesign "${SIGN_FLAGS[@]}" --sign "$SIGN_IDENTITY" "$code"
+done
 
 codesign --verify --deep --strict "$APP_BUNDLE"
 

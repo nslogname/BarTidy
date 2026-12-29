@@ -208,6 +208,12 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case updateAvailableFormat
     case updateFailedFormat
     case btnDownloadDMG
+    case btnUpdateNow
+    case updatePhasePreparing
+    case updatePhaseDownloading
+    case updatePhaseExtracting
+    case updatePhaseInstalling
+    case updateInstallFailed
     case btnViewReleaseNotes
     case btnCopyBrewUpgrade
     case btnCopy
@@ -1471,6 +1477,48 @@ public enum L10n {
             .en: "Update check failed: %@",
             .ja: "アップデートの確認に失敗しました：%@",
             .ko: "업데이트 확인 실패: %@"
+        ],
+        .btnUpdateNow: [
+            .zhHans: "更新并重启",
+            .zhHant: "更新並重新啟動",
+            .en: "Update & Relaunch",
+            .ja: "アップデートして再起動",
+            .ko: "업데이트 후 재실행"
+        ],
+        .updatePhasePreparing: [
+            .zhHans: "正在准备更新…",
+            .zhHant: "正在準備更新…",
+            .en: "Preparing the update…",
+            .ja: "アップデートを準備中…",
+            .ko: "업데이트 준비 중…"
+        ],
+        .updatePhaseDownloading: [
+            .zhHans: "正在下载…",
+            .zhHant: "正在下載…",
+            .en: "Downloading…",
+            .ja: "ダウンロード中…",
+            .ko: "다운로드 중…"
+        ],
+        .updatePhaseExtracting: [
+            .zhHans: "正在校验并解压…",
+            .zhHant: "正在驗證並解壓縮…",
+            .en: "Verifying and extracting…",
+            .ja: "検証して展開中…",
+            .ko: "확인 및 압축 해제 중…"
+        ],
+        .updatePhaseInstalling: [
+            .zhHans: "正在安装，BarTidy 即将重启…",
+            .zhHant: "正在安裝，BarTidy 即將重新啟動…",
+            .en: "Installing. BarTidy will relaunch shortly…",
+            .ja: "インストール中。まもなく BarTidy が再起動します…",
+            .ko: "설치 중입니다. 곧 BarTidy가 다시 실행됩니다…"
+        ],
+        .updateInstallFailed: [
+            .zhHans: "自动更新失败，可以重试，或手动下载安装。",
+            .zhHant: "自動更新失敗，可以重試，或手動下載安裝。",
+            .en: "The update could not be installed. Try again, or download and install it yourself.",
+            .ja: "アップデートをインストールできませんでした。もう一度試すか、手動でダウンロードしてインストールしてください。",
+            .ko: "업데이트를 설치하지 못했습니다. 다시 시도하거나 직접 다운로드하여 설치하세요."
         ],
         .btnDownloadDMG: [
             .zhHans: "下载 DMG",

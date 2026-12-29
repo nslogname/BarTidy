@@ -452,13 +452,15 @@ do {
       "published_at": "2026-12-04T02:00:00Z",
       "assets": [
         {"name": "SHA256SUMS.txt", "browser_download_url": "https://example.com/SHA256SUMS.txt"},
-        {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"}
+        {"name": "BarTidy-0.2.0-macos-universal.dmg", "browser_download_url": "https://example.com/BarTidy-0.2.0-macos-universal.dmg"},
+        {"name": "appcast.xml", "browser_download_url": "https://example.com/v0.2.0/appcast.xml"}
       ]
     }]
     """.data(using: .utf8)!
     if let release = try? UpdateChecker.parseReleases(data: sampleJSON).first {
         check(release.version == SemVer("0.2.0"), "UpdateChecker parses tag_name into SemVer")
         check(release.dmgDownloadURL?.lastPathComponent == "BarTidy-0.2.0-macos-universal.dmg", "UpdateChecker locates .dmg asset URL")
+        check(release.appcastURL?.absoluteString == "https://example.com/v0.2.0/appcast.xml", "UpdateChecker locates the appcast Sparkle installs from")
         if case .updateAvailable(_, let rel) = UpdateChecker.evaluate(currentVersion: "0.1.0", release: release) {
             check(rel.tagName == "v0.2.0", "UpdateChecker reports updateAvailable when remote > local")
         } else {
@@ -485,6 +487,7 @@ do {
     ]
     """.data(using: .utf8)!
     let versionLines = (try? UpdateChecker.parseReleases(data: versionLinesJSON)) ?? []
+    check(versionLines.allSatisfy { $0.appcastURL == nil }, "UpdateChecker: releases without an appcast have no appcast URL")
     check(versionLines.map(\.tagName) == ["v1.0.3", "v2.1.0", "v3.0.0", "v1.0.10"], "UpdateChecker skips drafts, prereleases and non-version tags")
     check([14, 15, 26].allSatisfy { UpdateChecker.latestCompatible(in: versionLines, osMajor: $0)?.tagName == "v1.0.10" }, "UpdateChecker keeps macOS 14-26 on the newest 1.x release")
     check([27, 28].allSatisfy { UpdateChecker.latestCompatible(in: versionLines, osMajor: $0)?.tagName == "v2.1.0" }, "UpdateChecker offers 2.x, and no unknown later line, on macOS 27+")
