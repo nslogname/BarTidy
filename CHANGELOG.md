@@ -2,7 +2,7 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
-## [Unreleased]
+## [1.0.1] - 2026-12-29
 
 ### Fixed
 - **Icons shown in the wrong place and not moved by Apply (macOS 27)**: macOS keeps the saved position of an icon that its app has since renamed, and BarTidy could take that old entry for the icon's own. The Layout Manager then showed the icon in the wrong place, and Apply moved the old entry instead of the icon. BarTidy now tells them apart by the neighboring icons, and after Apply it checks where the icon ended up and corrects the move if needed (the menu bar then restarts more than once).
