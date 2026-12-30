@@ -12,6 +12,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     public func applicationDidFinishLaunching(_ notification: Notification) {
         // Pure menu bar utility by default (no Dock icon unless settings window is open).
         NSApp.setActivationPolicy(.accessory)
+        installKeyboardShortcuts()
 
         appState.onLanguageChanged = { [weak self] lang in
             self?.settingsWindow?.title = L10n.text(.windowTitle, lang: lang)
@@ -60,6 +61,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// ⌘Q and ⌘W only work through a main menu, which macOS does not create or show for an accessory app.
+    private func installKeyboardShortcuts() {
+        let menu = NSMenu()
+        menu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        let appItem = NSMenuItem()
+        appItem.submenu = menu
+        let mainMenu = NSMenu()
+        mainMenu.addItem(appItem)
+        NSApp.mainMenu = mainMenu
     }
 
     /// Once the menu bar has settled after launch, falls back to the Settings window (with an explanation)

@@ -33,9 +33,15 @@ public final class IconCaptureEngine {
 
     private static let hostedBarMaxHeight: CGFloat = 64
 
+    /// The macOS capture service sometimes never answers. Callers block layout changes while they wait for icons.
+    private static let captureTimeout: TimeInterval = 3
+
     private static let logger = Logger(subsystem: "BarTidy", category: "IconCaptureEngine")
 
     private var cache: [String: CapturedMenuItemIcon] = [:]
+
+    /// Whether macOS did not answer in time during the latest `captureIcons`.
+    public private(set) var hasTimedOut = false
 
     /// Captures persisted per item identity (frames are not part of the key, so moves keep them). Items that
     /// stay concealed, e.g. in the macOS 27 « overflow where nothing can be captured, keep their real glyph
@@ -100,6 +106,7 @@ public final class IconCaptureEngine {
     /// Captures live transparent menu bar images for the provided items.
     public func captureIcons(for items: [MenuBarItemSnapshot]) async -> [String: CapturedMenuItemIcon] {
         var result: [String: CapturedMenuItemIcon] = [:]
+        hasTimedOut = false
         guard !items.isEmpty else { return result }
 
         guard PermissionManager.currentStatus().screenRecordingGranted else {
@@ -113,7 +120,10 @@ public final class IconCaptureEngine {
         var scWindowsByID: [CGWindowID: SCWindow] = [:]
         var hostedBar: (image: CGImage, frame: CGRect)?
 
-        if let shareable = try? await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false) {
+        do {
+            let shareable = try await Deadline.run(seconds: Self.captureTimeout) {
+                try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            }
             scWindowsByID = Dictionary(
                 shareable.windows.map { ($0.windowID, $0) },
                 uniquingKeysWith: { first, _ in first }
@@ -121,6 +131,9 @@ public final class IconCaptureEngine {
             if items.contains(where: { HostedMenuBarReader.isSynthetic($0.windowID) }) {
                 hostedBar = await captureHostedBar(from: shareable, scale: scale)
             }
+        } catch {
+            hasTimedOut = error is Deadline.Exceeded
+            Self.logger.error("Failed to list windows: \(error.localizedDescription, privacy: .public)")
         }
 
         let hostedLayout = hostedBar == nil ? nil : HostedMenuBarReader.readBarLayout()
@@ -141,10 +154,10 @@ public final class IconCaptureEngine {
                 config.ignoreShadowsSingleWindow = true
                 config.backgroundColor = .clear
 
-                if let cgImage = try? await SCScreenshotManager.captureImage(
-                    contentFilter: filter,
-                    configuration: config
-                ) {
+                do {
+                    let cgImage = try await Deadline.run(seconds: Self.captureTimeout) {
+                        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+                    }
                     let size = NSSize(width: scWindow.frame.width, height: scWindow.frame.height)
                     let nsImage = NSImage(cgImage: cgImage, size: size)
                     let captured = CapturedMenuItemIcon(
@@ -155,6 +168,13 @@ public final class IconCaptureEngine {
                     store(captured, for: key)
                     result[key] = captured
                     continue
+                } catch is Deadline.Exceeded {
+                    // The other windows would only time out one after another.
+                    hasTimedOut = true
+                    Self.logger.error("Capture of \(key, privacy: .public) timed out")
+                    scWindowsByID = [:]
+                } catch {
+                    Self.logger.error("Failed to capture \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
                 }
             }
 
@@ -249,13 +269,19 @@ public final class IconCaptureEngine {
         config.scalesToFit = false
         config.showsCursor = false
         config.backgroundColor = .clear
-        guard let image = try? await SCScreenshotManager.captureImage(
-            contentFilter: SCContentFilter(desktopIndependentWindow: bar),
-            configuration: config
-        ) else {
+        do {
+            let image = try await Deadline.run(seconds: Self.captureTimeout) {
+                try await SCScreenshotManager.captureImage(
+                    contentFilter: SCContentFilter(desktopIndependentWindow: bar),
+                    configuration: config
+                )
+            }
+            return (image, bar.frame)
+        } catch {
+            hasTimedOut = error is Deadline.Exceeded
+            Self.logger.error("Failed to capture the menu bar: \(error.localizedDescription, privacy: .public)")
             return nil
         }
-        return (image, bar.frame)
     }
 
     /// True when at least one pixel of `image` is noticeably opaque.

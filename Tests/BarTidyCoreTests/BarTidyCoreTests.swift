@@ -1014,4 +1014,20 @@ final class BarTidyCoreTests: XCTestCase {
     func testExpandsWhileDraggingDefaultsToOn() throws {
         XCTAssertTrue(try JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)).expandsWhileDragging)
     }
+
+    func testDeadlineReturnsTheResultOfWorkThatFinishesInTime() async throws {
+        let value = try await Deadline.run(seconds: 5) { 7 }
+        XCTAssertEqual(value, 7)
+    }
+
+    func testDeadlineGivesUpOnWorkThatNeverFinishes() async {
+        do {
+            _ = try await Deadline.run(seconds: 0.05) {
+                await withUnsafeContinuation { (_: UnsafeContinuation<Int, Never>) in }
+            }
+            XCTFail("Expected Deadline.Exceeded")
+        } catch {
+            XCTAssertTrue(error is Deadline.Exceeded)
+        }
+    }
 }

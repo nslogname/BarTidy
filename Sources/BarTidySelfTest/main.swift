@@ -1022,5 +1022,21 @@ do {
           "Drag: older preferences reveal the zones by default")
 }
 
+do {
+    var values: [Int?] = []
+    Task { @MainActor in
+        values.append(try? await Deadline.run(seconds: 5) { 7 })
+        values.append(try? await Deadline.run(seconds: 0.05) {
+            await withUnsafeContinuation { (_: UnsafeContinuation<Int, Never>) in }
+        })
+    }
+    let giveUp = Date().addingTimeInterval(3)
+    while values.count < 2, Date() < giveUp {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.01))
+    }
+    check(values.count == 2 && values[0] == 7, "Deadline: returns the result of work that finishes in time")
+    check(values.count == 2 && values[1] == nil, "Deadline: gives up on work that never finishes")
+}
+
 print("Summary: \(passed) passed, \(failed) failed.")
 exit(failed == 0 ? 0 : 1)

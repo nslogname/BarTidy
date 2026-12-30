@@ -859,9 +859,7 @@ public final class AppState: ObservableObject {
         }
 
         if permissions.screenRecordingGranted {
-            let expandedNow = scanCurrentItems()
-            let captured = await captureEngine.captureIcons(for: expandedNow)
-            for (k, v) in captured { itemIcons[k] = v }
+            await captureIcons(of: scanCurrentItems())
         }
 
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
@@ -964,9 +962,15 @@ public final class AppState: ObservableObject {
             guard !Task.isCancelled, isPopupBarVisible, !isHiddenExpanded, !isReconciling else { return }
             items = scanCurrentItems(hostedEntries: entries)
         }
-        let captured = await captureEngine.captureIcons(for: orderedItems(in: .hidden))
-        for (k, v) in captured {
-            itemIcons[k] = v
+        await captureIcons(of: orderedItems(in: .hidden))
+    }
+
+    private func captureIcons(of items: [MenuBarItemSnapshot]) async {
+        for (key, icon) in await captureEngine.captureIcons(for: items) {
+            itemIcons[key] = icon
+        }
+        if captureEngine.hasTimedOut {
+            log(.warning, "系统截图服务没有响应，图标预览改用已保存的图标或应用图标")
         }
     }
 
@@ -1086,10 +1090,7 @@ public final class AppState: ObservableObject {
 
         let scanned = scanCurrentItems()
         self.items = scanned
-        let captured = await captureEngine.captureIcons(for: scanned)
-        for (k, v) in captured {
-            itemIcons[k] = v
-        }
+        await captureIcons(of: scanned)
 
         if peekedOverflow {
             HostedMenuBarReader.setOverflowExpanded(false)
@@ -1243,8 +1244,7 @@ public final class AppState: ObservableObject {
         }
 
         if forceCapturePreviews && permissions.screenRecordingGranted {
-            let captured = await captureEngine.captureIcons(for: scanCurrentItems())
-            for (k, v) in captured { itemIcons[k] = v }
+            await captureIcons(of: scanCurrentItems())
         }
 
         if plan.needsTemporaryExpand {

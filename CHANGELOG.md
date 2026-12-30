@@ -2,6 +2,12 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **Apply and Revert staying greyed out**: when the macOS screen capture service did not answer, BarTidy waited for it forever, which blocked the Layout Manager and the ••• icon and could leave hidden icons on show. BarTidy now stops waiting after a few seconds and uses the saved icons or the app icons, and the Watchdog log says so.
+- **⌘Q and ⌘W in BarTidy's windows**: ⌘Q now quits BarTidy and ⌘W closes the window. Neither did anything before.
+
 ## [1.0.2] - 2026-12-30
 
 ### Added
