@@ -2,7 +2,7 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
-## [Unreleased]
+## [1.0.4] - 2026-12-30
 
 ### Fixed
 - **⌘R, ⌘U and ⌘, in BarTidy's windows**: they only worked while the right-click menu of ••• was open. ⌘R now runs Self-Heal, ⌘U checks for updates and ⌘, opens Settings.
