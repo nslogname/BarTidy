@@ -88,14 +88,14 @@ public struct UpdateWindowView: View {
             )
             .frame(width: 476)
 
-        case .upToDate(_, let latest):
+        case .upToDate(let current):
             CompactUpdateStatusView(
                 badgeSystemName: "checkmark.circle.fill",
                 badgeColor: .green,
                 title: appState.t(.updateUpToDateHeading),
                 subtitle: nil,
                 versionLabel: appState.t(.labelCurrentVersion),
-                versionBadge: "v\(latest.description)",
+                versionBadge: "v\(current.description)",
                 secondaryButtonTitle: nil,
                 primaryButtonTitle: appState.t(.btnOK),
                 onSecondary: nil,

@@ -99,7 +99,7 @@ flowchart LR
 |---|---|
 | **Left-click `•••`** | Show or hide the Hidden zone (in the menu bar, or in the Popup Bar when the icons do not fit; see Reveal Mode). The icon becomes `○○○` while it is open. |
 | **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. |
-| **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). |
+| **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). The shortcuts also work in BarTidy's windows. |
 | **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
 | **`⌘` + drag any icon** | Every zone opens while you drag, so you can drop the icon into any of them. BarTidy remembers the zone. |
 | **Drag in Layout Manager** | Reorder icons. Nothing changes in the menu bar until you click **Apply**. |

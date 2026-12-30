@@ -288,6 +288,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case sysUserSwitcher
     case sysAccessibilityShortcuts
     case sysHearing
+    case sysShortcuts
+    case sysTimeMachine
     case sysInputMethod
     case sysGenericControlItemFormat
 }
@@ -1469,6 +1471,12 @@ public enum L10n {
         ],
         .sysHearing: [
             .zhHans: "听觉", .zhHant: "聽覺", .en: "Hearing", .ja: "聴覚", .ko: "청각"
+        ],
+        .sysShortcuts: [
+            .zhHans: "快捷指令", .zhHant: "捷徑", .en: "Shortcuts", .ja: "ショートカット", .ko: "단축어"
+        ],
+        .sysTimeMachine: [
+            .zhHans: "时间机器", .zhHant: "時光機", .en: "Time Machine", .ja: "Time Machine", .ko: "Time Machine"
         ],
         .sysInputMethod: [
             .zhHans: "输入法", .zhHant: "輸入法", .en: "Input Sources", .ja: "入力ソース", .ko: "입력 소스"

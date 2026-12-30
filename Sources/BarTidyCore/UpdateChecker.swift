@@ -110,7 +110,7 @@ public struct ReleaseInfo: Equatable, Sendable {
 }
 
 public enum UpdateCheckResult: Equatable, Sendable {
-    case upToDate(current: SemVer, latest: SemVer)
+    case upToDate(current: SemVer)
     case updateAvailable(current: SemVer, release: ReleaseInfo)
     case failed(String)
 }
@@ -220,7 +220,7 @@ public struct UpdateChecker: Sendable {
         if release.version > current {
             return .updateAvailable(current: current, release: release)
         }
-        return .upToDate(current: current, latest: release.version)
+        return .upToDate(current: current)
     }
 
     /// Queries GitHub Releases API for the latest stable version that runs on this macOS.

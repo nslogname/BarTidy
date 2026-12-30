@@ -523,6 +523,67 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertTrue(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: 9)))
     }
 
+    func testSystemItemsHaveTheirOwnNameAndSymbol() throws {
+        let controlCenter = try XCTUnwrap(MenuBarScanner.systemItemMeta(
+            isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox"
+        ))
+        let shortcuts = try XCTUnwrap(MenuBarScanner.systemItemMeta(
+            isControlCenter: true, bundleID: "com.apple.controlcenter", title: "Shortcuts"
+        ))
+        XCTAssertEqual(shortcuts.key, .sysShortcuts)
+        XCTAssertNotEqual(shortcuts.symbol, controlCenter.symbol, "it must not look like a second Control Center")
+
+        let timeMachine = try XCTUnwrap(MenuBarScanner.systemItemMeta(
+            isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "TimeMachineMenuExtra.TMMenuExtraHost"
+        ))
+        XCTAssertEqual(timeMachine.key, .sysTimeMachine)
+
+        // macOS 26 uses other titles.
+        XCTAssertEqual(MenuBarScanner.systemItemMeta(
+            isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox-0"
+        )?.key, .sysControlCenter)
+        XCTAssertEqual(MenuBarScanner.systemItemMeta(
+            isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "com.apple.menuextra.TimeMachine"
+        )?.key, .sysTimeMachine)
+        XCTAssertTrue(["BentoBox", "BentoBox-0"].allSatisfy(MenuBarScanner.isImmovableControlCenterItem))
+        XCTAssertFalse(MenuBarScanner.isImmovableControlCenterItem(title: "Shortcuts"))
+
+        for symbol in [shortcuts.symbol, timeMachine.symbol] {
+            XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
+        }
+        XCTAssertNil(MenuBarScanner.systemItemMeta(isControlCenter: false, bundleID: "com.example.app", title: "Shortcuts"))
+    }
+
+    func testIconCopyDoesNotDependOnTheSourceBuffer() throws {
+        let side = 4
+        let byteCount = side * side * 4
+        let buffer = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 16)
+        defer { buffer.deallocate() }
+        func sharedImage(space: CGColorSpace, bitmapInfo: CGImageAlphaInfo) throws -> CGImage {
+            buffer.initializeMemory(as: UInt8.self, repeating: 255, count: byteCount)
+            let provider = try XCTUnwrap(
+                CGDataProvider(dataInfo: nil, data: buffer, size: byteCount, releaseData: { _, _, _ in })
+            )
+            return try XCTUnwrap(CGImage(
+                width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                bytesPerRow: side * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo.rawValue),
+                provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent
+            ))
+        }
+
+        let displayP3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
+        let shared = try sharedImage(space: displayP3, bitmapInfo: .premultipliedLast)
+        let owned = try XCTUnwrap(IconCaptureEngine.ownedCopy(of: shared))
+        buffer.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+        XCTAssertTrue(IconCaptureEngine.hasVisiblePixels(owned), "the copy keeps its pixels after the buffer is reused")
+        XCTAssertEqual(owned.width, side)
+        XCTAssertEqual(owned.height, side)
+        XCTAssertEqual(owned.colorSpace?.name, CGColorSpace.displayP3)
+
+        let cmyk = try sharedImage(space: CGColorSpaceCreateDeviceCMYK(), bitmapInfo: .none)
+        XCTAssertEqual(IconCaptureEngine.ownedCopy(of: cmyk)?.colorSpace?.name, CGColorSpace.sRGB)
+    }
+
     func testMenuBarSpacingPresetsApplyAndMatch() {
         let domain = "com.bartidy.xctest.spacingpreset" as CFString
         defer {
@@ -589,7 +650,12 @@ final class BarTidyCoreTests: XCTestCase {
         )
         XCTAssertEqual(
             UpdateChecker.evaluate(currentVersion: "0.2.0", release: release),
-            .upToDate(current: SemVer("0.2.0")!, latest: SemVer("0.2.0")!)
+            .upToDate(current: SemVer("0.2.0")!)
+        )
+        XCTAssertEqual(
+            UpdateChecker.evaluate(currentVersion: "0.3.0", release: release),
+            .upToDate(current: SemVer("0.3.0")!),
+            "an installed version newer than the latest release is the one to report"
         )
     }
 

@@ -38,6 +38,9 @@ public final class IconCaptureEngine {
 
     private static let logger = Logger(subsystem: "BarTidy", category: "IconCaptureEngine")
 
+    /// macOS returned an image that could not be copied.
+    private struct CopyFailed: Error {}
+
     private var cache: [String: CapturedMenuItemIcon] = [:]
 
     /// Whether macOS did not answer in time during the latest `captureIcons`.
@@ -155,9 +158,7 @@ public final class IconCaptureEngine {
                 config.backgroundColor = .clear
 
                 do {
-                    let cgImage = try await Deadline.run(seconds: Self.captureTimeout) {
-                        try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
-                    }
+                    let cgImage = try await Self.captureImage(filter: filter, configuration: config)
                     let size = NSSize(width: scWindow.frame.width, height: scWindow.frame.height)
                     let nsImage = NSImage(cgImage: cgImage, size: size)
                     let captured = CapturedMenuItemIcon(
@@ -270,18 +271,51 @@ public final class IconCaptureEngine {
         config.showsCursor = false
         config.backgroundColor = .clear
         do {
-            let image = try await Deadline.run(seconds: Self.captureTimeout) {
-                try await SCScreenshotManager.captureImage(
-                    contentFilter: SCContentFilter(desktopIndependentWindow: bar),
-                    configuration: config
-                )
-            }
+            let image = try await Self.captureImage(
+                filter: SCContentFilter(desktopIndependentWindow: bar), configuration: config
+            )
             return (image, bar.frame)
         } catch {
             hasTimedOut = error is Deadline.Exceeded
             Self.logger.error("Failed to capture the menu bar: \(error.localizedDescription, privacy: .public)")
             return nil
         }
+    }
+
+    /// Takes one screenshot and copies it right away, because icons stay cached long after the capture.
+    /// - Parameters:
+    ///   - filter: Window to capture.
+    ///   - configuration: Capture settings.
+    /// - Returns: An image that is safe to keep.
+    /// - Throws: `Deadline.Exceeded` when macOS does not answer in time, `CopyFailed`, or the capture error.
+    private static func captureImage(filter: SCContentFilter, configuration: SCStreamConfiguration) async throws -> CGImage {
+        try await Deadline.run(seconds: captureTimeout) {
+            let shared = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
+            guard let owned = ownedCopy(of: shared) else {
+                throw CopyFailed()
+            }
+            return owned
+        }
+    }
+
+    /// Redraws an image into memory BarTidy owns. ScreenCaptureKit may hand out a buffer that macOS reuses later;
+    /// drawing it after that can crash.
+    /// - Parameter image: Image to copy.
+    /// - Returns: The copy, or nil when the image cannot be drawn. Never use the original instead.
+    nonisolated public static func ownedCopy(of image: CGImage) -> CGImage? {
+        // Keeps the source colors; sRGB covers color spaces an 8-bit RGBA bitmap does not support.
+        let colorSpaces = [image.colorSpace, CGColorSpace(name: CGColorSpace.sRGB)].compactMap { $0 }
+        for colorSpace in colorSpaces {
+            guard let context = CGContext(
+                data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else {
+                continue
+            }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return context.makeImage()
+        }
+        return nil
     }
 
     /// True when at least one pixel of `image` is noticeably opaque.

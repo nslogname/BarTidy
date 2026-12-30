@@ -63,16 +63,34 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.makeKeyAndOrderFront(nil)
     }
 
-    /// ⌘Q and ⌘W only work through a main menu, which macOS does not create or show for an accessory app.
+    /// Shortcuts only work in BarTidy's windows through a main menu, which macOS does not create or show for an
+    /// accessory app. Besides ⌘W, they match the right-click menu of •••.
     private func installKeyboardShortcuts() {
         let menu = NSMenu()
         menu.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
         menu.addItem(withTitle: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: "Self-Heal", action: #selector(rescueNow), keyEquivalent: "r").target = self
+        menu.addItem(withTitle: "Check for Updates", action: #selector(checkForUpdates), keyEquivalent: "u").target = self
+        menu.addItem(withTitle: "Settings", action: #selector(showSettings), keyEquivalent: ",").target = self
         let appItem = NSMenuItem()
         appItem.submenu = menu
         let mainMenu = NSMenu()
         mainMenu.addItem(appItem)
         NSApp.mainMenu = mainMenu
+    }
+
+    @objc private func rescueNow() {
+        // The Self-Heal button is disabled during this time as well.
+        guard !appState.isReconciling else { return }
+        Task { await appState.rescueAllIconsNow() }
+    }
+
+    @objc private func checkForUpdates() {
+        Task { await appState.checkForUpdates(interactive: true) }
+    }
+
+    @objc private func showSettings() {
+        openSettingsWindow()
     }
 
     /// Once the menu bar has settled after launch, falls back to the Settings window (with an explanation)

@@ -64,7 +64,7 @@ public final class AppState: ObservableObject {
     public enum UpdateUIState: Equatable {
         case idle
         case checking
-        case upToDate(latest: String)
+        case upToDate(current: String)
         case available(ReleaseInfo)
         case error(String)
     }
@@ -461,9 +461,9 @@ public final class AppState: ObservableObject {
         let result = await checker.checkLatest(currentVersion: current)
 
         switch result {
-        case .upToDate(_, let latest):
-            updateState = .upToDate(latest: latest.description)
-            log(.info, "检查更新：已是最新版本 v\(latest.description)")
+        case .upToDate(let current):
+            updateState = .upToDate(current: current.description)
+            log(.info, "检查更新：已是最新版本 v\(current.description)")
             if interactive {
                 presentUpdateAlert(result: result)
             }

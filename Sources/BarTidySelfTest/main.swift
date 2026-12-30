@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import CoreGraphics
 import BarTidyCore
 
@@ -528,6 +529,8 @@ do {
         } else {
             check(false, "UpdateChecker reports upToDate when remote == local")
         }
+        check(UpdateChecker.evaluate(currentVersion: "0.3.0", release: release) == .upToDate(current: SemVer("0.3.0")!),
+              "UpdateChecker reports the installed version when it is newer than the latest release")
     } else {
         check(false, "UpdateChecker parsed valid GitHub release JSON")
     }
@@ -670,7 +673,30 @@ do {
           "Only spacing below 8 counts as cramped")
 }
 
-// 18c. Regression: an empty crop (folded or undrawn hosted item) must not count as a captured icon
+// 18c. Regression: system items must not pass for Control Center or for a nameless SystemUIServer icon
+do {
+    let controlCenter = MenuBarScanner.systemItemMeta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox")
+    let shortcuts = MenuBarScanner.systemItemMeta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "Shortcuts")
+    check(shortcuts?.key == .sysShortcuts && shortcuts?.symbol != controlCenter?.symbol,
+          "The Shortcuts item has its own name and symbol")
+    check(MenuBarScanner.systemItemMeta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox-0")?.key == .sysControlCenter,
+          "Control Center is recognized on macOS 26")
+    check(["BentoBox", "BentoBox-0"].allSatisfy(MenuBarScanner.isImmovableControlCenterItem) && !MenuBarScanner.isImmovableControlCenterItem(title: "Shortcuts"),
+          "Control Center is fixed in place, the Shortcuts item is not")
+    let timeMachine = MenuBarScanner.systemItemMeta(
+        isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "TimeMachineMenuExtra.TMMenuExtraHost"
+    )
+    check(timeMachine?.key == .sysTimeMachine, "The Time Machine item is recognized")
+    check(MenuBarScanner.systemItemMeta(isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "com.apple.menuextra.TimeMachine")?.key == .sysTimeMachine,
+          "The Time Machine item is recognized on macOS 26")
+    check(MenuBarScanner.systemItemMeta(isControlCenter: false, bundleID: "com.example.app", title: "Shortcuts") == nil,
+          "Another app's item with the same title is not a system item")
+    let symbols = [shortcuts?.symbol, timeMachine?.symbol].compactMap { $0 }
+    check(symbols.count == 2 && symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
+          "The symbols of the system items exist")
+}
+
+// 18d. Regression: an empty crop (folded or undrawn hosted item) must not count as a captured icon
 do {
     func rgbaImage(alphaAt index: Int?) -> CGImage {
         var pixels = [UInt8](repeating: 0, count: 4 * 4 * 4)
@@ -683,6 +709,30 @@ do {
     }
     check(!IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: nil)), "A fully transparent crop has no visible pixels")
     check(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: 9)), "A crop with one opaque pixel is visible")
+}
+
+// 18e. Regression: a kept capture must not depend on the buffer macOS handed out
+do {
+    let side = 4
+    let byteCount = side * side * 4
+    let buffer = UnsafeMutableRawPointer.allocate(byteCount: byteCount, alignment: 16)
+    defer { buffer.deallocate() }
+    func sharedImage(space: CGColorSpace, bitmapInfo: CGImageAlphaInfo) -> CGImage {
+        buffer.initializeMemory(as: UInt8.self, repeating: 255, count: byteCount)
+        let provider = CGDataProvider(dataInfo: nil, data: buffer, size: byteCount, releaseData: { _, _, _ in })!
+        return CGImage(width: side, height: side, bitsPerComponent: 8, bitsPerPixel: 32,
+                       bytesPerRow: side * 4, space: space, bitmapInfo: CGBitmapInfo(rawValue: bitmapInfo.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
+    }
+    let shared = sharedImage(space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: .premultipliedLast)
+    let owned = IconCaptureEngine.ownedCopy(of: shared)
+    buffer.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
+    check(owned.map(IconCaptureEngine.hasVisiblePixels) == true, "An icon copy keeps its pixels after the source buffer is reused")
+    check(owned?.width == side && owned?.height == side && owned?.colorSpace?.name == CGColorSpace.displayP3,
+          "An icon copy keeps the size and color space")
+    let cmyk = sharedImage(space: CGColorSpaceCreateDeviceCMYK(), bitmapInfo: .none)
+    check(IconCaptureEngine.ownedCopy(of: cmyk)?.colorSpace?.name == CGColorSpace.sRGB,
+          "An image in an unsupported color space is copied as sRGB")
 }
 
 // 18d. macOS 27: only tooltips right under the bar, from apps whose status items are all folded, count as stray

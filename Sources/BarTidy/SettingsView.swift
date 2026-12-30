@@ -341,11 +341,11 @@ private struct GeneralPreferencesView: View {
         case .idle, .checking:
             EmptyView()
 
-        case .upToDate(let latest):
+        case .upToDate(let current):
             HStack(spacing: 6) {
                 Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
-                Text(appState.tf(.updateUpToDateFormat, latest))
+                Text(appState.tf(.updateUpToDateFormat, current))
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }

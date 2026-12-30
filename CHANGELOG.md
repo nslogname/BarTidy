@@ -2,6 +2,16 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **⌘R, ⌘U and ⌘, in BarTidy's windows**: they only worked while the right-click menu of ••• was open. ⌘R now runs Self-Heal, ⌘U checks for updates and ⌘, opens Settings.
+- **Shortcuts shown as a second Control Center**: the menu bar item of the Shortcuts app now has its own name and symbol. System items BarTidy does not know no longer use the Control Center symbol either.
+- **Control Center on macOS 26** is now shown as pinned. macOS does not let it move, but BarTidy offered to move it and kept retrying.
+- **Time Machine shown as a blank SystemUIServer icon** when its real icon cannot be captured: it now has its own name and symbol. On macOS 27, or without Screen Recording, macOS does not say which icon it is, so it gets a generic symbol instead.
+- **Possible crash when drawing icon previews**: BarTidy kept screenshots in memory that macOS may reuse. It now copies each one right away. Reported by @wlzh in #1.
+- **Version shown when BarTidy is up to date**: it is now the installed version instead of the latest release.
+
 ## [1.0.3] - 2026-12-30
 
 ### Fixed

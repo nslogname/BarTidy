@@ -15,10 +15,14 @@ public final class MenuBarScanner {
         "AccessibilityVisualsAgent"
     ]
 
+    /// Window title of Control Center itself on macOS 26; earlier versions use "BentoBox".
+    private static let macOS26ControlCenterTitle = "BentoBox-0"
+
     /// Control Center / system items that macOS refuses to move via Cmd+Drag.
     private static let immovableControlCenterTitles: Set<String> = [
         "Clock",
         "BentoBox",
+        macOS26ControlCenterTitle,
         "Siri",
         "NotificationCenter"
     ]
@@ -27,6 +31,7 @@ public final class MenuBarScanner {
     private static let controlCenterMeta: [String: (key: L10nKey, symbol: String)] = [
         "Clock": (.sysClock, "clock"),
         "BentoBox": (.sysControlCenter, "switch.2"),
+        macOS26ControlCenterTitle: (.sysControlCenter, "switch.2"),
         "WiFi": (.sysWiFi, "wifi"),
         "Battery": (.sysBattery, "battery.100"),
         "Sound": (.sysSound, "speaker.wave.2"),
@@ -39,7 +44,18 @@ public final class MenuBarScanner {
         "KeyboardBrightness": (.sysKeyboardBrightness, "light.max"),
         "UserSwitcher": (.sysUserSwitcher, "person.crop.circle"),
         "AccessibilityShortcuts": (.sysAccessibilityShortcuts, "accessibility"),
-        "Hearing": (.sysHearing, "ear")
+        "Hearing": (.sysHearing, "ear"),
+        // The menu bar item of the Shortcuts app; macOS puts it in Control Center.
+        "Shortcuts": (.sysShortcuts, "square.2.layers.3d")
+    ]
+
+    private static let systemUIServerBundleID = "com.apple.systemuiserver"
+
+    /// Localized keys and SF Symbols for the extras SystemUIServer shows, keyed by window title.
+    private static let systemUIServerMeta: [String: (key: L10nKey, symbol: String)] = [
+        "TimeMachineMenuExtra.TMMenuExtraHost": (.sysTimeMachine, "clock.arrow.circlepath"),
+        // macOS 26
+        "com.apple.menuextra.TimeMachine": (.sysTimeMachine, "clock.arrow.circlepath")
     ]
 
     /// macOS 27+ MenuBarAgent system extras, keyed by their stable `AXIdentifier`.
@@ -56,7 +72,27 @@ public final class MenuBarScanner {
         "com.apple.menuextra.controlcenter"
     ]
 
-    private static let genericSystemSymbol = "switch.2"
+    /// Stands for a system extra BarTidy has no name for. Must differ from Control Center's own symbol.
+    private static let genericSystemSymbol = "menubar.rectangle"
+
+    /// Whether macOS refuses to move a Control Center item (up to macOS 26).
+    /// - Parameter title: Window title of the item.
+    public static func isImmovableControlCenterItem(title: String) -> Bool {
+        immovableControlCenterTitles.contains(title)
+    }
+
+    /// Name and SF Symbol of a system item BarTidy knows.
+    /// - Parameters:
+    ///   - isControlCenter: Whether Control Center (or MenuBarAgent on macOS 27+) shows the item.
+    ///   - bundleID: Bundle ID of the app that shows the item.
+    ///   - title: Window title or `AXIdentifier`.
+    /// - Returns: Nil for unknown system items and for other apps.
+    public static func systemItemMeta(isControlCenter: Bool, bundleID: String?, title: String) -> (key: L10nKey, symbol: String)? {
+        if isControlCenter {
+            return controlCenterMeta[title] ?? hostedSystemMeta[title]
+        }
+        return bundleID == systemUIServerBundleID ? systemUIServerMeta[title] : nil
+    }
 
     /// Raw status item gathered from either CGWindowList (macOS 14-26) or Accessibility (macOS 27+).
     private struct RawItem {
@@ -253,7 +289,7 @@ public final class MenuBarScanner {
                 continue
             }
 
-            let isImmovable = isControlCenter && Self.immovableControlCenterTitles.contains(title)
+            let isImmovable = isControlCenter && Self.isImmovableControlCenterItem(title: title)
 
             collected.append(RawItem(
                 windowID: windowNumber,
@@ -546,16 +582,16 @@ public final class MenuBarScanner {
                 var friendlyName: String? = nil
                 var symbolName: String? = nil
 
-                if item.isControlCenter {
-                    if let meta = Self.controlCenterMeta[item.title] ?? Self.hostedSystemMeta[item.title] {
-                        friendlyName = L10n.text(meta.key, lang: language)
-                        symbolName = meta.symbol
-                    } else if let description = item.accessibilityDescription {
+                if let meta = Self.systemItemMeta(isControlCenter: item.isControlCenter, bundleID: item.bundleID, title: item.title) {
+                    friendlyName = L10n.text(meta.key, lang: language)
+                    symbolName = meta.symbol
+                } else if item.isControlCenter {
+                    if let description = item.accessibilityDescription {
                         friendlyName = description.isEmpty ? item.title : description
                         symbolName = Self.genericSystemSymbol
                     } else if !item.title.isEmpty {
                         friendlyName = "\(L10n.text(.sysControlCenter, lang: language)) · \(item.title)"
-                        symbolName = "switch.2"
+                        symbolName = Self.genericSystemSymbol
                     } else if item.frame.width >= 100 {
                         friendlyName = L10n.text(.sysClock, lang: language)
                         symbolName = "clock"
@@ -573,6 +609,10 @@ public final class MenuBarScanner {
                     let next = (seenBaseNameIndex[item.ownerName] ?? 0) + 1
                     seenBaseNameIndex[item.ownerName] = next
                     friendlyName = "\(item.ownerName) #\(next)"
+                }
+                // Titles need Screen Recording, and SystemUIServer's own app icon is blank.
+                if symbolName == nil && item.bundleID == Self.systemUIServerBundleID {
+                    symbolName = Self.genericSystemSymbol
                 }
 
                 snapshots.append(MenuBarItemSnapshot(
