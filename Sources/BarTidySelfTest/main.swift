@@ -1143,6 +1143,19 @@ do {
 }
 
 do {
+    check([14, 15, 16, 26].allSatisfy { MenuBarSystem(majorVersion: $0) == .window } && [27, 28].allSatisfy { MenuBarSystem(majorVersion: $0) == .hosted },
+          "Menu bar system: icons are hosted from macOS 27 on")
+    check([14, 15].allSatisfy { version in
+        let traits = WindowMenuBarTraits(majorVersion: version)
+        return !traits.controlCenterOwnsWindows && traits.capturesHiddenIcons && !traits.makesRoomBeforeRelease
+    }, "Menu bar system: macOS 14 and 15 have none of the macOS 26 traits")
+    check([16, 26].allSatisfy { version in
+        let traits = WindowMenuBarTraits(majorVersion: version)
+        return traits.controlCenterOwnsWindows && !traits.capturesHiddenIcons && traits.makesRoomBeforeRelease
+    }, "Menu bar system: macOS 26 is recognized, also when it is reported as 16")
+}
+
+do {
     var values: [Int?] = []
     Task { @MainActor in
         values.append(try? await Deadline.run(seconds: 5) { 7 })

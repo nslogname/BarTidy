@@ -1192,6 +1192,31 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertTrue(try JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)).expandsWhileDragging)
     }
 
+    func testMenuBarSystemIsHostedFromMacOS27On() {
+        for version in [14, 15, 16, 26] {
+            XCTAssertEqual(MenuBarSystem(majorVersion: version), .window)
+        }
+        for version in [27, 28] {
+            XCTAssertEqual(MenuBarSystem(majorVersion: version), .hosted)
+        }
+    }
+
+    func testWindowMenuBarTraits() {
+        for version in [14, 15] {
+            let traits = WindowMenuBarTraits(majorVersion: version)
+            XCTAssertFalse(traits.controlCenterOwnsWindows)
+            XCTAssertTrue(traits.capturesHiddenIcons)
+            XCTAssertFalse(traits.makesRoomBeforeRelease)
+        }
+        // Binaries built with an older SDK may see macOS 26 as 16.
+        for version in [16, 26] {
+            let traits = WindowMenuBarTraits(majorVersion: version)
+            XCTAssertTrue(traits.controlCenterOwnsWindows)
+            XCTAssertFalse(traits.capturesHiddenIcons)
+            XCTAssertTrue(traits.makesRoomBeforeRelease)
+        }
+    }
+
     func testDeadlineReturnsTheResultOfWorkThatFinishesInTime() async throws {
         let value = try await Deadline.run(seconds: 5) { 7 }
         XCTAssertEqual(value, 7)

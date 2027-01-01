@@ -130,12 +130,6 @@ public final class MenuBarScanner {
     /// the front app's menus, which would otherwise look the same as a ghost window.
     private var pushedWindows: Set<CGWindowID> = []
 
-    /// macOS 26 (reported as 16.0 to binaries linked against older SDKs) hosts every status item window in
-    /// Control Center, so `kCGWindowOwnerPID` no longer names the app that created the item.
-    private static let controlCenterHostsAllItems = ProcessInfo.processInfo.isOperatingSystemAtLeast(
-        OperatingSystemVersion(majorVersion: 16, minorVersion: 0, patchVersion: 0)
-    )
-
     private static let controlCenterBundleID = "com.apple.controlcenter"
 
     /// One of BarTidy's gaps in the macOS 27+ menu bar.
@@ -189,7 +183,7 @@ public final class MenuBarScanner {
         )
 
         var collected: [RawItem] = []
-        let resolvesHostedOwners = Self.controlCenterHostsAllItems && AXIsProcessTrusted()
+        let resolvesHostedOwners = WindowMenuBarTraits.current.controlCenterOwnsWindows && AXIsProcessTrusted()
         var accessibilityItems: [HostedMenuBarReader.Entry]?
         var seenHostedWindows: Set<CGWindowID> = []
         var seenPushedWindows: Set<CGWindowID> = []

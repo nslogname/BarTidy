@@ -262,7 +262,7 @@ public final class AppState: ObservableObject {
             showsZoneDividers: preferences.showsZoneDividers,
             language: preferences.language
         )
-        if #available(macOS 27, *) {
+        if statusBar.isHostedMenuBar() {
             statusBar.syncGaps(preferences.gaps)
         }
 
@@ -1029,7 +1029,7 @@ public final class AppState: ObservableObject {
     private func refreshPopupBarIcons() async {
         guard statusBar.isHostedMenuBar() else {
             // macOS 26 refuses to capture hidden icons, and trying can swallow the next click on the menu bar.
-            if #available(macOS 26, *) { return }
+            guard WindowMenuBarTraits.current.capturesHiddenIcons else { return }
             await captureIcons(of: orderedItems(in: .hidden) + (popupShowsAlwaysHidden ? orderedItems(in: .alwaysHidden) : []))
             return
         }

@@ -120,7 +120,7 @@ public enum StatusWindowMover {
 
     private static func releaseX(for frame: CGRect, _ side: Side, of anchor: CGRect, expectsRoom: Bool) -> CGFloat {
         let edge = side == .left ? anchor.minX : anchor.maxX
-        if #available(macOS 26, *) {
+        if WindowMenuBarTraits.current.makesRoomBeforeRelease {
             // The bar mostly makes room for the icon before the release, which moves everything left of that edge by its
             // width. It does not always, for example for the leftmost icon, so the next attempt expects no room.
             return edge - (expectsRoom ? frame.width : 0) - releaseInset

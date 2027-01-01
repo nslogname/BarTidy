@@ -80,7 +80,7 @@ public final class StatusBarController: NSObject {
 
     public func setup(alwaysHiddenEnabled: Bool, hoverEnabled: Bool, showsZoneDividers: Bool, language: AppLanguage = .system) {
         self.showsZoneDividers = showsZoneDividers
-        if #available(macOS 27, *) {
+        if isHostedMenuBar() {
             MenuBarAgentLayout.adoptOwnPositions(item: Self.hiddenSpacerAutosaveName)
         }
         let toggle = statusBar.statusItem(withLength: Self.toggleLength)
@@ -284,12 +284,8 @@ public final class StatusBarController: NSObject {
         return isHostedMenuBar() ? edge + Self.hostedOverflowMargin : edge
     }
 
-    /// macOS 27+ hosts status items in MenuBarAgent; they report a window number outside the 32-bit CGWindowID range.
-    /// macOS 26 reports such numbers too, but still draws the items in ordinary windows, owned by Control Center.
     public func isHostedMenuBar() -> Bool {
-        guard #available(macOS 27, *) else { return false }
-        guard let number = toggleItem?.button?.window?.windowNumber else { return false }
-        return CGWindowID(exactly: number) == nil
+        MenuBarSystem.current == .hosted
     }
 
     /// macOS 27+: keys of BarTidy's spacers in MenuBarAgent's saved positions, i.e. the zone boundaries.
