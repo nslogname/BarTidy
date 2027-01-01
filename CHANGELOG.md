@@ -2,7 +2,7 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
-## [Unreleased]
+## [1.1.0] - 2027-01-02
 
 ### Added
 - **Always Hidden in the Popup Bar**: `Option`+click ••• now shows the Always Hidden icons in the Popup Bar too, left of a thin divider. Before, this opened both zones in the menu bar, where the icons often did not fit.
