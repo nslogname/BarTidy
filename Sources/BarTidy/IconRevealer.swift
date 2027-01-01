@@ -32,6 +32,7 @@ final class IconRevealer {
     private nonisolated static let hostedPollCount = 40
 
     private let statusBar: StatusBarController
+    private let hostedSpacers: HostedSpacerLayout?
     /// Saves a right-to-left order of MenuBarAgent keys; false when that failed.
     private let saveOrder: (_ order: [String], _ positions: [String: Int]) -> Bool
 
@@ -47,8 +48,9 @@ final class IconRevealer {
         var attemptsLeft = 3
     }
 
-    init(statusBar: StatusBarController, saveOrder: @escaping (_ order: [String], _ positions: [String: Int]) -> Bool) {
+    init(statusBar: StatusBarController, hostedSpacers: HostedSpacerLayout?, saveOrder: @escaping (_ order: [String], _ positions: [String: Int]) -> Bool) {
         self.statusBar = statusBar
+        self.hostedSpacers = hostedSpacers
         self.saveOrder = saveOrder
     }
 
@@ -57,7 +59,7 @@ final class IconRevealer {
     /// - Returns: False when it did not work; the icon is back in its zone then.
     func reveal(_ item: MenuBarItemSnapshot, besideToggle: Bool) async -> Bool {
         guard await waitForMouseRelease() else { return false }
-        let found = statusBar.isHostedMenuBar()
+        let found = (hostedSpacers != nil)
             ? positionSpot(for: item, besideToggle: besideToggle).map(Spot.position)
             : windowSpot(for: item, besideToggle: besideToggle).map(Spot.window)
         guard let found else { return false }
@@ -213,7 +215,7 @@ final class IconRevealer {
         let positions = MenuBarAgentLayout.readPositions()
         let order = MenuBarAgentLayout.currentOrder(of: Set(positions.keys), positions: positions)
         guard let key = item.menuBarAgentKey, let index = order.firstIndex(of: key), index > 0,
-              let anchor = besideToggle ? statusBar.menuBarAgentToggleKey() : statusBar.menuBarAgentAnchors()?.hiddenSpacerKey,
+              let anchor = besideToggle ? hostedSpacers?.toggleKey : hostedSpacers?.anchors?.hiddenSpacerKey,
               positions[anchor] != nil else {
             return nil
         }

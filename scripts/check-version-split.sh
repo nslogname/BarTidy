@@ -10,7 +10,6 @@ PENDING=(
     BarTidy/AppState.swift
     BarTidy/IconRevealer.swift
     BarTidy/SettingsView.swift
-    BarTidy/StatusBarController.swift
     BarTidyCore/ManualMoves.swift
 )
 # 可以判断系统版本的文件。
