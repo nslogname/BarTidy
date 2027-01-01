@@ -193,7 +193,9 @@ final class BarTidyCoreTests: XCTestCase {
         }
 
         // Act & Assert: rescued at once, then at growing intervals while it does not stay.
+        XCTAssertFalse(engine.hasPendingWork)
         XCTAssertEqual(rescues(after: 0), 1)
+        XCTAssertTrue(engine.hasPendingWork, "没捞回的图标还要重试，不能跳过定时检查")
         XCTAssertEqual(rescues(after: 6), 0)
         XCTAssertEqual(rescues(after: 30), 1)
         XCTAssertEqual(rescues(after: 60), 0)
@@ -202,6 +204,7 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertEqual(rescues(after: 96, isPeriodic: false), 1)
         // Seen in place again: the next disappearance is handled at once.
         XCTAssertEqual(rescues(after: 102, isOffscreen: false), 0)
+        XCTAssertFalse(engine.hasPendingWork)
         XCTAssertEqual(rescues(after: 108), 1)
     }
 

@@ -89,6 +89,11 @@ public final class ReconcilerEngine {
         clearBackoff(forOwner: ownerKey)
     }
 
+    /// 还有图标在等重试，或应用刚启动、图标可能还没出现。这时即使菜单栏没有变化，也要继续检查。
+    public var hasPendingWork: Bool {
+        !retryRecords.isEmpty || !rescueAttempts.isEmpty || !recentlyRelaunchedOwners.isEmpty
+    }
+
     /// Clears all backoff timers (e.g. when user clicks "Rescan & Rescue All").
     public func resetAllBackoffs() {
         retryRecords.removeAll()

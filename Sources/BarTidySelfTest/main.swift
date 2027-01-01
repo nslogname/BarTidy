@@ -274,6 +274,7 @@ do {
         return plan.actions.count
     }
     check(counts == [1, 0, 1, 0, 1], "Periodic check rescues a trapped Shown icon at growing intervals")
+    check(engine.hasPendingWork, "An icon waiting for its next rescue keeps the periodic check running")
 }
 
 // 7e. macOS 27: the second barrier stays directly left of the hidden spacer

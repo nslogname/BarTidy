@@ -7,11 +7,16 @@ final class WindowMenuBar: MenuBarBackend {
     /// 分区展开后，图标滑到位需要的时间。
     private static let previewDelay: UInt64 = 180_000_000
     private static let clickDelay: UInt64 = 150_000_000
+    /// 没有变化时，最多连续跳过几次定时检查，约一分钟。
+    private static let maxSkippedChecks = 9
 
     private unowned let context: any MenuBarContext
     private let zoneItems: ZoneItems
     private let itemList: WindowItemList
     private let writer: WindowLayoutWriter
+    /// 上次定时检查时各图标窗口的位置。
+    private var lastCheckedFrames: [CGWindowID: CGRect]?
+    private var skippedChecks = 0
 
     let spacers: any SpacerLayout
     let iconCapturer: any IconCapturing = WindowIconCapturer()
@@ -49,9 +54,18 @@ final class WindowMenuBar: MenuBarBackend {
         // 归位会展开分区并用光标拖动，用户正在用菜单栏时先等一等。
         guard context.permissions.accessibilityGranted, !context.isHiddenExpanded, !context.isAlwaysHiddenExpanded,
               !context.isPopupBarVisible, !context.isMenuBarDragActive, NSEvent.pressedMouseButtons == 0,
-              !context.isCursorNearMenuBar, !context.isStatusItemPopupOpen() else {
+              !context.isCursorNearMenuBar, !context.isReconciling else {
             return
         }
+        // 扫描比较慢，macOS 26 还要逐个询问应用，所以没有变化时跳过。
+        let frames = CGSBridge.shared.menuBarWindowFrames()
+        if let frames, frames == lastCheckedFrames, !context.reconciler.hasPendingWork, skippedChecks < Self.maxSkippedChecks {
+            skippedChecks += 1
+            return
+        }
+        guard !context.isStatusItemPopupOpen() else { return }
+        skippedChecks = 0
+        lastCheckedFrames = frames
         await context.reconcileAndRefresh(
             trigger: "定时检查", quietIfClean: true, forceCapturePreviews: false, rescueOnly: true, isPeriodic: true
         )

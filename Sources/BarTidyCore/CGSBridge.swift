@@ -12,6 +12,10 @@ public final class CGSBridge: @unchecked Sendable {
     private typealias MainConnectionFn = @convention(c) () -> CGSConnectionID
     private typealias SetConnectionPropertyFn = @convention(c) (CGSConnectionID, CGSConnectionID, CFString, CFTypeRef) -> CGError
     private typealias GetScreenRectForWindowFn = @convention(c) (CGSConnectionID, CGSWindowID, UnsafeMutablePointer<CGRect>) -> CGError
+    private typealias GetWindowCountFn = @convention(c) (CGSConnectionID, CGSConnectionID, UnsafeMutablePointer<Int32>) -> CGError
+    private typealias GetMenuBarWindowsFn = @convention(c) (
+        CGSConnectionID, CGSConnectionID, Int32, UnsafeMutablePointer<CGSWindowID>, UnsafeMutablePointer<Int32>
+    ) -> CGError
     private typealias SetWindowTagsFn = @convention(c) (CGSConnectionID, CGSWindowID, UnsafePointer<Int64>, Int32) -> CGError
     private typealias ClearWindowTagsFn = @convention(c) (CGSConnectionID, CGSWindowID, UnsafePointer<Int64>, Int32) -> CGError
     private typealias EventIsAppUnresponsiveFn = @convention(c) (CGSConnectionID, UnsafePointer<ProcessSerialNumber>) -> Bool
@@ -19,6 +23,8 @@ public final class CGSBridge: @unchecked Sendable {
     private let mainConnectionFn: MainConnectionFn?
     private let setConnectionPropertyFn: SetConnectionPropertyFn?
     private let getScreenRectForWindowFn: GetScreenRectForWindowFn?
+    private let getWindowCountFn: GetWindowCountFn?
+    private let getMenuBarWindowsFn: GetMenuBarWindowsFn?
     private let setWindowTagsFn: SetWindowTagsFn?
     private let clearWindowTagsFn: ClearWindowTagsFn?
 
@@ -35,6 +41,8 @@ public final class CGSBridge: @unchecked Sendable {
         self.mainConnectionFn = load("CGSMainConnectionID", as: MainConnectionFn.self)
         self.setConnectionPropertyFn = load("CGSSetConnectionProperty", as: SetConnectionPropertyFn.self)
         self.getScreenRectForWindowFn = load("CGSGetScreenRectForWindow", as: GetScreenRectForWindowFn.self)
+        self.getWindowCountFn = load("CGSGetWindowCount", as: GetWindowCountFn.self)
+        self.getMenuBarWindowsFn = load("CGSGetProcessMenuBarWindowList", as: GetMenuBarWindowsFn.self)
         self.setWindowTagsFn = load("CGSSetWindowTags", as: SetWindowTagsFn.self)
         self.clearWindowTagsFn = load("CGSClearWindowTags", as: ClearWindowTagsFn.self)
     }
@@ -75,6 +83,18 @@ public final class CGSBridge: @unchecked Sendable {
             return nil
         }
         return rect
+    }
+
+    /// 所有菜单栏图标窗口的位置，包括屏幕外的。比 `CGWindowListCopyWindowInfo` 快得多，用来判断菜单栏有没有变化。
+    /// - Returns: 系统没有这个接口或调用失败时为 nil。
+    public func menuBarWindowFrames() -> [CGWindowID: CGRect]? {
+        guard let connection = mainConnectionFn?(), let getWindowCountFn, let getMenuBarWindowsFn else { return nil }
+        var capacity: Int32 = 0
+        guard getWindowCountFn(connection, 0, &capacity) == .success, capacity > 0 else { return nil }
+        var windows = [CGSWindowID](repeating: 0, count: Int(capacity))
+        var count: Int32 = 0
+        guard getMenuBarWindowsFn(connection, 0, capacity, &windows, &count) == .success, count > 0 else { return nil }
+        return Dictionary(windows.prefix(Int(count)).map { ($0, screenRect(for: $0) ?? .null) }, uniquingKeysWith: { first, _ in first })
     }
 
     /// Marks a floating panel window as sticky across Spaces (tag bit 0x2).

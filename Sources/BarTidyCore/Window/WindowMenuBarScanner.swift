@@ -53,15 +53,14 @@ public final class WindowMenuBarScanner {
             return []
         }
 
-        // 睡眠唤醒或重开应用时，运行列表里可能短暂出现重复或为 -1 的 PID。
-        let runningAppsByPID: [pid_t: NSRunningApplication] = Dictionary(
-            NSWorkspace.shared.runningApplications.compactMap { app in
-                app.processIdentifier > 0 ? (app.processIdentifier, app) : nil
-            },
-            uniquingKeysWith: { existing, candidate in
-                existing.isTerminated && !candidate.isTerminated ? candidate : existing
-            }
-        )
+        // 只查拥有状态栏窗口的应用；遍历运行列表时每个应用都要跨进程查询，很慢。
+        var apps: [pid_t: NSRunningApplication?] = [:]
+        func app(_ pid: pid_t) -> NSRunningApplication? {
+            if let known = apps[pid] { return known }
+            let found = NSRunningApplication(processIdentifier: pid)
+            apps[pid] = .some(found)
+            return found
+        }
 
         var collected: [RawMenuItem] = []
         let resolvesOwners = WindowMenuBarTraits.current.controlCenterOwnsWindows && AXIsProcessTrusted()
@@ -137,23 +136,23 @@ public final class WindowMenuBarScanner {
             }
 
             var sourcePID = pidNum
-            if resolvesOwners, Self.isControlCenter(runningAppsByPID[pidNum], ownerName: ownerName) {
+            if resolvesOwners, Self.isControlCenter(app(pidNum), ownerName: ownerName) {
                 if accessibilityItems == nil {
                     accessibilityItems = AccessibilityItems.readVisible(excluding: 0)
                 }
                 seenOwnedWindows.insert(windowNumber)
                 // 认不出主人的窗口宁可不列，也不算到控制中心头上，免得规则移错图标。
-                guard let resolved = resolveSourcePID(of: windowNumber, frame: frame, items: accessibilityItems ?? [], running: runningAppsByPID),
+                guard let resolved = resolveSourcePID(of: windowNumber, frame: frame, items: accessibilityItems ?? []),
                       resolved != ownPID else {
                     continue
                 }
                 sourcePID = resolved
             }
 
-            let app = runningAppsByPID[sourcePID]
-            let bundleID = app?.bundleIdentifier
+            let sourceApp = app(sourcePID)
+            let bundleID = sourceApp?.bundleIdentifier
             let isControlCenter = sourcePID == pidNum
-                ? Self.isControlCenter(app, ownerName: ownerName)
+                ? Self.isControlCenter(sourceApp, ownerName: ownerName)
                 : bundleID?.lowercased() == Self.controlCenterBundleID
 
             // 控制中心的模块在隐藏时被关掉，之后就是幽灵窗口。
@@ -167,7 +166,7 @@ public final class WindowMenuBarScanner {
                 windowID: windowNumber,
                 pid: sourcePID,
                 bundleID: bundleID,
-                ownerName: app?.localizedName ?? ownerName,
+                ownerName: sourceApp?.localizedName ?? ownerName,
                 title: title,
                 frame: frame,
                 isOffscreen: offscreen || isCovered,
@@ -191,10 +190,8 @@ public final class WindowMenuBarScanner {
 
     /// macOS 26：窗口都归控制中心所有，按位置对照各应用上报的图标找出真正的应用。
     /// - Returns: 无法确定时为 nil。
-    private func resolveSourcePID(
-        of windowID: CGWindowID, frame: CGRect, items: [AccessibilityItems.Entry], running: [pid_t: NSRunningApplication]
-    ) -> pid_t? {
+    private func resolveSourcePID(of windowID: CGWindowID, frame: CGRect, items: [AccessibilityItems.Entry]) -> pid_t? {
         let found = AccessibilityItems.indexOfItem(drawnBy: frame, in: items.map(\.frame)).map { items[$0].pid }
-        return windowOwners.owner(of: windowID, found: found) { running[$0] != nil }
+        return windowOwners.owner(of: windowID, found: found) { NSRunningApplication(processIdentifier: $0) != nil }
     }
 }
