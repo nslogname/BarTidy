@@ -522,6 +522,21 @@ public final class StatusBarController: NSObject {
             let staysInBar = showsZoneDividers || !Self.removesHiddenSpacerWhenExpanded
             return staysInBar ? Self.expandedSpacerLength + hostedItemPadding() : 0
         }
+        return openedSpacerWidthInWindow()
+    }
+
+    /// Bar width the always-hidden spacer takes while its zone is open. Unlike the hidden spacer, it always stays in the bar.
+    public func openedAlwaysHiddenSpacerWidth() -> CGFloat {
+        isHostedMenuBar() ? Self.expandedSpacerLength + hostedItemPadding() : openedSpacerWidthInWindow()
+    }
+
+    /// Up to macOS 26: the hidden spacer. On macOS 27 a collapsed one may be folded behind «, which says nothing about room.
+    public func hiddenSpacerWindowFrame() -> CGRect? {
+        isHostedMenuBar() ? nil : currentGeometry().hiddenSpacerFrame
+    }
+
+    /// Up to macOS 26: width of an opened spacer's window, which is wider than its length just like the toggle's.
+    private func openedSpacerWidthInWindow() -> CGFloat {
         let toggleWidth = toggleItem?.button?.window?.frame.width ?? Self.toggleLength
         return Self.expandedSpacerLength + max(0, toggleWidth - Self.toggleLength)
     }

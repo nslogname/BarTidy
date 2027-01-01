@@ -98,13 +98,14 @@ flowchart LR
 | Action | Behavior |
 |---|---|
 | **Left-click `•••`** | Show or hide the Hidden zone (in the menu bar, or in the Popup Bar when the icons do not fit; see Reveal Mode). The icon becomes `○○○` while it is open. |
-| **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. |
+| **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. In the Popup Bar its icons are on the left, before a thin divider. |
+| **Global shortcut** | Does the same as a left-click on `•••`, from any app. Not set by default; record one under **Settings → General**. |
 | **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). The shortcuts also work in BarTidy's windows. |
 | **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
 | **`⌘` + drag any icon** | Every zone opens while you drag, so you can drop the icon into any of them. BarTidy remembers the zone. |
 | **Drag in Layout Manager** | Reorder icons. Nothing changes in the menu bar until you click **Apply**. |
 | **Right-click an icon in Layout Manager** | Nudge it left or right, or send it to Shown / Hidden / Always Hidden. System items such as Clock and Control Center are fixed. |
-| **Click an icon in the Popup Bar** | Forward the click to the real icon. The right-click menu offers left, right and `Option`-click. |
+| **Click an icon in the Popup Bar** | Bring just this icon into the menu bar, click it there and put it back afterwards. The other icons stay hidden. The right-click menu offers left, right and `Option`-click. |
 
 ---
 
@@ -113,7 +114,7 @@ flowchart LR
 | Tab | Section | Options |
 |---|---|---|
 | **Layout** | — | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging, dividers between zones · Gaps: empty space, lines, dots or symbols between icons (macOS 27+). A notice appears when spacing is tight. |
-| **General** | Display & Expansion | Language · Reveal Mode (Automatic / Menu bar / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
+| **General** | Display & Expansion | Language · Reveal Mode (Automatic / Menu bar / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · Global shortcut · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
 | | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
 | | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
 | | Software Updates | Check for updates on launch |
@@ -204,9 +205,8 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 
 - **Misrouted tooltips.** Icons that do not fit are stacked under `«` and still react to the cursor there, so touching `«` could open the tooltip of a folded app (seen with JetBrains Toolbox) about a second later, wherever the cursor was by then. BarTidy tries to cancel these tooltips before they open. Some still appear; BarTidy closes them, usually within a second or two.
 - **“System & App Protection Override” indicator.** macOS shows it while any app uses Accessibility access, and BarTidy cannot fold it. On macOS 27.3+ choose under **General** whether to hide it, show it as a pill, or show it as an icon. When it is hidden and macOS brings the icon back, for example after a MenuBarAgent restart, it can show for a second or two before it is removed again. “Show pill” also clears the list of apps for which the pill was hidden, for example by Disbar.
-- **No Always Hidden in the Popup Bar.** Always Hidden items are reached with `Option`+click on `•••`, or managed in the Layout Manager.
-- **Popup Bar clicks on folded items** expand the zone first (and open `«` on macOS 27 if the icon does not fit), then forward the click. This has not been checked for every app.
-- **Crowded notch screens.** With many icons, some are folded behind `«`, and the Popup Bar lists only the Hidden zone.
+- **Popup Bar clicks that open the whole zone.** If BarTidy cannot move the single icon, for example when an app has several unnamed icons on macOS 27, it opens the whole zone (and `«` if the icon does not fit) and clicks the icon there. This has not been checked for every app.
+- **Crowded notch screens.** With many icons, some are folded behind `«`. The Popup Bar does not list folded icons of the Shown zone.
 - **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
 - **System item spacing is fixed.** Wi-Fi, Clock, Battery and Control Center keep their spacing on macOS 27. Neither BarTidy nor the global spacing keys change it, and no public API controls it.
 - **Blank previews.** An icon folded since the last scan may show its app icon, or a blank, until it has been shown once.
@@ -244,6 +244,9 @@ BarTidy
 │   ├── StatusItemPopups.swift           # Finds open icon menus and popovers; auto-collapse waits for them
 │   ├── StrayTooltipSweeper.swift        # Closes misrouted tooltips (macOS 27)
 │   ├── IconMover.swift                  # Cmd+Drag moves (macOS 14/15/26)
+│   ├── StatusWindowMover.swift          # Moves a single hidden icon without opening its zone (macOS 14/15/26)
+│   ├── StatusWindowOwners.swift         # Which app drew each icon window (macOS 26)
+│   ├── GlobalShortcut.swift             # Key combination of the global shortcut
 │   ├── IconCaptureEngine.swift          # Icon previews, disk cache, app-icon fallback
 │   ├── ClickForwarder.swift             # Popup Bar click forwarding
 │   ├── CursorGuard.swift                # Hides and restores the cursor around synthetic input
@@ -261,6 +264,9 @@ BarTidy
 │   ├── LayoutManagerView.swift          # Layout editor with live previews
 │   ├── PermissionGuideView.swift        # Guide shown while a permission is missing
 │   ├── PopupBarPanel.swift              # Popup Bar panel
+│   ├── IconRevealer.swift               # Brings one hidden icon out for a Popup Bar click and puts it back
+│   ├── GlobalHotKey.swift               # Registers the global shortcut with macOS
+│   ├── ShortcutRecorder.swift           # Records the global shortcut in Settings
 │   ├── SettingsView.swift               # Settings window
 │   ├── MenuBarAppRelauncher.swift       # Relaunches menu bar apps after a spacing change
 │   ├── UpdateInstaller.swift            # Installs updates in place through Sparkle
@@ -305,7 +311,7 @@ macOS does not allow `Clock` and `Control Center` (`BentoBox`) to be moved with 
 BarTidy resets every spacer to `0pt` on exit, so all icons are visible again.
 
 **Why is Always Hidden missing from the Popup Bar?**
-The Popup Bar shows the Hidden zone only. Use `Option`+click on `•••` to reveal Always Hidden, or manage those items in the Layout Manager.
+A normal click shows the Hidden zone only. `Option`+click `•••` to see Always Hidden as well.
 
 **I changed the icon spacing, but nothing moved. Why?**
 Apps read the spacing at launch. Relaunch them from Settings, or log out and back in. On macOS 27, system items such as Wi-Fi and Clock keep their fixed spacing.
@@ -323,10 +329,11 @@ BarTidy allows one running copy. A second launch hands off to the first and brin
 - [x] Verify macOS 15 and 26 in virtual machines
 - [ ] Verify macOS 14
 - [ ] Stop misrouted tooltips from opening at all on macOS 27
-- [ ] Reach Always Hidden items from the Popup Bar
-- [ ] Global keyboard shortcut to toggle the Hidden zone, or open Quick Search
+- [x] Reach Always Hidden items from the Popup Bar
+- [x] Global keyboard shortcut to toggle the Hidden zone
+- [ ] Global keyboard shortcut to open Quick Search
 - [x] Homebrew Cask tap (`brew install --cask nslogname/tap/bartidy`)
-- [x] Icon spacing presets (in development, not yet released)
+- [x] Icon spacing presets
 
 ---
 

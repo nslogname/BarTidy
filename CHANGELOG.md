@@ -2,6 +2,26 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Always Hidden in the Popup Bar**: `Option`+click ••• now shows the Always Hidden icons in the Popup Bar too, left of a thin divider. Before, this opened both zones in the menu bar, where the icons often did not fit.
+- **Global shortcut**: open or close the Hidden zone from any app. Record it under Settings → General; none is set by default.
+
+### Changed
+- **Popup Bar clicks bring out only the icon you clicked**: it appears in the menu bar with its menu open and goes back a few seconds after you are done with it or leave its app. The other hidden icons stay hidden. Suggested by @wlzh in #1.
+
+### Fixed
+- **Icons mistaken for their neighbors on macOS 26**: when BarTidy checked the menu bar while icons were sliding, it could take one icon for another, show the wrong preview, or open the hidden zones for a moment.
+- **Cut-off, overlapping or missing icon previews on macOS 27**: BarTidy took them while the icons were still sliding, so a preview could show part of the icon next to it. It now waits until the menu bar stands still, and keeps the old preview when a Live Activity pill covers the icon.
+- **Hidden icons opened under the app menus (macOS 14-26)**: with so many Shown icons that some were covered by the front app's menus, Automatic mode still found room in the menu bar. It now uses the Popup Bar then.
+- **Icons landing in the wrong zone (macOS 14-26)**: when BarTidy moved several icons in a row, at startup or with Apply, it did not wait for the menu bar to stop sliding, so Hidden icons could end up in Always Hidden.
+- **Icons not moved on a full menu bar (macOS 14-26)**: when the opened zones did not fit beside the app menus, BarTidy left icons where they were without saying so, or moved them into the wrong zone. This affected Self-Heal, the alignment at startup and Apply.
+- **Lost clicks (macOS 26 and 27)**: about one click in 25 on ••• or on an icon in the Popup Bar did nothing, because BarTidy captured the menu bar each time the Popup Bar opened and macOS can drop a click right after that. It no longer does that.
+- **Old badges in the Popup Bar (macOS 26 and 27)**: after you read your messages, the Popup Bar went on showing the unread count. An icon you open from the Popup Bar now stays in the menu bar while its app is in front, and BarTidy updates its picture before hiding it again. Icons are also updated before an opened zone closes by itself.
+- **Hidden icons missing after their app restarted (macOS 27)**: they were gone from the Popup Bar and the Layout Manager until the zone was opened in the menu bar.
+- **Automatic mode using the Popup Bar despite enough room (macOS 27)**: BarTidy could take a hidden icon for as wide as the space it folds the zone with, and then never opened the zone in the menu bar again.
+
 ## [1.0.4] - 2026-12-30
 
 ### Fixed

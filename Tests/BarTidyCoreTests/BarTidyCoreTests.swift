@@ -840,11 +840,45 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(HostedMenuBarReader.isSynthetic(2002))
     }
 
+    func testIconNeverGetsTheSlotOfACollapsedSpacer() {
+        let slots = [CGRect(x: 555, y: 0, width: 856, height: 30), CGRect(x: 1411, y: 0, width: 44, height: 30)]
+        XCTAssertEqual(HostedMenuBarReader.slot(ofIconAt: CGRect(x: 1412, y: 0, width: 42, height: 30), in: slots), slots[1])
+        XCTAssertNil(HostedMenuBarReader.slot(ofIconAt: CGRect(x: 1300, y: 0, width: 56, height: 30), in: slots))
+    }
+
+    func testFoldedIconFollowsItsAppThroughARelaunch() {
+        let item = MenuBarItemSnapshot(
+            windowID: 1, pid: 4242, bundleIdentifier: "com.example.app", ownerName: "App", windowTitle: "",
+            identity: MenuBarItemIdentity(ownerKey: "com.example.app"), frame: CGRect(x: 1100, y: 4, width: 24, height: 24), isOffscreen: true,
+            isSystemImmovable: false, currentSection: .hidden
+        )
+        XCTAssertEqual(MenuBarScanner.currentPID(of: item, running: [(4242, "com.example.app"), (4243, "com.example.app")], takenPIDs: [4242]), 4242)
+        XCTAssertEqual(MenuBarScanner.currentPID(of: item, running: [(77, "com.other.app"), (4300, "com.example.app")], takenPIDs: [4242, 77]), 4300)
+        XCTAssertNil(MenuBarScanner.currentPID(of: item, running: [(4243, "com.example.app")], takenPIDs: [4242, 4243]))
+        XCTAssertNil(MenuBarScanner.currentPID(of: item, running: [], takenPIDs: [4242]))
+    }
+
     func testTahoeHostedWindowsMatchTheItemTheyDraw() {
         let items = [CGRect(x: 1000, y: 0, width: 24, height: 24), CGRect(x: 1024, y: 0, width: 30, height: 24), CGRect(x: -600, y: 0, width: 22, height: 24)]
         XCTAssertEqual(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: items), 1)
         XCTAssertEqual(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: items), 2)
         XCTAssertNil(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: items))
+    }
+
+    func testStatusWindowKeepsItsAppWhileIconsSlide() {
+        var owners = StatusWindowOwners()
+        let start = Date(timeIntervalSince1970: 0)
+        func owner(_ found: pid_t?, after seconds: TimeInterval, running: Set<pid_t> = [10, 20]) -> pid_t? {
+            owners.owner(of: 1, found: found, now: start.addingTimeInterval(seconds)) { running.contains($0) }
+        }
+
+        XCTAssertEqual(owner(10, after: 0), 10)
+        XCTAssertEqual(owner(20, after: 1), 10, "a neighbor's stale position does not count")
+        XCTAssertEqual(owner(nil, after: 1.1), 10, "a busy app is remembered")
+        XCTAssertEqual(owner(10, after: 1.2), 10)
+        XCTAssertEqual(owner(20, after: 5), 10, "the earlier mix-up is forgotten")
+        XCTAssertEqual(owner(20, after: 6.1), 20, "a lasting finding corrects a wrong first one")
+        XCTAssertNil(owner(nil, after: 7, running: [10]), "an app that quit is forgotten")
     }
 
     func testMenuBarAgentPositionsChangeAsLittleAsPossible() {
@@ -950,6 +984,18 @@ final class BarTidyCoreTests: XCTestCase {
         )
     }
 
+    func testPreviewOfAnIconCoveredByAPillIsRejected() {
+        let item = layoutItem("p", x: 352, width: 55, section: .hidden)
+        func crop(pillX: CGFloat) -> CGRect? {
+            IconCaptureEngine.cropFrame(for: item, layout: HostedMenuBarReader.BarLayout(
+                slots: [CGRect(x: 352, y: 0, width: 55, height: 30), CGRect(x: 407, y: 0, width: 38, height: 30)],
+                liveActivities: [CGRect(x: pillX, y: 1.5, width: 47.5, height: 27)]
+            ))
+        }
+        XCTAssertNil(crop(pillX: 390))
+        XCTAssertEqual(crop(pillX: 405), CGRect(x: 352, y: 0, width: 53, height: 30))
+    }
+
     func testManualDragsAcrossZonesBecomeRules() {
         let toHidden = layoutItem("a", x: 1100, section: .hidden)
         let toAlways = layoutItem("b", x: 940, section: .alwaysHidden, isOffscreen: true)
@@ -1017,6 +1063,71 @@ final class BarTidyCoreTests: XCTestCase {
         XCTAssertFalse(fits(shown + [hidden], spacer: 22, edge: 1131))
         XCTAssertFalse(fits(shown + [dropped], edge: 0))
         XCTAssertTrue(ShownZoneRoom.hiddenZoneFits(items: [], toggleFrame: nil, spacerWidth: 0, leadingEdge: 1000))
+    }
+
+    func testAlwaysHiddenIconsNeedRoomOnlyWhenTheyAreOpenedToo() {
+        let items = [
+            layoutItem("a", x: 1200, section: .shown),
+            layoutItem("h", x: 0, width: 48, section: .hidden, isOffscreen: true),
+            layoutItem("z", x: 0, width: 30, section: .alwaysHidden, isOffscreen: true)
+        ]
+        func fits(edge: CGFloat, zones: Set<MenuBarSection>) -> Bool {
+            ShownZoneRoom.hiddenZoneFits(items: items, toggleFrame: nil, spacerWidth: 0, leadingEdge: edge, zones: zones)
+        }
+        XCTAssertTrue(fits(edge: 1152, zones: [.hidden]))
+        XCTAssertFalse(fits(edge: 1152, zones: [.hidden, .alwaysHidden]))
+        XCTAssertTrue(fits(edge: 1122, zones: [.hidden, .alwaysHidden]))
+    }
+
+    func testNoRoomWhileShownIconsReachUnderTheAppMenus() {
+        let items = [
+            layoutItem("a", x: 1200, section: .shown),
+            layoutItem("h", x: 0, width: 48, section: .hidden, isOffscreen: true)
+        ]
+        func fits(spacerEnd: CGFloat) -> Bool {
+            let spacer = CGRect(x: spacerEnd - 4900, y: 0, width: 4900, height: 24)
+            return ShownZoneRoom.hiddenZoneFits(items: items, toggleFrame: nil, hiddenSpacerFrame: spacer, spacerWidth: 0, leadingEdge: 1152)
+        }
+        XCTAssertTrue(fits(spacerEnd: 1200))
+        XCTAssertFalse(fits(spacerEnd: 1100), "the scan leaves out covered icons between 1100 and 1200")
+    }
+
+    func testSingleIconLeavesItsZoneAndGoesBackToItsPlace() {
+        let order = ["clock", "a", "HS", "h1", "h2", "AHS"]
+        let out = MenuBarAgentLayout.order(order, placing: "h2", leftOf: false, "HS")
+        XCTAssertEqual(out, ["clock", "a", "h2", "HS", "h1", "AHS"])
+        XCTAssertEqual(out.flatMap { MenuBarAgentLayout.order($0, placing: "h2", leftOf: true, "h1") }, order)
+        XCTAssertNil(MenuBarAgentLayout.order(order, placing: "h1", leftOf: true, "gone"))
+    }
+
+    func testNeighborsOfAnOffscreenIconAreFound() {
+        let windows = [(1, 0, 20), (2, 20, 30), (3, 50, 5000)].map { id, x, width in
+            StatusWindowMover.StatusWindow(id: CGWindowID(id), pid: 1, frame: CGRect(x: x - 3000, y: 0, width: width, height: 24))
+        }
+        XCTAssertEqual(StatusWindowMover.neighbor(of: windows[1], on: .right, in: windows)?.id, 3)
+        XCTAssertEqual(StatusWindowMover.neighbor(of: windows[1], on: .left, in: windows)?.id, 1)
+        XCTAssertNil(StatusWindowMover.neighbor(of: windows[2], on: .right, in: windows))
+        XCTAssertEqual(StatusWindowMover.window(at: CGRect(x: -2980.5, y: 0, width: 30, height: 24), in: windows)?.id, 2)
+    }
+
+    func testGlobalShortcutIsShownLikeInMenus() {
+        XCTAssertEqual(GlobalShortcut(keyCode: 11, modifiers: [.command, .control, .shift], character: "b").displayName, "⌃⇧⌘B")
+        XCTAssertEqual(GlobalShortcut(keyCode: 49, modifiers: .option, character: " ").displayName, "⌥Space")
+        XCTAssertEqual(GlobalShortcut(keyCode: 96, modifiers: [], character: "\u{F708}").displayName, "F5")
+    }
+
+    func testGlobalShortcutRefusesKeysNeededForTyping() {
+        XCTAssertTrue(GlobalShortcut(keyCode: 11, modifiers: .option, character: "b").isUsable)
+        XCTAssertTrue(GlobalShortcut(keyCode: 96, modifiers: [], character: "").isUsable)
+        XCTAssertFalse(GlobalShortcut(keyCode: 11, modifiers: .shift, character: "b").isUsable)
+        XCTAssertFalse(GlobalShortcut(keyCode: 49, modifiers: [], character: " ").isUsable)
+    }
+
+    func testGlobalShortcutSurvivesSaving() throws {
+        var preferences = BarTidyPreferences()
+        XCTAssertNil(try JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)).toggleShortcut)
+        preferences.toggleShortcut = GlobalShortcut(keyCode: 11, modifiers: [.command, .option], character: "b")
+        XCTAssertEqual(try JSONDecoder().decode(BarTidyPreferences.self, from: JSONEncoder().encode(preferences)), preferences)
     }
 
     func testSpacersThatHaveNotMovedYetAreNotSettled() {

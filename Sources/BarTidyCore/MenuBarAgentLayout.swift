@@ -156,6 +156,21 @@ public enum MenuBarAgentLayout {
         order.filter { !fillKeys.values.contains($0) }.flatMap { key in [key] + (fillKeys[key].map { [$0] } ?? []) }
     }
 
+    /// Puts one key directly beside another.
+    /// - Parameters:
+    ///   - order: Keys, rightmost first.
+    ///   - key: The key to move.
+    ///   - isLeft: Side of `anchor` it goes to.
+    /// - Returns: The new order, or nil without `anchor`.
+    public static func order(_ order: [String], placing key: String, leftOf isLeft: Bool, _ anchor: String) -> [String]? {
+        var result = order.filter { $0 != key }
+        guard let index = result.firstIndex(of: anchor) else {
+            return nil
+        }
+        result.insert(key, at: isLeft ? index + 1 : index)
+        return result
+    }
+
     /// Plist key of a third-party status item.
     public static func statusKey(bundleID: String, autosaveName: String) -> String {
         statusPrefix + bundleID + keySeparator + autosaveName

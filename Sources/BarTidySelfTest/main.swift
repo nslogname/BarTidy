@@ -920,6 +920,27 @@ do {
     check(HostedMenuBarReader.isSynthetic(idA) && !HostedMenuBarReader.isSynthetic(2002),
           "Hosted: synthetic window IDs never look like real WindowServer IDs")
 
+    // Regression: an icon still reported at its old place while its zone closed got the collapsed spacer's width.
+    let barSlots = [CGRect(x: 555, y: 0, width: 856, height: 30), CGRect(x: 1411, y: 0, width: 44, height: 30)]
+    check(HostedMenuBarReader.slot(ofIconAt: CGRect(x: 1412, y: 0, width: 42, height: 30), in: barSlots) == barSlots[1],
+          "Hosted: an icon gets the exact frame of its slot")
+    check(HostedMenuBarReader.slot(ofIconAt: CGRect(x: 1300, y: 0, width: 56, height: 30), in: barSlots) == nil,
+          "Hosted: an icon never gets the frame of a collapsed spacer")
+
+    // Regression: a folded icon was forgotten when its app was relaunched, as the new process never showed it to Accessibility.
+    let foldedItem = MenuBarItemSnapshot(
+        windowID: idA, pid: 4242, bundleIdentifier: "com.example.app", ownerName: "App", windowTitle: "",
+        identity: MenuBarItemIdentity(ownerKey: "com.example.app"), frame: visible, isOffscreen: true,
+        isSystemImmovable: false, currentSection: .hidden
+    )
+    check(MenuBarScanner.currentPID(of: foldedItem, running: [(4242, "com.example.app"), (4243, "com.example.app")], takenPIDs: [4242]) == 4242,
+          "Hosted: a folded icon keeps its process while that runs")
+    check(MenuBarScanner.currentPID(of: foldedItem, running: [(77, "com.other.app"), (4300, "com.example.app")], takenPIDs: [4242, 77]) == 4300,
+          "Hosted: a folded icon follows its app to the new process after a relaunch")
+    check(MenuBarScanner.currentPID(of: foldedItem, running: [(4243, "com.example.app")], takenPIDs: [4242, 4243]) == nil
+          && MenuBarScanner.currentPID(of: foldedItem, running: [], takenPIDs: [4242]) == nil,
+          "Hosted: a second instance is no relaunch, and the icon of an app that quit has no process")
+
     // macOS 26: Control Center-hosted windows are attributed to the AX item they draw, nearest center first.
     let tahoeItems = [CGRect(x: 1000, y: 0, width: 24, height: 24), CGRect(x: 1024, y: 0, width: 30, height: 24), CGRect(x: -600, y: 0, width: 22, height: 24)]
     check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: tahoeItems) == 1,
@@ -928,6 +949,15 @@ do {
           "Tahoe: offscreen hidden windows match their offscreen items")
     check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: tahoeItems) == nil,
           "Tahoe: windows without an item stay unresolved")
+    var windowOwners = StatusWindowOwners()
+    let ownersStart = Date(timeIntervalSince1970: 0)
+    func windowOwner(_ found: pid_t?, after seconds: TimeInterval, running: Set<pid_t> = [10, 20]) -> pid_t? {
+        windowOwners.owner(of: 1, found: found, now: ownersStart.addingTimeInterval(seconds)) { running.contains($0) }
+    }
+    check(windowOwner(10, after: 0) == 10 && windowOwner(20, after: 1) == 10 && windowOwner(nil, after: 1.1) == 10 && windowOwner(10, after: 1.2) == 10,
+          "Tahoe: a window keeps its app while icons slide past each other")
+    check(windowOwner(20, after: 5) == 10 && windowOwner(20, after: 6.1) == 20, "Tahoe: a lasting finding corrects a wrong first one")
+    check(windowOwner(nil, after: 7, running: [10]) == nil, "Tahoe: an app that quit is forgotten")
 
     // macOS 27: MenuBarAgent positions (larger = further left) are rewritten with the fewest changes.
     typealias Slot = MenuBarAgentLayout.Slot
@@ -983,6 +1013,16 @@ do {
             isOffscreen: isOffscreen, isSystemImmovable: isFixed, currentSection: section, isCoveredByMenus: isCovered
         )
     }
+    // Regression: on a full bar a pill covered half an icon, and the cut-off picture replaced the good one.
+    let pillItem = layoutItem("p", x: 352, width: 55, section: .hidden)
+    func pillCrop(_ pillX: CGFloat) -> CGRect? {
+        IconCaptureEngine.cropFrame(for: pillItem, layout: HostedMenuBarReader.BarLayout(
+            slots: [CGRect(x: 352, y: 0, width: 55, height: 30), CGRect(x: 407, y: 0, width: 38, height: 30)],
+            liveActivities: [CGRect(x: pillX, y: 1.5, width: 47.5, height: 27)]
+        ))
+    }
+    check(pillCrop(390) == nil, "Previews: an icon covered by a pill keeps its old picture")
+    check(pillCrop(405) == CGRect(x: 352, y: 0, width: 53, height: 30), "Previews: a pill in an icon's margin is cut off")
     let toHidden = layoutItem("a", x: 1100, section: .hidden)
     let toAlways = layoutItem("b", x: 940, section: .alwaysHidden, isOffscreen: true)
     let folded = layoutItem("d", x: 1240, section: .alwaysHidden, isOffscreen: true)
@@ -1019,6 +1059,13 @@ do {
           "Room: an icon added in the draft takes its own width")
     check(ShownZoneRoom.remainingIcons(items: shown, draftShown: shown.map(\.id), toggleFrame: toggle, leadingEdge: 1210) == 0,
           "Room: a full bar has no room")
+    let always = layoutItem("z", x: 1000, width: 30, section: .alwaysHidden)
+    check(ShownZoneRoom.hiddenZoneFits(items: shown + [hidden, always], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1122, zones: [.hidden, .alwaysHidden])
+          && !ShownZoneRoom.hiddenZoneFits(items: shown + [hidden, always], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1123, zones: [.hidden, .alwaysHidden])
+          && ShownZoneRoom.hiddenZoneFits(items: shown + [hidden, always], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1152),
+          "Reveal: Always Hidden icons need room only when they are opened too")
+    check(!ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, hiddenSpacerFrame: CGRect(x: -3800, y: 0, width: 4900, height: 24), spacerWidth: 0, leadingEdge: 1152),
+          "Reveal: no room while Shown icons reach under the app menus")
     let dropped = layoutItem("s", x: 1240, section: .shown, isOffscreen: true)
     check(ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1152), "Reveal: a zone that just fits opens in the bar")
     check(!ShownZoneRoom.hiddenZoneFits(items: shown + [hidden], toggleFrame: toggle, spacerWidth: 0, leadingEdge: 1153), "Reveal: a zone 1pt too wide does not fit")
@@ -1068,6 +1115,29 @@ do {
     check(gapItem.isGap && gapItem.id == gapPreferences.gaps[0].persistenceKey && !shown[0].isGap, "Gap: told apart from icons")
     check(ShownZoneRoom.remainingIcons(items: [shown[0], gapItem], draftShown: [shown[0].id, gapItem.id], toggleFrame: nil, leadingEdge: 1080) == 5,
           "Gap: takes room without counting as a typical icon")
+    let rightToLeft = ["clock", "a", "HS", "h1", "h2", "AHS"]
+    let out = MenuBarAgentLayout.order(rightToLeft, placing: "h2", leftOf: false, "HS")
+    check(out == ["clock", "a", "h2", "HS", "h1", "AHS"] && out.flatMap { MenuBarAgentLayout.order($0, placing: "h2", leftOf: true, "h1") } == rightToLeft
+          && MenuBarAgentLayout.order(rightToLeft, placing: "h1", leftOf: true, "gone") == nil,
+          "Reveal: a single icon leaves its zone and goes back to its place")
+    let statusWindows = [(1, 0, 20), (2, 20, 30), (3, 50, 5000)].map { id, x, width in
+        StatusWindowMover.StatusWindow(id: CGWindowID(id), pid: 1, frame: CGRect(x: x - 3000, y: 0, width: width, height: 24))
+    }
+    check(StatusWindowMover.neighbor(of: statusWindows[1], on: .right, in: statusWindows)?.id == 3
+          && StatusWindowMover.neighbor(of: statusWindows[1], on: .left, in: statusWindows)?.id == 1
+          && StatusWindowMover.neighbor(of: statusWindows[2], on: .right, in: statusWindows) == nil,
+          "Reveal: an offscreen icon's neighbors are found")
+    let shortcut = GlobalShortcut(keyCode: 11, modifiers: [.command, .control, .shift], character: "b")
+    check(shortcut.displayName == "⌃⇧⌘B" && GlobalShortcut(keyCode: 49, modifiers: .option, character: " ").displayName == "⌥Space"
+          && GlobalShortcut(keyCode: 96, modifiers: [], character: "\u{F708}").displayName == "F5", "Shortcut: shown like in menus")
+    check(shortcut.isUsable && GlobalShortcut(keyCode: 96, modifiers: [], character: "").isUsable
+          && !GlobalShortcut(keyCode: 11, modifiers: .shift, character: "b").isUsable && !GlobalShortcut(keyCode: 49, modifiers: [], character: " ").isUsable,
+          "Shortcut: keys needed for typing are refused")
+    var shortcutPreferences = BarTidyPreferences()
+    shortcutPreferences.toggleShortcut = shortcut
+    check((try? JSONDecoder().decode(BarTidyPreferences.self, from: JSONEncoder().encode(shortcutPreferences))) == shortcutPreferences
+          && (try? JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)))?.toggleShortcut == nil,
+          "Shortcut: survives saving, and older preferences have none")
     check((try? JSONDecoder().decode(BarTidyPreferences.self, from: Data("{}".utf8)))?.expandsWhileDragging == true,
           "Drag: older preferences reveal the zones by default")
 }

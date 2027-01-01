@@ -229,6 +229,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var alwaysHiddenEnabled: Bool = true
     /// Automatically expand when hovering over the BarTidy toggle icon.
     public var hoverToExpand: Bool = false
+    /// Key combination that does the same as a click on the BarTidy toggle icon, from any app.
+    public var toggleShortcut: GlobalShortcut?
     /// Reveal every zone while the user ⌘-drags an icon in the menu bar.
     public var expandsWhileDragging: Bool = true
     /// macOS 27+: gaps between icons.
@@ -263,6 +265,7 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.iconStyle = try c.decodeIfPresent(MenuBarIconStyle.self, forKey: .iconStyle) ?? .captured
         self.alwaysHiddenEnabled = try c.decodeIfPresent(Bool.self, forKey: .alwaysHiddenEnabled) ?? true
         self.hoverToExpand = try c.decodeIfPresent(Bool.self, forKey: .hoverToExpand) ?? false
+        self.toggleShortcut = try c.decodeIfPresent(GlobalShortcut.self, forKey: .toggleShortcut)
         self.expandsWhileDragging = try c.decodeIfPresent(Bool.self, forKey: .expandsWhileDragging) ?? true
         self.gaps = try c.decodeIfPresent([MenuBarGap].self, forKey: .gaps) ?? []
         self.showsZoneDividers = try c.decodeIfPresent(Bool.self, forKey: .showsZoneDividers) ?? false

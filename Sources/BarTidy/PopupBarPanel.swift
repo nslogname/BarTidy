@@ -8,11 +8,13 @@ import BarTidyCore
 @MainActor
 public final class PopupBarPanel: NSPanel {
     private weak var appState: AppState?
+    private let hosting: NSHostingView<PopupBarContentView>
     private var outsideClickMonitor: Any?
     private var localKeyMonitor: Any?
 
     public init(appState: AppState) {
         self.appState = appState
+        hosting = NSHostingView(rootView: PopupBarContentView(appState: appState))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -29,15 +31,18 @@ public final class PopupBarPanel: NSPanel {
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
 
-        let hosting = NSHostingView(rootView: PopupBarContentView(appState: appState))
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         contentView = hosting
     }
 
     public func show(anchoredTo toggleRectAppKit: CGRect?) {
-        contentView?.layoutSubtreeIfNeeded()
-        let fitting = contentView?.fittingSize ?? NSSize(width: 320, height: 40)
+        // SwiftUI picks up changed icons only later, so without this the size would be that of the old ones.
+        if let appState {
+            hosting.rootView = PopupBarContentView(appState: appState)
+        }
+        hosting.layoutSubtreeIfNeeded()
+        let fitting = hosting.fittingSize
         let width = max(180, min(fitting.width, 760))
         let height: CGFloat = 40
 
@@ -124,15 +129,18 @@ private struct GlassBackdropView: NSViewRepresentable {
 
 private struct PopupBarContentView: View {
     @ObservedObject var appState: AppState
-    private var displayedItems: [MenuBarItemSnapshot] {
+    private var hiddenItems: [MenuBarItemSnapshot] {
         appState.orderedItems(in: .hidden).filter { !$0.isGap }
+    }
+    private var alwaysHiddenItems: [MenuBarItemSnapshot] {
+        appState.popupShowsAlwaysHidden ? appState.orderedItems(in: .alwaysHidden).filter { !$0.isGap } : []
     }
 
     private let cornerShape = RoundedRectangle(cornerRadius: 11, style: .continuous)
 
     var body: some View {
         HStack(spacing: 2) {
-            if displayedItems.isEmpty {
+            if hiddenItems.isEmpty && alwaysHiddenItems.isEmpty {
                 HStack(spacing: 6) {
                     Image(systemName: "menubar.rectangle")
                         .foregroundStyle(.white.opacity(0.75))
@@ -144,18 +152,15 @@ private struct PopupBarContentView: View {
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 2) {
-                        ForEach(displayedItems) { item in
-                            PopupIconButton(
-                                item: item,
-                                language: appState.preferences.language,
-                                icon: appState.displayIcon(for: item),
-                                onClick: { clickType in
-                                    Task {
-                                        await appState.forwardPopupClick(to: item, clickType: clickType)
-                                    }
-                                }
-                            )
+                        ForEach(alwaysHiddenItems, content: iconButton)
+                        if !hiddenItems.isEmpty && !alwaysHiddenItems.isEmpty {
+                            // Always Hidden is on the left, as in the menu bar.
+                            Capsule()
+                                .fill(Color.white.opacity(0.35))
+                                .frame(width: 1, height: 18)
+                                .padding(.horizontal, 5)
                         }
+                        ForEach(hiddenItems, content: iconButton)
                     }
                     .padding(.horizontal, 8)
                 }
@@ -176,6 +181,19 @@ private struct PopupBarContentView: View {
             cornerShape
                 .strokeBorder(Color.white.opacity(0.22), lineWidth: 0.75)
         }
+    }
+
+    private func iconButton(_ item: MenuBarItemSnapshot) -> some View {
+        PopupIconButton(
+            item: item,
+            language: appState.preferences.language,
+            icon: appState.displayIcon(for: item),
+            onClick: { clickType in
+                Task {
+                    await appState.forwardPopupClick(to: item, clickType: clickType)
+                }
+            }
+        )
     }
 }
 

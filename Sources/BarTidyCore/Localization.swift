@@ -171,6 +171,11 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case labelExpandMode
     case toggleAlwaysHidden
     case toggleHoverExpand
+    case labelToggleShortcut
+    case shortcutNone
+    case shortcutRecording
+    case shortcutClear
+    case shortcutTaken
     case togglePopupAutoCollapse
     case labelAutoCollapseDelay
     case autoCollapseOff
@@ -963,6 +968,41 @@ public enum L10n {
             .en: "Auto-expand on hover",
             .ja: "アイコンへのホバーで自動展開",
             .ko: "아이콘에 마우스를 올리면 자동 펼치기"
+        ],
+        .labelToggleShortcut: [
+            .zhHans: "展开 / 收起的全局快捷键",
+            .zhHant: "展開 / 收合的全域快速鍵",
+            .en: "Global shortcut to show or hide",
+            .ja: "開閉のグローバルショートカット",
+            .ko: "펼치기/접기 전역 단축키"
+        ],
+        .shortcutNone: [
+            .zhHans: "点击设置",
+            .zhHant: "點擊設定",
+            .en: "Record Shortcut",
+            .ja: "クリックして設定",
+            .ko: "클릭하여 설정"
+        ],
+        .shortcutRecording: [
+            .zhHans: "请按下快捷键…",
+            .zhHant: "請按下快速鍵…",
+            .en: "Press keys…",
+            .ja: "キーを押してください…",
+            .ko: "키를 누르세요…"
+        ],
+        .shortcutClear: [
+            .zhHans: "清除快捷键",
+            .zhHant: "清除快速鍵",
+            .en: "Clear Shortcut",
+            .ja: "ショートカットを消去",
+            .ko: "단축키 지우기"
+        ],
+        .shortcutTaken: [
+            .zhHans: "这个组合已被系统占用，请换一个。",
+            .zhHant: "這個組合已被系統占用，請換一個。",
+            .en: "macOS already uses these keys. Choose different ones.",
+            .ja: "このキーは macOS が使用しています。別のキーを選んでください。",
+            .ko: "macOS에서 이미 사용하는 키입니다. 다른 키를 선택하세요."
         ],
         .togglePopupAutoCollapse: [
             .zhHans: "二级悬浮条点击图标后自动收起",

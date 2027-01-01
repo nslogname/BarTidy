@@ -33,6 +33,15 @@ public final class IconCaptureEngine {
 
     private static let hostedBarMaxHeight: CGFloat = 64
 
+    /// Empty space macOS leaves on each side of a status item's drawing.
+    private nonisolated static let iconMargin: CGFloat = 7
+
+    /// macOS 27+: pause between two captures of the menu bar that are compared, and how often to compare at most, as a
+    /// clock or an animated icon may never stand still.
+    private static let stillCheckInterval: UInt64 = 60_000_000
+
+    private static let stillCheckCount = 8
+
     /// The macOS capture service sometimes never answers. Callers block layout changes while they wait for icons.
     private static let captureTimeout: TimeInterval = 3
 
@@ -181,7 +190,8 @@ public final class IconCaptureEngine {
 
             // macOS 27+: icons live inside MenuBarAgent's single menu bar window, so crop them from one capture.
             if let hostedBar, let hostedLayout, !item.isOffscreen,
-               let captured = Self.crop(Self.cropFrame(for: item, layout: hostedLayout), from: hostedBar.image, barFrame: hostedBar.frame, scale: scale) {
+               let area = Self.cropFrame(for: item, layout: hostedLayout),
+               let captured = Self.crop(area, from: hostedBar.image, barFrame: hostedBar.frame, scale: scale) {
                 store(captured, for: key)
                 result[key] = captured
                 continue
@@ -234,13 +244,15 @@ public final class IconCaptureEngine {
     /// - Parameters:
     ///   - item: Visible hosted item.
     ///   - layout: Bar layout from `HostedMenuBarReader.readBarLayout()`.
-    /// - Returns: The area to crop, falling back to the item frame when no slot matches.
-    private static func cropFrame(for item: MenuBarItemSnapshot, layout: HostedMenuBarReader.BarLayout) -> CGRect {
+    /// - Returns: The area to crop, falling back to the item frame when no slot matches. Nil when a pill covers more than
+    ///   the icon's margin: on a full menu bar macOS draws pills over icons.
+    public nonisolated static func cropFrame(for item: MenuBarItemSnapshot, layout: HostedMenuBarReader.BarLayout) -> CGRect? {
         var area = item.frame
         if item.bundleIdentifier != HostedMenuBarReader.menuBarAgentBundleID,
-           let slot = layout.slots.first(where: { $0.minX <= item.frame.midX && item.frame.midX < $0.maxX }) {
+           let slot = HostedMenuBarReader.slot(ofIconAt: item.frame, in: layout.slots) {
             area = slot
         }
+        let fullWidth = area.width
         for pill in layout.liveActivities where pill.maxX > area.minX && pill.minX < area.maxX {
             if pill.midX < area.midX {
                 area = CGRect(x: pill.maxX, y: area.minY, width: area.maxX - pill.maxX, height: area.height)
@@ -248,6 +260,7 @@ public final class IconCaptureEngine {
                 area = CGRect(x: area.minX, y: area.minY, width: pill.minX - area.minX, height: area.height)
             }
         }
+        guard fullWidth - area.width <= iconMargin else { return nil }
         return area
     }
 
@@ -271,9 +284,15 @@ public final class IconCaptureEngine {
         config.showsCursor = false
         config.backgroundColor = .clear
         do {
-            let image = try await Self.captureImage(
-                filter: SCContentFilter(desktopIndependentWindow: bar), configuration: config
-            )
+            // Icons report their final frames while they still slide, so only a picture that no longer changes fits them.
+            var image = try await Self.captureImage(filter: SCContentFilter(desktopIndependentWindow: bar), configuration: config)
+            for _ in 0..<Self.stillCheckCount {
+                try? await Task.sleep(nanoseconds: Self.stillCheckInterval)
+                let next = try await Self.captureImage(filter: SCContentFilter(desktopIndependentWindow: bar), configuration: config)
+                let isStill = next.dataProvider?.data == image.dataProvider?.data
+                image = next
+                if isStill { break }
+            }
             return (image, bar.frame)
         } catch {
             hasTimedOut = error is Deadline.Exceeded

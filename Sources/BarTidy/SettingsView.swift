@@ -160,6 +160,16 @@ private struct GeneralPreferencesView: View {
 
                 Toggle(appState.t(.toggleHoverExpand), isOn: $appState.preferences.hoverToExpand)
 
+                LabeledContent {
+                    ShortcutRecorder(appState: appState)
+                } label: {
+                    Text(appState.t(.labelToggleShortcut))
+                    if appState.isToggleShortcutRejected {
+                        Text(appState.t(.shortcutTaken))
+                            .foregroundStyle(.red)
+                    }
+                }
+
                 if ProtectionIndicator.isSupported {
                     Picker(selection: Binding(
                         get: { appState.protectionIndicatorStyle },

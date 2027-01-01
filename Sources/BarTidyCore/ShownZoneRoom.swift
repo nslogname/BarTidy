@@ -28,26 +28,31 @@ public enum ShownZoneRoom {
         return max(0, Int((leftmost - leadingEdge - added + removed) / typicalWidth))
     }
 
-    /// Whether the Hidden zone can open in the menu bar without macOS dropping icons.
+    /// Whether hidden zones can open in the menu bar without macOS dropping icons.
     /// - Parameters:
     ///   - items: The latest scan. Collapsed icons keep the width they had when they were last visible.
     ///   - toggleFrame: Frame of the ••• toggle.
-    ///   - spacerWidth: Width of the opened hidden spacer, which stands between the two zones.
+    ///   - hiddenSpacerFrame: Up to macOS 26: the spacer that ends where Shown begins. The scan leaves out Shown icons
+    ///     that are covered by app menus, so the icons alone would suggest room where there is none.
+    ///   - spacerWidth: Width of the opened spacers, which stand between the zones.
     ///   - leadingEdge: Where the room for icons starts.
+    ///   - zones: The zones to open.
     public static func hiddenZoneFits(
         items: [MenuBarItemSnapshot],
         toggleFrame: CGRect?,
+        hiddenSpacerFrame: CGRect? = nil,
         spacerWidth: CGFloat,
-        leadingEdge: CGFloat
+        leadingEdge: CGFloat,
+        zones: Set<MenuBarSection> = [.hidden]
     ) -> Bool {
         let shown = items.filter { $0.currentSection == .shown }
         guard !shown.contains(where: \.isOffscreen) else {
             return false
         }
-        guard let leftmost = (shown.map(\.frame.minX) + [toggleFrame?.minX].compactMap { $0 }).min() else {
+        guard let leftmost = (shown.map(\.frame.minX) + [toggleFrame?.minX, hiddenSpacerFrame?.maxX].compactMap { $0 }).min() else {
             return true
         }
-        let needed = items.filter { $0.currentSection == .hidden }.map(\.frame.width).reduce(spacerWidth, +)
+        let needed = items.filter { zones.contains($0.currentSection) }.map(\.frame.width).reduce(spacerWidth, +)
         return needed <= leftmost - leadingEdge
     }
 }

@@ -53,6 +53,8 @@ public enum HostedMenuBarReader {
 
     private static let restartSettleDelay: UInt64 = 3_000_000_000
 
+    private static let slotWidthTolerance: CGFloat = 4
+
     /// FNV-1a 32-bit offset basis and prime.
     private static let fnvOffsetBasis: UInt32 = 0x811C_9DC5
 
@@ -68,9 +70,7 @@ public enum HostedMenuBarReader {
         }
         let slots = readBarLayout().slots
         return entries.map { entry in
-            // An app reports its icon up to 2pt wider or narrower than its slot, which adds up over a whole zone.
-            guard entry.bundleID != menuBarAgentBundleID,
-                  let slot = slots.first(where: { $0.minX <= entry.frame.midX && entry.frame.midX < $0.maxX }) else {
+            guard entry.bundleID != menuBarAgentBundleID, let slot = slot(ofIconAt: entry.frame, in: slots) else {
                 return entry
             }
             return Entry(
@@ -78,6 +78,17 @@ public enum HostedMenuBarReader {
                 accessibilityDescription: entry.accessibilityDescription, frame: slot
             )
         }
+    }
+
+    /// The slot MenuBarAgent draws an icon in. An app reports its icon up to 2pt wider or narrower than that, which adds
+    /// up over a whole zone.
+    /// - Parameters:
+    ///   - frame: The icon's frame as its app reports it.
+    ///   - slots: See `BarLayout.slots`.
+    /// - Returns: Nil when the slot there is of another size: while a zone closes, the app still reports the old place,
+    ///   which BarTidy's collapsed spacer already covers.
+    public static func slot(ofIconAt frame: CGRect, in slots: [CGRect]) -> CGRect? {
+        slots.first { $0.minX <= frame.midX && frame.midX < $0.maxX && abs($0.width - frame.width) <= slotWidthTolerance }
     }
 
     /// Reads the visible status items of the given apps only.
@@ -96,6 +107,11 @@ public enum HostedMenuBarReader {
         public let slots: [CGRect]
         /// Drawn extent of Live Activity pills, which paint a few points into the neighboring slot.
         public let liveActivities: [CGRect]
+
+        public init(slots: [CGRect], liveActivities: [CGRect]) {
+            self.slots = slots
+            self.liveActivities = liveActivities
+        }
     }
 
     /// Reads MenuBarAgent's slot and Live Activity frames.

@@ -44,6 +44,8 @@ public final class AppState: ObservableObject {
     @Published public var isPopupBarVisible: Bool = false {
         didSet { statusBar.setPopupBarShown(isPopupBarVisible) }
     }
+    /// Whether the Popup Bar lists the Always Hidden icons too, after an Option-click on the toggle.
+    @Published public private(set) var popupShowsAlwaysHidden = false
     @Published public var isReconciling: Bool = false
     @Published public var applyProgressText: String? = nil
     @Published public var draftOrder: [MenuBarSection: [String]] = [.shown: [], .hidden: [], .alwaysHidden: []]
@@ -107,6 +109,8 @@ public final class AppState: ObservableObject {
     private nonisolated static let revealPollCount = 25
     private static let spacerPollInterval: UInt64 = 20_000_000
     private static let spacerPollCount = 25
+    /// How many checks in a row must find every icon in the same place before the next one is moved.
+    private static let stillCheckCount = 4
 
     private var lastMenuBarAgentRestart: Date?
 
@@ -164,6 +168,11 @@ public final class AppState: ObservableObject {
 
     private let dragMonitor = MenuBarDragMonitor()
 
+    private let toggleHotKey = GlobalHotKey()
+
+    /// The combination last chosen in Settings is taken by macOS, so the previous one stays.
+    @Published public private(set) var isToggleShortcutRejected = false
+
     private var isMenuBarDragActive = false
 
     /// Zones open before a ⌘-drag revealed them all; nil once the user or auto-collapse changed them again.
@@ -220,6 +229,21 @@ public final class AppState: ObservableObject {
     private var overflowStackReadDate: Date = .distantPast
 
     private static let overflowStackMaxAge: TimeInterval = 1
+
+    private lazy var iconRevealer = IconRevealer(statusBar: statusBar) { [weak self] order, positions in
+        self?.writeMenuBarAgentOrder(order, positions: positions) != nil
+    }
+
+    private var returnIconTask: Task<Void, Never>?
+
+    /// Runs while the last icon goes back. A click meanwhile waits for it instead of being ignored.
+    private var putBackTask: Task<Void, Never>?
+
+    /// How long a clicked Popup Bar icon or its zone stays in the menu bar, if its menu is closed by then.
+    private static let collapseDelayAfterPopupClick: Double = 5
+
+    /// How often to check whether the menu of a clicked icon has closed.
+    private static let popupPollInterval: Duration = .milliseconds(500)
 
     private var popupPanel: PopupBarPanel?
     private var lastToggleDate: Date = .distantPast
@@ -303,6 +327,12 @@ public final class AppState: ObservableObject {
         dragMonitor.onBegan = { [weak self] in self?.menuBarDragBegan() }
         dragMonitor.onEnded = { [weak self] in self?.menuBarDragEnded() }
         dragMonitor.start()
+        toggleHotKey.onPress = { [weak self] in
+            Task { @MainActor [weak self] in
+                await self?.handleToggleAction(includeAlwaysHidden: false)
+            }
+        }
+        resumeToggleShortcut()
 
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 600_000_000)
@@ -328,6 +358,8 @@ public final class AppState: ObservableObject {
         MenuBarAgentLayout.removePositions(reservedItemKeys)
         watchdog.stop()
         popupPanel?.hidePanel()
+        returnIconTask?.cancel()
+        iconRevealer.putBackBeforeQuitting()
         updateWindowController.close()
         statusBar.resetAllSpacersForTermination()
     }
@@ -451,6 +483,28 @@ public final class AppState: ObservableObject {
         }
     }
 
+    // MARK: - Global Shortcut
+
+    public func setToggleShortcut(_ shortcut: GlobalShortcut?) {
+        isToggleShortcutRejected = !toggleHotKey.register(shortcut)
+        if isToggleShortcutRejected {
+            resumeToggleShortcut()
+        } else {
+            preferences.toggleShortcut = shortcut
+        }
+    }
+
+    public func suspendToggleShortcut() {
+        isToggleShortcutRejected = false
+        _ = toggleHotKey.register(nil)
+    }
+
+    public func resumeToggleShortcut() {
+        if !toggleHotKey.register(preferences.toggleShortcut) {
+            log(.warning, "全局快捷键 \(preferences.toggleShortcut?.displayName ?? "") 已被系统占用，暂时无法使用")
+        }
+    }
+
     // MARK: - Software Updates
 
     public func checkForUpdates(interactive: Bool) async {
@@ -561,6 +615,9 @@ public final class AppState: ObservableObject {
     }
 
     public func syncDraftFromLive(force: Bool = false) {
+        // An icon from a Popup Bar click is only out for a moment: applying a draft with its current place would keep it
+        // there for good. Putting it back updates the draft.
+        guard force || iconRevealer.revealedItem == nil else { return }
         if hasPendingDraftChanges && !force {
             let liveKeys = Set(items.map { $0.identity.persistenceKey }).union([NewItemPlacement.markerKey])
             var updated = draftOrder
@@ -713,7 +770,10 @@ public final class AppState: ObservableObject {
     }
 
     public func discardDraftChanges() {
-        syncDraftFromLive(force: true)
+        Task {
+            await returnRevealedIcon()
+            syncDraftFromLive(force: true)
+        }
     }
 
     private func recomputeDraftDirtyFlag() {
@@ -724,6 +784,7 @@ public final class AppState: ObservableObject {
     /// Commits the user's edited draft layout to the real macOS menu bar in a single minimal-diff batch.
     public func applyDraftChanges() async {
         guard !isReconciling else { return }
+        await returnRevealedIcon()
         refreshPermissions()
 
         // 1. Persist desired rules & order.
@@ -802,33 +863,34 @@ public final class AppState: ObservableObject {
             return liveItems.first(where: { $0.identity.persistenceKey == key })
         }
 
-        let moverRef = self.mover
-        var completedAllSteps = true
+        let plannedItems = items
+        var moves: [ZoneMove] = []
         for (idx, step) in steps.enumerated() {
             applyProgressText = tf(.progressApplyingFormat, idx + 1, steps.count)
 
             let geometry = statusBar.currentGeometry()
-            guard SectionClassifier.isGeometryConsistent(geometry) else {
-                log(.warning, "隔板几何异常，提前结束本次应用")
-                completedAllSteps = false
-                break
-            }
-
             let liveItems = scanMovableItems()
-            guard let liveItem = resolveLiveItem(forKey: step.itemKey, in: liveItems) else {
+            let neighbor = step.beforeItemKey.flatMap { resolveLiveItem(forKey: $0, in: liveItems) }
+            let plannedNeighbor = step.beforeItemKey.flatMap { resolveLiveItem(forKey: $0, in: plannedItems) }
+            guard SectionClassifier.isGeometryConsistent(geometry),
+                  let liveItem = resolveLiveItem(forKey: step.itemKey, in: liveItems),
+                  neighbor != nil || plannedNeighbor == nil else {
+                // Covered by app menus, or next to an icon that is; `finish` moves it.
+                if let item = resolveLiveItem(forKey: step.itemKey, in: plannedItems) {
+                    moves.append(ZoneMove(item: item, section: step.destinationSection, neighborID: plannedNeighbor?.windowID, dragOutcome: nil))
+                }
                 continue
             }
 
             let targetPoint: CGPoint?
-            if let beforeKey = step.beforeItemKey,
-               let neighbor = resolveLiveItem(forKey: beforeKey, in: liveItems),
-               !neighbor.isOffscreen {
+            if let neighbor, !neighbor.isOffscreen {
                 if liveItem.currentSection == step.destinationSection,
                    liveItem.frame.maxX <= neighbor.frame.minX + 4,
                    neighbor.frame.minX - liveItem.frame.maxX <= 10 {
-                    continue
+                    targetPoint = nil
+                } else {
+                    targetPoint = CGPoint(x: max(geometry.screenBounds.minX + 16, neighbor.frame.minX - 4), y: neighbor.frame.midY)
                 }
-                targetPoint = CGPoint(x: max(geometry.screenBounds.minX + 16, neighbor.frame.minX - 4), y: neighbor.frame.midY)
             } else if liveItem.currentSection == step.destinationSection && !liveItem.isOffscreen {
                 // Intra-section move to the rightmost movable slot of this section (nil if already rightmost).
                 targetPoint = SectionClassifier.intraSectionRightmostDropPoint(
@@ -842,36 +904,44 @@ public final class AppState: ObservableObject {
                 targetPoint = SectionClassifier.dropPoint(for: step.destinationSection, geometry: geometry)
             }
 
-            guard let dropPt = targetPoint else { continue }
-            let bounds = geometry.screenBounds
-            let outcome = await Task.detached(priority: .userInitiated) {
-                moverRef.move(item: liveItem, to: dropPt, screenBounds: bounds)
-            }.value
-
-            reconciler.recordMoveOutcome(for: liveItem.identity, outcome: outcome)
-            if case .moved = outcome {
-                log(.info, "已应用：\(liveItem.displayName) → \(step.destinationSection.displayTitle)")
-            } else {
-                log(.warning, "移动 \(liveItem.displayName) 未完全生效：\(outcome)")
+            // Without a drop point the icon already seems to be in place; `finish` checks that.
+            var outcome = IconMoveOutcome.moved(newFrame: liveItem.frame)
+            if let targetPoint {
+                outcome = await drag(liveItem, to: targetPoint, screenBounds: geometry.screenBounds)
             }
-
-            try? await Task.sleep(nanoseconds: 85_000_000)
+            moves.append(ZoneMove(item: liveItem, section: step.destinationSection, neighborID: neighbor?.windowID, dragOutcome: outcome))
         }
 
         if permissions.screenRecordingGranted {
             await captureIcons(of: scanCurrentItems())
         }
 
+        statusBar.setExpanded(hidden: false, alwaysHidden: false)
+        await waitForSpacers(atLeast: 200_000_000)
+        var failedCount = 0
+        for move in moves {
+            let outcome = await finish(move)
+            reconciler.recordMoveOutcome(for: move.item.identity, outcome: outcome)
+            if case .moved = outcome {
+                log(.info, "已应用：\(move.item.displayName) → \(move.section.displayTitle)")
+            } else {
+                failedCount += 1
+                log(.warning, "移动 \(move.item.displayName) 未完全生效：\(outcome)")
+            }
+        }
+
         statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
         syncExpansionPublishedState()
-        await waitForSpacers(atLeast: 200_000_000)
+        if prevHidden || prevAlways {
+            await waitForSpacers(atLeast: 200_000_000)
+        }
 
         self.items = scanCurrentItems()
         syncDraftFromLive(force: true)
-        if completedAllSteps {
+        if failedCount == 0 {
             log(.healed, "布局应用完成（共处理 \(steps.count) 步调整）")
         } else {
-            log(.warning, "布局应用未完成（共 \(steps.count) 步，已中途停止），可再次点击应用重试")
+            log(.warning, "布局应用未完成（共 \(steps.count) 步，\(failedCount) 步未生效），可再次点击应用重试")
         }
     }
 
@@ -880,17 +950,20 @@ public final class AppState: ObservableObject {
     public func handleToggleAction(includeAlwaysHidden: Bool) async {
         // Reconcile / apply / preview refresh restore their own saved expansion state when they finish,
         // which would silently undo a toggle made mid-operation.
+        await putBackTask?.value
         guard !isReconciling else { return }
         let now = Date()
         guard now.timeIntervalSince(lastToggleDate) >= 0.12 else { return }
         lastToggleDate = now
+        await returnRevealedIcon()
 
-        if includeAlwaysHidden || !usesPopupBar() {
+        let includesAlwaysHidden = includeAlwaysHidden && preferences.alwaysHiddenEnabled
+        if !usesPopupBar(includingAlwaysHidden: includesAlwaysHidden) {
             if isPopupBarVisible {
                 hidePopupBar()
             }
 
-            if includeAlwaysHidden && preferences.alwaysHiddenEnabled {
+            if includesAlwaysHidden {
                 let targetState = !isAlwaysHiddenExpanded
                 setExpansionState(hidden: targetState, alwaysHidden: targetState)
             } else {
@@ -906,18 +979,18 @@ public final class AppState: ObservableObject {
             return
         }
 
-        if isPopupBarVisible {
+        if isPopupBarVisible, popupShowsAlwaysHidden || !includesAlwaysHidden {
             hidePopupBar()
         } else if isHiddenExpanded {
-            // Opened by an Option-click; one more click closes the zones like in inline mode.
+            // Opened for a click in the Popup Bar; one more click closes the zones like in inline mode.
             collapseAll()
         } else {
-            showPopupBarInstant()
+            showPopupBarInstant(includingAlwaysHidden: includesAlwaysHidden)
         }
     }
 
     /// Whether a click on the toggle is about the Popup Bar rather than the zone in the menu bar.
-    private func usesPopupBar() -> Bool {
+    private func usesPopupBar(includingAlwaysHidden: Bool) -> Bool {
         switch preferences.expandMode {
         case .inline: return false
         case .popupBar: return true
@@ -927,19 +1000,22 @@ public final class AppState: ObservableObject {
             return !ShownZoneRoom.hiddenZoneFits(
                 items: items,
                 toggleFrame: statusBar.toggleSlotFrameCG(),
-                spacerWidth: statusBar.openedHiddenSpacerWidth(),
-                leadingEdge: edge
+                hiddenSpacerFrame: statusBar.hiddenSpacerWindowFrame(),
+                spacerWidth: statusBar.openedHiddenSpacerWidth() + (includingAlwaysHidden ? statusBar.openedAlwaysHiddenSpacerWidth() : 0),
+                leadingEdge: edge,
+                zones: includingAlwaysHidden ? [.hidden, .alwaysHidden] : [.hidden]
             )
         }
     }
 
-    public func showPopupBarInstant() {
+    public func showPopupBarInstant(includingAlwaysHidden: Bool = false) {
         if items.isEmpty {
             refreshItemsOnly()
         }
         if popupPanel == nil {
             popupPanel = PopupBarPanel(appState: self)
         }
+        popupShowsAlwaysHidden = includingAlwaysHidden
         isPopupBarVisible = true
         popupPanel?.show(anchoredTo: statusBar.toggleScreenFrameAppKit())
 
@@ -951,18 +1027,22 @@ public final class AppState: ObservableObject {
 
     /// Runs while the Popup Bar is already on screen, so it must not block the main thread.
     private func refreshPopupBarIcons() async {
-        // On the hosted bar, items folded since the last scan still carry their old frames; rescan so
-        // they are marked offscreen and keep their cached icons instead of cropping empty bar space.
-        if statusBar.isHostedMenuBar() {
-            let ownPID = getpid()
-            let entries = await Task.detached(priority: .userInitiated) {
-                HostedMenuBarReader.readVisibleEntries(excluding: ownPID)
-            }.value
-            // Outdated once a zone opened or icons moved in the meantime.
-            guard !Task.isCancelled, isPopupBarVisible, !isHiddenExpanded, !isReconciling else { return }
-            items = scanCurrentItems(hostedEntries: entries)
+        guard statusBar.isHostedMenuBar() else {
+            // macOS 26 refuses to capture hidden icons, and trying can swallow the next click on the menu bar.
+            if #available(macOS 26, *) { return }
+            await captureIcons(of: orderedItems(in: .hidden) + (popupShowsAlwaysHidden ? orderedItems(in: .alwaysHidden) : []))
+            return
         }
-        await captureIcons(of: orderedItems(in: .hidden))
+        // On the hosted bar, items folded since the last scan still carry their old frames; rescan so they are marked
+        // offscreen. They keep their cached icons: folded ones cannot be captured, and macOS sometimes drops a click on
+        // the menu bar right after it was captured.
+        let ownPID = getpid()
+        let entries = await Task.detached(priority: .userInitiated) {
+            HostedMenuBarReader.readVisibleEntries(excluding: ownPID)
+        }.value
+        // Outdated once a zone opened or icons moved in the meantime.
+        guard !Task.isCancelled, isPopupBarVisible, !isHiddenExpanded, !isReconciling else { return }
+        items = scanCurrentItems(hostedEntries: entries)
     }
 
     private func captureIcons(of items: [MenuBarItemSnapshot]) async {
@@ -997,9 +1077,19 @@ public final class AppState: ObservableObject {
         }
 
         hidePopupBar()
+        // Scheduled for the last icon; it would meet this one before its menu is open.
+        returnIconTask?.cancel()
+        await returnRevealedIcon()
+        rememberWindowsBeforeExpansion()
+        if await revealAlone(item) {
+            await forwardClick(clickType, to: item)
+            if preferences.collapseAfterPopupClick {
+                scheduleIconReturn()
+            }
+            return
+        }
 
         let needAlways = (item.currentSection == .alwaysHidden)
-        rememberWindowsBeforeExpansion()
         statusBar.setExpanded(hidden: true, alwaysHidden: needAlways)
         syncExpansionPublishedState()
 
@@ -1017,10 +1107,16 @@ public final class AppState: ObservableObject {
                 ?? freshItems.first(where: { $0.identity == item.identity })
                 ?? item
         }
-        let geometry = statusBar.currentGeometry()
+        await forwardClick(clickType, to: target)
 
+        if preferences.collapseAfterPopupClick {
+            scheduleAutoCollapseIfNeeded(customDelay: Self.collapseDelayAfterPopupClick)
+        }
+    }
+
+    private func forwardClick(_ clickType: ForwardedClickType, to target: MenuBarItemSnapshot) async {
         let forwarderRef = self.clickForwarder
-        let bounds = geometry.screenBounds
+        let bounds = statusBar.currentGeometry().screenBounds
         let ok = await Task.detached(priority: .userInitiated) {
             forwarderRef.forwardClick(to: target, clickType: clickType, screenBounds: bounds)
         }.value
@@ -1030,9 +1126,99 @@ public final class AppState: ObservableObject {
         } else {
             log(.warning, "无法转发点击至 \(target.displayName)（图标可能不在屏幕可视范围内）")
         }
+    }
 
-        if preferences.collapseAfterPopupClick {
-            scheduleAutoCollapseIfNeeded(customDelay: 5.0)
+    /// Brings a single hidden icon into the menu bar while the others stay hidden.
+    /// - Returns: False when that did not work, so its whole zone has to open.
+    private func revealAlone(_ item: MenuBarItemSnapshot) async -> Bool {
+        guard !isReconciling, !isHiddenExpanded, !isAlwaysHiddenExpanded, !item.isSystemImmovable else { return false }
+        // macOS 27 tells several unnamed icons of one app apart only by their order, so a single one cannot be recognized.
+        guard !statusBar.isHostedMenuBar() || item.identity.hintTitle != nil
+                || !items.contains(where: { $0.id != item.id && $0.identity.ownerKey == item.identity.ownerKey }) else {
+            return false
+        }
+        isReconciling = true
+        defer { isReconciling = false }
+        let hasRoom = ShownZoneRoom.hiddenZoneFits(
+            items: items.filter { $0.currentSection == .shown || $0.id == item.id },
+            toggleFrame: statusBar.toggleSlotFrameCG(),
+            hiddenSpacerFrame: statusBar.hiddenSpacerWindowFrame(),
+            spacerWidth: 0,
+            leadingEdge: statusBar.expansionLeadingEdge() ?? 0,
+            zones: [item.currentSection]
+        )
+        let isRevealed = await iconRevealer.reveal(item, besideToggle: !hasRoom)
+        if !isRevealed {
+            log(.warning, "无法单独移出 \(item.displayName)，改为展开整个分区")
+        }
+        return isRevealed
+    }
+
+    /// Puts the icon back once its menu or popover is closed, the cursor has left the menu bar and the user is done with
+    /// its app: reading a message there is what clears a badge on the icon.
+    private func scheduleIconReturn() {
+        returnIconTask?.cancel()
+        returnIconTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(Self.collapseDelayAfterPopupClick))
+            while !Task.isCancelled {
+                guard let self, let item = self.iconRevealer.revealedItem else { return }
+                if !self.isReconciling, !Self.isOwnerFrontmost(of: item), self.isMenuBarIdle {
+                    await self.recaptureVisibleIcons { $0.identity == item.identity }
+                    guard !Task.isCancelled, self.iconRevealer.revealedItem?.id == item.id else { return }
+                    if self.isMenuBarIdle {
+                        await self.returnRevealedIcon()
+                    }
+                }
+                try? await Task.sleep(for: Self.popupPollInterval)
+            }
+        }
+    }
+
+    private static func isOwnerFrontmost(of item: MenuBarItemSnapshot) -> Bool {
+        guard let app = NSWorkspace.shared.frontmostApplication else { return false }
+        return app.processIdentifier == item.pid || app.bundleIdentifier == item.identity.ownerKey
+    }
+
+    /// Updates the pictures of icons that are about to be hidden. macOS 27 does not draw hidden icons and macOS 26 refuses
+    /// to capture them, so the Popup Bar would go on showing an old badge.
+    private func recaptureVisibleIcons(where isIncluded: (MenuBarItemSnapshot) -> Bool) async {
+        guard permissions.screenRecordingGranted else { return }
+        await captureIcons(of: scanCurrentItems().filter { !$0.isOffscreen && isIncluded($0) })
+    }
+
+    /// Whether moving an icon now would not get in the way of the user.
+    private var isMenuBarIdle: Bool {
+        // With a context menu of the Layout Manager open, updating the tiles would void the choice made in it.
+        NSEvent.pressedMouseButtons == 0 && !Self.isCursorNearMenuBar() && RunLoop.main.currentMode != .eventTracking
+            && !isStatusItemPopupOpen()
+    }
+
+    /// Puts back icons that stayed in the bar after a click in the Popup Bar, mostly because their app quit and is running again.
+    /// - Returns: Whether an icon moved.
+    private func returnStrayIcons(_ items: [MenuBarItemSnapshot]) async -> Bool {
+        guard permissions.accessibilityGranted, isMenuBarIdle else { return false }
+        let returned = await iconRevealer.returnStrays(items)
+        returned.forEach { log(.info, "\($0.displayName) 已放回原分区") }
+        return !returned.isEmpty
+    }
+
+    /// Puts the icon from the last Popup Bar click back into its hidden zone.
+    private func returnRevealedIcon() async {
+        if putBackTask == nil, !isReconciling, let item = iconRevealer.revealedItem {
+            isReconciling = true
+            // A task of its own, so that canceling the caller does not cut it short.
+            putBackTask = Task { await putBack(item) }
+        }
+        await putBackTask?.value
+    }
+
+    private func putBack(_ item: MenuBarItemSnapshot) async {
+        defer { (isReconciling, putBackTask) = (false, nil) }
+        if await !iconRevealer.putBack() {
+            log(.warning, "\(item.displayName) 未能放回原分区")
+        }
+        if items.first(where: { $0.id == item.id })?.currentSection != item.currentSection {
+            refreshItemsOnly()
         }
     }
 
@@ -1066,6 +1252,7 @@ public final class AppState: ObservableObject {
 
     public func refreshWithPreviews() async {
         guard !isReconciling else { return }
+        await returnRevealedIcon()
         isReconciling = true
         defer { isReconciling = false }
         await performPreviewRefresh()
@@ -1078,7 +1265,8 @@ public final class AppState: ObservableObject {
         let prevAlways = isAlwaysHiddenExpanded
 
         statusBar.setExpanded(hidden: true, alwaysHidden: preferences.alwaysHiddenEnabled)
-        await waitForSpacers(atLeast: 180_000_000)
+        // macOS 27 slides the icons in for about 0.35 s and reports their final frames meanwhile.
+        await waitForSpacers(atLeast: statusBar.isHostedMenuBar() ? Self.menuBarAgentSettleDelay : 180_000_000)
 
         // macOS 27+: items that still do not fit are folded into the system «; open it briefly so they are
         // listed and captured too.
@@ -1141,12 +1329,19 @@ public final class AppState: ObservableObject {
         isPeriodic: Bool = false
     ) async {
         guard !isReconciling else { return }
+        if !rescueOnly {
+            // A rescue only concerns Shown icons, so it need not close the menu the user has open.
+            await returnRevealedIcon()
+        }
         isReconciling = true
         defer { isReconciling = false }
 
         refreshPermissions()
         let initialGeometry = statusBar.currentGeometry()
-        let initialItems = scanCurrentItems()
+        var initialItems = scanCurrentItems()
+        if rescueOnly, await returnStrayIcons(initialItems) {
+            initialItems = scanCurrentItems()
+        }
         self.items = initialItems
 
         for item in initialItems where itemIcons[item.identity.persistenceKey] == nil {
@@ -1198,21 +1393,17 @@ public final class AppState: ObservableObject {
             await waitForSpacers(atLeast: 240_000_000)
         }
 
-        let expandedGeometry = statusBar.currentGeometry()
-        guard SectionClassifier.isGeometryConsistent(expandedGeometry) else {
-            if plan.needsTemporaryExpand {
-                statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
-                syncExpansionPublishedState()
-            }
-            return
-        }
+        // Icons missing here are covered by app menus or stand on the wrong side of a spacer; `finish` moves them.
+        let draggable = SectionClassifier.isGeometryConsistent(statusBar.currentGeometry())
+            ? Dictionary(scanMovableItems().map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
+            : [:]
 
-        let expandedItems = scanMovableItems()
-        let byIdentity = Dictionary(expandedItems.map { ($0.identity, $0) }, uniquingKeysWith: { first, _ in first })
-        let moverRef = self.mover
-
+        var moves: [(action: ReconcileAction, move: ZoneMove)] = []
         for action in plan.actions {
-            guard let liveItem = byIdentity[action.item.identity] else { continue }
+            guard let liveItem = draggable[action.item.identity] else {
+                moves.append((action, ZoneMove(item: action.item, section: action.destination, dragOutcome: nil)))
+                continue
+            }
             // Every completed move shifts the spacers, so re-read their frames before computing the next drop point.
             let geometry = statusBar.currentGeometry()
             guard SectionClassifier.isGeometryConsistent(geometry) else {
@@ -1223,10 +1414,22 @@ public final class AppState: ObservableObject {
                 continue
             }
 
-            let bounds = geometry.screenBounds
-            let outcome = await Task.detached(priority: .userInitiated) {
-                moverRef.move(item: liveItem, to: dropPoint, screenBounds: bounds)
-            }.value
+            let outcome = await drag(liveItem, to: dropPoint, screenBounds: geometry.screenBounds)
+            moves.append((action, ZoneMove(item: liveItem, section: action.destination, dragOutcome: outcome)))
+        }
+
+        if forceCapturePreviews && permissions.screenRecordingGranted {
+            await captureIcons(of: scanCurrentItems())
+        }
+
+        if plan.needsTemporaryExpand {
+            statusBar.setExpanded(hidden: false, alwaysHidden: false)
+            await waitForSpacers(atLeast: 180_000_000)
+        }
+
+        for (action, move) in moves {
+            let liveItem = move.item
+            let outcome = await finish(move)
             reconciler.recordMoveOutcome(for: liveItem.identity, outcome: outcome)
 
             switch outcome {
@@ -1243,14 +1446,12 @@ public final class AppState: ObservableObject {
             }
         }
 
-        if forceCapturePreviews && permissions.screenRecordingGranted {
-            await captureIcons(of: scanCurrentItems())
-        }
-
         if plan.needsTemporaryExpand {
             statusBar.setExpanded(hidden: prevHidden, alwaysHidden: prevAlways)
             syncExpansionPublishedState()
-            await waitForSpacers(atLeast: 180_000_000)
+            if prevHidden || prevAlways {
+                await waitForSpacers(atLeast: 180_000_000)
+            }
         }
 
         self.items = scanCurrentItems()
@@ -1483,6 +1684,9 @@ public final class AppState: ObservableObject {
                 for bundleID in launched where bundleID != Bundle.main.bundleIdentifier {
                     await self?.reserveMarkerPosition(for: bundleID)
                 }
+                if self?.statusBar.isHostedMenuBar() == true {
+                    await self?.rescanHostedItems()
+                }
             }
         }
     }
@@ -1682,6 +1886,60 @@ public final class AppState: ObservableObject {
         }
     }
 
+    /// Waits after a ⌘-drag until the other icons stopped making room. On macOS 15 they slide for about 0.3 s, and a drop
+    /// point computed meanwhile can end up in the neighboring zone.
+    private func waitForIconsToStop() async {
+        var last = StatusWindowMover.windows()
+        var stillChecks = 0
+        for _ in 0..<Self.spacerPollCount where stillChecks < Self.stillCheckCount {
+            try? await Task.sleep(nanoseconds: Self.spacerPollInterval)
+            let now = StatusWindowMover.windows()
+            stillChecks = now == last ? stillChecks + 1 : 0
+            last = now
+        }
+    }
+
+    /// Up to macOS 26: a planned move and the result of its ⌘-drag.
+    private struct ZoneMove {
+        let item: MenuBarItemSnapshot
+        let section: MenuBarSection
+        /// Icon to put this one left of; nil puts it beside the zone's spacer.
+        var neighborID: CGWindowID?
+        /// Nil when app menus cover the icon: a ⌘-drag would grab those menus.
+        let dragOutcome: IconMoveOutcome?
+    }
+
+    /// Up to macOS 26: ⌘-drags an icon and waits until the menu bar is still again.
+    private func drag(_ item: MenuBarItemSnapshot, to point: CGPoint, screenBounds: CGRect) async -> IconMoveOutcome {
+        let mover = self.mover
+        let outcome = await Task.detached(priority: .userInitiated) {
+            mover.move(item: item, to: point, screenBounds: screenBounds)
+        }.value
+        await waitForIconsToStop()
+        return outcome
+    }
+
+    /// Up to macOS 26: moves an icon through its window when the ⌘-drag did not bring it into its zone.
+    ///
+    /// Call with the zones closed. When open zones do not fit into the bar, app menus cover icons and drop points, and
+    /// macOS 26 shows the icons in another order than the saved one, so only the closed zones tell where an icon is.
+    private func finish(_ move: ZoneMove) async -> IconMoveOutcome {
+        if let outcome = move.dragOutcome, outcome == .skippedUserInteracting { return outcome }
+        let id = move.item.windowID
+        let geometry = statusBar.currentGeometry()
+        guard let frame = CGSBridge.shared.screenRect(for: id), SectionClassifier.isGeometryConsistent(geometry) else {
+            return move.dragOutcome ?? .skippedOffscreen
+        }
+        if SectionClassifier.classify(itemFrame: frame, geometry: geometry) == move.section {
+            if let outcome = move.dragOutcome { return outcome }
+            if move.neighborID == nil { return .moved(newFrame: frame) }
+        }
+        let isPlaced = await iconRevealer.place(id, in: move.section, leftOf: move.neighborID)
+        await waitForIconsToStop()
+        let newFrame = CGSBridge.shared.screenRect(for: id) ?? frame
+        return isPlaced ? .moved(newFrame: newFrame) : .failedDidNotMove(before: frame, after: newFrame)
+    }
+
     /// Icons that can be ⌘-dragged now: dragging one covered by app menus would grab those menus.
     private func scanMovableItems() -> [MenuBarItemSnapshot] {
         scanCurrentItems().filter { !$0.isCoveredByMenus }
@@ -1812,6 +2070,8 @@ public final class AppState: ObservableObject {
         dragSettleTask = Task { @MainActor [weak self] in
             try? await Task.sleep(nanoseconds: Self.dragSettleDelay)
             guard let self, !Task.isCancelled else { return }
+            self.iconRevealer.forgetIfMovedByUser()
+            await self.returnRevealedIcon()
             if !self.isReconciling {
                 self.saveManualMoves()
             }
@@ -1894,7 +2154,12 @@ public final class AppState: ObservableObject {
             while !Task.isCancelled {
                 guard let self, (self.isHiddenExpanded || self.isAlwaysHiddenExpanded) else { return }
                 // Collapsing takes the icon away, which closes the menu or popover the user is still looking at.
-                if Self.isCursorNearMenuBar() || self.isStatusItemPopupOpen() {
+                let isInUse = { Self.isCursorNearMenuBar() || self.isStatusItemPopupOpen() }
+                if !isInUse() {
+                    await self.recaptureVisibleIcons { $0.currentSection != .shown }
+                    guard !Task.isCancelled else { return }
+                }
+                if isInUse() {
                     try? await Task.sleep(nanoseconds: 2_000_000_000)
                     continue
                 }

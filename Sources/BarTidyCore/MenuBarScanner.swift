@@ -124,9 +124,7 @@ public final class MenuBarScanner {
     /// An icon's reported frame may reach this far over the edge of the spacer beside it.
     private static let spacerEdgeTolerance: CGFloat = 3
 
-    /// macOS 26: last proven source app of each Control Center-hosted status window, used only while
-    /// Accessibility momentarily fails to report the item (e.g. a busy app hitting the messaging timeout).
-    private var sourcePIDsByWindow: [CGWindowID: pid_t] = [:]
+    private var windowOwners = StatusWindowOwners()
 
     /// Up to macOS 26: windows a collapsed spacer has pushed offscreen, i.e. real icons. macOS stops drawing an icon under
     /// the front app's menus, which would otherwise look the same as a ghost window.
@@ -197,7 +195,7 @@ public final class MenuBarScanner {
         var seenPushedWindows: Set<CGWindowID> = []
         defer {
             if resolvesHostedOwners {
-                sourcePIDsByWindow = sourcePIDsByWindow.filter { seenHostedWindows.contains($0.key) }
+                windowOwners.keepOnly(seenHostedWindows)
             }
         }
 
@@ -324,7 +322,7 @@ public final class MenuBarScanner {
     }
 
     /// macOS 26: proves which app drew a Control Center-hosted status window by matching it against every
-    /// app's Accessibility items, falling back to the last proof while the app is still running.
+    /// app's Accessibility items.
     /// - Parameters:
     ///   - windowID: Status window.
     ///   - frame: Its current frame.
@@ -337,14 +335,8 @@ public final class MenuBarScanner {
         items: [HostedMenuBarReader.Entry],
         running: [pid_t: NSRunningApplication]
     ) -> pid_t? {
-        if let index = HostedMenuBarReader.indexOfItem(drawnBy: frame, in: items.map(\.frame)) {
-            sourcePIDsByWindow[windowID] = items[index].pid
-            return items[index].pid
-        }
-        guard let cached = sourcePIDsByWindow[windowID], running[cached] != nil else {
-            return nil
-        }
-        return cached
+        let found = HostedMenuBarReader.indexOfItem(drawnBy: frame, in: items.map(\.frame)).map { items[$0].pid }
+        return windowOwners.owner(of: windowID, found: found) { running[$0] != nil }
     }
 
     /// Resolves an item's current on-screen frame right before it is clicked or dragged.
@@ -394,19 +386,27 @@ public final class MenuBarScanner {
         let raw = assigningAgentKeys(to: entries.map(Self.rawItem(from:)), positions: positions, geometry: geometry, anchors: anchors)
         let visible = Self.buildSnapshots(from: raw, language: language) { section($0.frame, $0.agentKey) }
         let visibleKeys = Set(visible.map(\.id))
-        let runningPIDs = Set(NSWorkspace.shared.runningApplications.map(\.processIdentifier))
+        let running = NSWorkspace.shared.runningApplications.map { (pid: $0.processIdentifier, bundleID: $0.bundleIdentifier) }
+        let takenPIDs = Set((visible + concealedHostedItems.values).map(\.pid))
         // Collapsed zones fold their items away entirely; Shown items only fold behind a « button, so without
         // one a Shown item that is not visible is really gone.
         let hasOverflow = HostedMenuBarReader.hasOverflow()
 
         var known: [String: MenuBarItemSnapshot] = [:]
-        for (key, item) in concealedHostedItems where !visibleKeys.contains(key) && runningPIDs.contains(item.pid) {
+        var folded: [MenuBarItemSnapshot] = []
+        for (key, item) in concealedHostedItems where !visibleKeys.contains(key) {
+            guard let pid = Self.currentPID(of: item, running: running, takenPIDs: takenPIDs) else {
+                // Its app quit. After a relaunch the icon is folded away again and only this copy tells about it.
+                known[key] = item
+                continue
+            }
             let current = section(item.frame, item.menuBarAgentKey)
             if hasOverflow || current != .shown {
-                known[key] = Self.foldedCopy(of: item, section: current)
+                let copy = Self.foldedCopy(of: item, pid: pid, section: current)
+                known[key] = copy
+                folded.append(copy)
             }
         }
-        let folded = Array(known.values)
         for item in visible {
             known[item.id] = item
         }
@@ -510,15 +510,28 @@ public final class MenuBarScanner {
         )
     }
 
+    /// The process a folded item belongs to now.
+    /// - Parameters:
+    ///   - item: Snapshot captured while the item was visible.
+    ///   - running: The running apps.
+    ///   - takenPIDs: Processes that own another item, so a second instance of an app is not taken for its relaunch.
+    /// - Returns: The same process, the one that replaced it when the app was relaunched, or nil when the app is not running.
+    public static func currentPID(of item: MenuBarItemSnapshot, running: [(pid: pid_t, bundleID: String?)], takenPIDs: Set<pid_t>) -> pid_t? {
+        if running.contains(where: { $0.pid == item.pid }) { return item.pid }
+        guard let bundleID = item.bundleIdentifier else { return nil }
+        return running.first { $0.bundleID == bundleID && !takenPIDs.contains($0.pid) }?.pid
+    }
+
     /// Copies a snapshot that is currently folded into the system overflow, flagged as offscreen.
     /// - Parameters:
     ///   - item: Snapshot captured while the item was visible.
+    ///   - pid: The process it belongs to now.
     ///   - section: Its current zone.
     /// - Returns: The same item with `isOffscreen == true`.
-    private static func foldedCopy(of item: MenuBarItemSnapshot, section: MenuBarSection) -> MenuBarItemSnapshot {
+    private static func foldedCopy(of item: MenuBarItemSnapshot, pid: pid_t, section: MenuBarSection) -> MenuBarItemSnapshot {
         MenuBarItemSnapshot(
-            windowID: item.windowID,
-            pid: item.pid,
+            windowID: pid == item.pid ? item.windowID : HostedMenuBarReader.syntheticWindowID(pid: pid, persistenceKey: item.identity.persistenceKey),
+            pid: pid,
             bundleIdentifier: item.bundleIdentifier,
             ownerName: item.ownerName,
             windowTitle: item.windowTitle,
