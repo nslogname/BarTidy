@@ -232,7 +232,7 @@ final class IconRevealer {
             var previous: CGRect?
             for _ in 0..<Self.hostedPollCount {
                 try? await Task.sleep(for: Self.pollInterval)
-                let frame = MenuBarScanner.resolveLiveFrame(for: item)
+                let frame = HostedMenuBarScanner.liveFrame(of: item)
                 if let frame, frame == previous { return true }
                 previous = frame
             }

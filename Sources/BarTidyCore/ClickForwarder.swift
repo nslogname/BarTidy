@@ -21,30 +21,32 @@ public final class ClickForwarder: @unchecked Sendable {
 
     public init() {}
 
-    /// Synthesizes a click at the live center of `item`.
-    /// Returns false if Accessibility permission is missing or the item is off-screen.
+    /// 在图标此刻的中心合成一次点击。
+    /// - Parameter liveFrame: 取图标此刻的位置，两种菜单栏取法不同。
+    /// - Returns: 没有辅助功能权限，或图标不在屏幕上时为 false。
     @discardableResult
     public func forwardClick(
         to item: MenuBarItemSnapshot,
         clickType: ForwardedClickType = .leftClick,
-        screenBounds: CGRect
+        screenBounds: CGRect,
+        liveFrame: (MenuBarItemSnapshot) -> CGRect?
     ) -> Bool {
         guard PermissionManager.currentStatus().accessibilityGranted else {
             return false
         }
 
-        guard let liveFrame = MenuBarScanner.resolveLiveFrame(for: item),
-              !SectionClassifier.isOffscreen(frame: liveFrame, screenBounds: screenBounds) else {
+        guard let frame = liveFrame(item),
+              !SectionClassifier.isOffscreen(frame: frame, screenBounds: screenBounds) else {
             return false
         }
 
         if item.isCoveredByMenus {
             // A click there would land on the front app's menus. Status items only support a plain press,
             // so right and Option-clicks become one too.
-            return HostedMenuBarReader.pressItem(of: item.pid, at: liveFrame)
+            return AccessibilityItems.press(itemOf: item.pid, at: frame)
         }
 
-        let targetPoint = CGPoint(x: liveFrame.midX, y: liveFrame.midY)
+        let targetPoint = CGPoint(x: frame.midX, y: frame.midY)
         let isSlowApp = item.bundleIdentifier.map { Self.slowResponderBundleIDs.contains($0) } ?? false
 
         guard let source = CGEventSource(stateID: .hidSystemState) else {

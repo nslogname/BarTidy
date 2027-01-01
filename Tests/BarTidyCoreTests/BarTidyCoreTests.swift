@@ -519,39 +519,39 @@ final class BarTidyCoreTests: XCTestCase {
                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
             return context.makeImage()!
         }
-        XCTAssertFalse(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: nil)))
-        XCTAssertTrue(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: 9)))
+        XCTAssertFalse(ScreenCapture.hasVisiblePixels(rgbaImage(alphaAt: nil)))
+        XCTAssertTrue(ScreenCapture.hasVisiblePixels(rgbaImage(alphaAt: 9)))
     }
 
     func testSystemItemsHaveTheirOwnNameAndSymbol() throws {
-        let controlCenter = try XCTUnwrap(MenuBarScanner.systemItemMeta(
+        let controlCenter = try XCTUnwrap(SystemMenuItems.meta(
             isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox"
         ))
-        let shortcuts = try XCTUnwrap(MenuBarScanner.systemItemMeta(
+        let shortcuts = try XCTUnwrap(SystemMenuItems.meta(
             isControlCenter: true, bundleID: "com.apple.controlcenter", title: "Shortcuts"
         ))
         XCTAssertEqual(shortcuts.key, .sysShortcuts)
         XCTAssertNotEqual(shortcuts.symbol, controlCenter.symbol, "it must not look like a second Control Center")
 
-        let timeMachine = try XCTUnwrap(MenuBarScanner.systemItemMeta(
+        let timeMachine = try XCTUnwrap(SystemMenuItems.meta(
             isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "TimeMachineMenuExtra.TMMenuExtraHost"
         ))
         XCTAssertEqual(timeMachine.key, .sysTimeMachine)
 
         // macOS 26 uses other titles.
-        XCTAssertEqual(MenuBarScanner.systemItemMeta(
+        XCTAssertEqual(SystemMenuItems.meta(
             isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox-0"
         )?.key, .sysControlCenter)
-        XCTAssertEqual(MenuBarScanner.systemItemMeta(
+        XCTAssertEqual(SystemMenuItems.meta(
             isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "com.apple.menuextra.TimeMachine"
         )?.key, .sysTimeMachine)
-        XCTAssertTrue(["BentoBox", "BentoBox-0"].allSatisfy(MenuBarScanner.isImmovableControlCenterItem))
-        XCTAssertFalse(MenuBarScanner.isImmovableControlCenterItem(title: "Shortcuts"))
+        XCTAssertTrue(["BentoBox", "BentoBox-0"].allSatisfy(WindowMenuBarScanner.isImmovableControlCenterItem))
+        XCTAssertFalse(WindowMenuBarScanner.isImmovableControlCenterItem(title: "Shortcuts"))
 
         for symbol in [shortcuts.symbol, timeMachine.symbol] {
             XCTAssertNotNil(NSImage(systemSymbolName: symbol, accessibilityDescription: nil), symbol)
         }
-        XCTAssertNil(MenuBarScanner.systemItemMeta(isControlCenter: false, bundleID: "com.example.app", title: "Shortcuts"))
+        XCTAssertNil(SystemMenuItems.meta(isControlCenter: false, bundleID: "com.example.app", title: "Shortcuts"))
     }
 
     func testIconCopyDoesNotDependOnTheSourceBuffer() throws {
@@ -573,15 +573,15 @@ final class BarTidyCoreTests: XCTestCase {
 
         let displayP3 = try XCTUnwrap(CGColorSpace(name: CGColorSpace.displayP3))
         let shared = try sharedImage(space: displayP3, bitmapInfo: .premultipliedLast)
-        let owned = try XCTUnwrap(IconCaptureEngine.ownedCopy(of: shared))
+        let owned = try XCTUnwrap(ScreenCapture.ownedCopy(of: shared))
         buffer.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
-        XCTAssertTrue(IconCaptureEngine.hasVisiblePixels(owned), "the copy keeps its pixels after the buffer is reused")
+        XCTAssertTrue(ScreenCapture.hasVisiblePixels(owned), "the copy keeps its pixels after the buffer is reused")
         XCTAssertEqual(owned.width, side)
         XCTAssertEqual(owned.height, side)
         XCTAssertEqual(owned.colorSpace?.name, CGColorSpace.displayP3)
 
         let cmyk = try sharedImage(space: CGColorSpaceCreateDeviceCMYK(), bitmapInfo: .none)
-        XCTAssertEqual(IconCaptureEngine.ownedCopy(of: cmyk)?.colorSpace?.name, CGColorSpace.sRGB)
+        XCTAssertEqual(ScreenCapture.ownedCopy(of: cmyk)?.colorSpace?.name, CGColorSpace.sRGB)
     }
 
     func testMenuBarSpacingPresetsApplyAndMatch() {
@@ -833,11 +833,10 @@ final class BarTidyCoreTests: XCTestCase {
     }
 
     func testHostedSyntheticWindowIDsAreStableAndFlagged() {
-        let id = HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
-        XCTAssertEqual(id, HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0"))
-        XCTAssertNotEqual(id, HostedMenuBarReader.syntheticWindowID(pid: 4243, persistenceKey: "com.example.app#0"))
-        XCTAssertTrue(HostedMenuBarReader.isSynthetic(id))
-        XCTAssertFalse(HostedMenuBarReader.isSynthetic(2002))
+        let id = MenuItemSnapshots.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
+        XCTAssertEqual(id, MenuItemSnapshots.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0"))
+        XCTAssertNotEqual(id, MenuItemSnapshots.syntheticWindowID(pid: 4243, persistenceKey: "com.example.app#0"))
+        XCTAssertNotEqual(id & 0x8000_0000, 0)
     }
 
     func testIconNeverGetsTheSlotOfACollapsedSpacer() {
@@ -852,17 +851,17 @@ final class BarTidyCoreTests: XCTestCase {
             identity: MenuBarItemIdentity(ownerKey: "com.example.app"), frame: CGRect(x: 1100, y: 4, width: 24, height: 24), isOffscreen: true,
             isSystemImmovable: false, currentSection: .hidden
         )
-        XCTAssertEqual(MenuBarScanner.currentPID(of: item, running: [(4242, "com.example.app"), (4243, "com.example.app")], takenPIDs: [4242]), 4242)
-        XCTAssertEqual(MenuBarScanner.currentPID(of: item, running: [(77, "com.other.app"), (4300, "com.example.app")], takenPIDs: [4242, 77]), 4300)
-        XCTAssertNil(MenuBarScanner.currentPID(of: item, running: [(4243, "com.example.app")], takenPIDs: [4242, 4243]))
-        XCTAssertNil(MenuBarScanner.currentPID(of: item, running: [], takenPIDs: [4242]))
+        XCTAssertEqual(HostedMenuBarScanner.currentPID(of: item, running: [(4242, "com.example.app"), (4243, "com.example.app")], takenPIDs: [4242]), 4242)
+        XCTAssertEqual(HostedMenuBarScanner.currentPID(of: item, running: [(77, "com.other.app"), (4300, "com.example.app")], takenPIDs: [4242, 77]), 4300)
+        XCTAssertNil(HostedMenuBarScanner.currentPID(of: item, running: [(4243, "com.example.app")], takenPIDs: [4242, 4243]))
+        XCTAssertNil(HostedMenuBarScanner.currentPID(of: item, running: [], takenPIDs: [4242]))
     }
 
     func testTahoeHostedWindowsMatchTheItemTheyDraw() {
         let items = [CGRect(x: 1000, y: 0, width: 24, height: 24), CGRect(x: 1024, y: 0, width: 30, height: 24), CGRect(x: -600, y: 0, width: 22, height: 24)]
-        XCTAssertEqual(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: items), 1)
-        XCTAssertEqual(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: items), 2)
-        XCTAssertNil(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: items))
+        XCTAssertEqual(AccessibilityItems.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: items), 1)
+        XCTAssertEqual(AccessibilityItems.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: items), 2)
+        XCTAssertNil(AccessibilityItems.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: items))
     }
 
     func testStatusWindowKeepsItsAppWhileIconsSlide() {
@@ -987,7 +986,7 @@ final class BarTidyCoreTests: XCTestCase {
     func testPreviewOfAnIconCoveredByAPillIsRejected() {
         let item = layoutItem("p", x: 352, width: 55, section: .hidden)
         func crop(pillX: CGFloat) -> CGRect? {
-            IconCaptureEngine.cropFrame(for: item, layout: HostedMenuBarReader.BarLayout(
+            HostedIconCapturer.cropFrame(for: item, layout: HostedMenuBarReader.BarLayout(
                 slots: [CGRect(x: 352, y: 0, width: 55, height: 30), CGRect(x: 407, y: 0, width: 38, height: 30)],
                 liveActivities: [CGRect(x: pillX, y: 1.5, width: 47.5, height: 27)]
             ))

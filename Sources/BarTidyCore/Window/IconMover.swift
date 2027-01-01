@@ -43,7 +43,7 @@ public final class IconMover: @unchecked Sendable {
             return .skippedUserInteracting
         }
 
-        guard let liveFrame = MenuBarScanner.resolveLiveFrame(for: item),
+        guard let liveFrame = WindowMenuBarScanner.liveFrame(of: item),
               !SectionClassifier.isOffscreen(frame: liveFrame, screenBounds: screenBounds) else {
             return .skippedOffscreen
         }
@@ -55,7 +55,7 @@ public final class IconMover: @unchecked Sendable {
 
         // Up to 2 attempts if the first fast drag did not register.
         for attempt in 0..<2 {
-            let currentFrame = MenuBarScanner.resolveLiveFrame(for: item) ?? liveFrame
+            let currentFrame = WindowMenuBarScanner.liveFrame(of: item) ?? liveFrame
             let fromPt = CGPoint(x: currentFrame.midX, y: currentFrame.midY)
             if abs(fromPt.x - destinationPoint.x) < 3.0 {
                 return .moved(newFrame: currentFrame)
@@ -68,13 +68,13 @@ public final class IconMover: @unchecked Sendable {
             }
 
             usleep(45_000)
-            let afterFrame = MenuBarScanner.resolveLiveFrame(for: item) ?? currentFrame
+            let afterFrame = WindowMenuBarScanner.liveFrame(of: item) ?? currentFrame
             if abs(afterFrame.midX - currentFrame.midX) >= 3.0 {
                 return .moved(newFrame: afterFrame)
             }
         }
 
-        let finalFrame = MenuBarScanner.resolveLiveFrame(for: item) ?? liveFrame
+        let finalFrame = WindowMenuBarScanner.liveFrame(of: item) ?? liveFrame
         return .failedDidNotMove(before: liveFrame, after: finalFrame)
     }
 

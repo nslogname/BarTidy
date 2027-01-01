@@ -675,21 +675,21 @@ do {
 
 // 18c. Regression: system items must not pass for Control Center or for a nameless SystemUIServer icon
 do {
-    let controlCenter = MenuBarScanner.systemItemMeta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox")
-    let shortcuts = MenuBarScanner.systemItemMeta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "Shortcuts")
+    let controlCenter = SystemMenuItems.meta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox")
+    let shortcuts = SystemMenuItems.meta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "Shortcuts")
     check(shortcuts?.key == .sysShortcuts && shortcuts?.symbol != controlCenter?.symbol,
           "The Shortcuts item has its own name and symbol")
-    check(MenuBarScanner.systemItemMeta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox-0")?.key == .sysControlCenter,
+    check(SystemMenuItems.meta(isControlCenter: true, bundleID: "com.apple.controlcenter", title: "BentoBox-0")?.key == .sysControlCenter,
           "Control Center is recognized on macOS 26")
-    check(["BentoBox", "BentoBox-0"].allSatisfy(MenuBarScanner.isImmovableControlCenterItem) && !MenuBarScanner.isImmovableControlCenterItem(title: "Shortcuts"),
+    check(["BentoBox", "BentoBox-0"].allSatisfy(WindowMenuBarScanner.isImmovableControlCenterItem) && !WindowMenuBarScanner.isImmovableControlCenterItem(title: "Shortcuts"),
           "Control Center is fixed in place, the Shortcuts item is not")
-    let timeMachine = MenuBarScanner.systemItemMeta(
+    let timeMachine = SystemMenuItems.meta(
         isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "TimeMachineMenuExtra.TMMenuExtraHost"
     )
     check(timeMachine?.key == .sysTimeMachine, "The Time Machine item is recognized")
-    check(MenuBarScanner.systemItemMeta(isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "com.apple.menuextra.TimeMachine")?.key == .sysTimeMachine,
+    check(SystemMenuItems.meta(isControlCenter: false, bundleID: "com.apple.systemuiserver", title: "com.apple.menuextra.TimeMachine")?.key == .sysTimeMachine,
           "The Time Machine item is recognized on macOS 26")
-    check(MenuBarScanner.systemItemMeta(isControlCenter: false, bundleID: "com.example.app", title: "Shortcuts") == nil,
+    check(SystemMenuItems.meta(isControlCenter: false, bundleID: "com.example.app", title: "Shortcuts") == nil,
           "Another app's item with the same title is not a system item")
     let symbols = [shortcuts?.symbol, timeMachine?.symbol].compactMap { $0 }
     check(symbols.count == 2 && symbols.allSatisfy { NSImage(systemSymbolName: $0, accessibilityDescription: nil) != nil },
@@ -707,8 +707,8 @@ do {
                                 space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
         return context.makeImage()!
     }
-    check(!IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: nil)), "A fully transparent crop has no visible pixels")
-    check(IconCaptureEngine.hasVisiblePixels(rgbaImage(alphaAt: 9)), "A crop with one opaque pixel is visible")
+    check(!ScreenCapture.hasVisiblePixels(rgbaImage(alphaAt: nil)), "A fully transparent crop has no visible pixels")
+    check(ScreenCapture.hasVisiblePixels(rgbaImage(alphaAt: 9)), "A crop with one opaque pixel is visible")
 }
 
 // 18e. Regression: a kept capture must not depend on the buffer macOS handed out
@@ -725,13 +725,13 @@ do {
                        provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)!
     }
     let shared = sharedImage(space: CGColorSpace(name: CGColorSpace.displayP3)!, bitmapInfo: .premultipliedLast)
-    let owned = IconCaptureEngine.ownedCopy(of: shared)
+    let owned = ScreenCapture.ownedCopy(of: shared)
     buffer.initializeMemory(as: UInt8.self, repeating: 0, count: byteCount)
-    check(owned.map(IconCaptureEngine.hasVisiblePixels) == true, "An icon copy keeps its pixels after the source buffer is reused")
+    check(owned.map(ScreenCapture.hasVisiblePixels) == true, "An icon copy keeps its pixels after the source buffer is reused")
     check(owned?.width == side && owned?.height == side && owned?.colorSpace?.name == CGColorSpace.displayP3,
           "An icon copy keeps the size and color space")
     let cmyk = sharedImage(space: CGColorSpaceCreateDeviceCMYK(), bitmapInfo: .none)
-    check(IconCaptureEngine.ownedCopy(of: cmyk)?.colorSpace?.name == CGColorSpace.sRGB,
+    check(ScreenCapture.ownedCopy(of: cmyk)?.colorSpace?.name == CGColorSpace.sRGB,
           "An image in an unsupported color space is copied as sRGB")
 }
 
@@ -913,11 +913,11 @@ do {
     check(SectionClassifier.classifyHosted(itemFrame: CGRect(x: 940, y: 4, width: 24, height: 24), geometry: expandedGeo) == .alwaysHidden,
           "Hosted: fully expanded geometry classifies Always Hidden normally")
 
-    let idA = HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
-    check(idA == HostedMenuBarReader.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
-          && idA != HostedMenuBarReader.syntheticWindowID(pid: 4243, persistenceKey: "com.example.app#0"),
+    let idA = MenuItemSnapshots.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
+    check(idA == MenuItemSnapshots.syntheticWindowID(pid: 4242, persistenceKey: "com.example.app#0")
+          && idA != MenuItemSnapshots.syntheticWindowID(pid: 4243, persistenceKey: "com.example.app#0"),
           "Hosted: synthetic window IDs are stable per item and distinct per instance")
-    check(HostedMenuBarReader.isSynthetic(idA) && !HostedMenuBarReader.isSynthetic(2002),
+    check(idA & 0x8000_0000 != 0,
           "Hosted: synthetic window IDs never look like real WindowServer IDs")
 
     // Regression: an icon still reported at its old place while its zone closed got the collapsed spacer's width.
@@ -933,21 +933,21 @@ do {
         identity: MenuBarItemIdentity(ownerKey: "com.example.app"), frame: visible, isOffscreen: true,
         isSystemImmovable: false, currentSection: .hidden
     )
-    check(MenuBarScanner.currentPID(of: foldedItem, running: [(4242, "com.example.app"), (4243, "com.example.app")], takenPIDs: [4242]) == 4242,
+    check(HostedMenuBarScanner.currentPID(of: foldedItem, running: [(4242, "com.example.app"), (4243, "com.example.app")], takenPIDs: [4242]) == 4242,
           "Hosted: a folded icon keeps its process while that runs")
-    check(MenuBarScanner.currentPID(of: foldedItem, running: [(77, "com.other.app"), (4300, "com.example.app")], takenPIDs: [4242, 77]) == 4300,
+    check(HostedMenuBarScanner.currentPID(of: foldedItem, running: [(77, "com.other.app"), (4300, "com.example.app")], takenPIDs: [4242, 77]) == 4300,
           "Hosted: a folded icon follows its app to the new process after a relaunch")
-    check(MenuBarScanner.currentPID(of: foldedItem, running: [(4243, "com.example.app")], takenPIDs: [4242, 4243]) == nil
-          && MenuBarScanner.currentPID(of: foldedItem, running: [], takenPIDs: [4242]) == nil,
+    check(HostedMenuBarScanner.currentPID(of: foldedItem, running: [(4243, "com.example.app")], takenPIDs: [4242, 4243]) == nil
+          && HostedMenuBarScanner.currentPID(of: foldedItem, running: [], takenPIDs: [4242]) == nil,
           "Hosted: a second instance is no relaunch, and the icon of an app that quit has no process")
 
     // macOS 26: Control Center-hosted windows are attributed to the AX item they draw, nearest center first.
     let tahoeItems = [CGRect(x: 1000, y: 0, width: 24, height: 24), CGRect(x: 1024, y: 0, width: 30, height: 24), CGRect(x: -600, y: 0, width: 22, height: 24)]
-    check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: tahoeItems) == 1,
+    check(AccessibilityItems.indexOfItem(drawnBy: CGRect(x: 1023, y: 0, width: 32, height: 24), in: tahoeItems) == 1,
           "Tahoe: a window bleeding into its neighbor still matches its own item")
-    check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: tahoeItems) == 2,
+    check(AccessibilityItems.indexOfItem(drawnBy: CGRect(x: -600, y: 0, width: 22, height: 24), in: tahoeItems) == 2,
           "Tahoe: offscreen hidden windows match their offscreen items")
-    check(HostedMenuBarReader.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: tahoeItems) == nil,
+    check(AccessibilityItems.indexOfItem(drawnBy: CGRect(x: 1200, y: 0, width: 22, height: 24), in: tahoeItems) == nil,
           "Tahoe: windows without an item stay unresolved")
     var windowOwners = StatusWindowOwners()
     let ownersStart = Date(timeIntervalSince1970: 0)
@@ -1016,7 +1016,7 @@ do {
     // Regression: on a full bar a pill covered half an icon, and the cut-off picture replaced the good one.
     let pillItem = layoutItem("p", x: 352, width: 55, section: .hidden)
     func pillCrop(_ pillX: CGFloat) -> CGRect? {
-        IconCaptureEngine.cropFrame(for: pillItem, layout: HostedMenuBarReader.BarLayout(
+        HostedIconCapturer.cropFrame(for: pillItem, layout: HostedMenuBarReader.BarLayout(
             slots: [CGRect(x: 352, y: 0, width: 55, height: 30), CGRect(x: 407, y: 0, width: 38, height: 30)],
             liveActivities: [CGRect(x: pillX, y: 1.5, width: 47.5, height: 27)]
         ))

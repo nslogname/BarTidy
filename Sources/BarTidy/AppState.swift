@@ -99,7 +99,8 @@ public final class AppState: ObservableObject {
     private static let contextMenuGap: CGFloat = 6
 
     private let preferencesStore = PreferencesStore()
-    private let scanner = MenuBarScanner()
+    private let windowScanner = WindowMenuBarScanner()
+    private let hostedScanner = HostedMenuBarScanner()
     private let reconciler = ReconcilerEngine()
 
     /// macOS 27+: whether one full scan (zones expanded, « opened) has listed every item since launch.
@@ -153,7 +154,7 @@ public final class AppState: ObservableObject {
 
     private let mover = IconMover()
     private let clickForwarder = ClickForwarder()
-    private let captureEngine = IconCaptureEngine()
+    private let captureEngine = IconCaptureEngine(capturer: MenuBarSystem.current == .hosted ? HostedIconCapturer() : WindowIconCapturer())
     private let updateChecker = UpdateChecker()
     public let updateInstaller = UpdateInstaller()
     private let updateWindowController = UpdateWindowController()
@@ -1117,8 +1118,9 @@ public final class AppState: ObservableObject {
     private func forwardClick(_ clickType: ForwardedClickType, to target: MenuBarItemSnapshot) async {
         let forwarderRef = self.clickForwarder
         let bounds = statusBar.currentGeometry().screenBounds
+        let liveFrame = statusBar.isHostedMenuBar() ? HostedMenuBarScanner.liveFrame : WindowMenuBarScanner.liveFrame
         let ok = await Task.detached(priority: .userInitiated) {
-            forwarderRef.forwardClick(to: target, clickType: clickType, screenBounds: bounds)
+            forwarderRef.forwardClick(to: target, clickType: clickType, screenBounds: bounds, liveFrame: liveFrame)
         }.value
 
         if ok {
@@ -1229,7 +1231,7 @@ public final class AppState: ObservableObject {
             var previous: CGRect?
             for _ in 0..<revealPollCount {
                 try? await Task.sleep(nanoseconds: revealPollInterval)
-                let frame = MenuBarScanner.resolveLiveFrame(for: item)
+                let frame = HostedMenuBarScanner.liveFrame(of: item)
                 if let frame, frame == previous {
                     return
                 }
@@ -1725,7 +1727,7 @@ public final class AppState: ObservableObject {
         guard !reservedItemKeys.isEmpty else { return }
         let reservedApps = Set(reservedItemKeys.compactMap(MenuBarAgentLayout.bundleID(ofStatusKey:)))
         let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier.map(reservedApps.contains) == true }
-        let visiblePIDs = Set(HostedMenuBarReader.readVisibleEntries(of: Set(apps.map(\.processIdentifier))).map(\.pid))
+        let visiblePIDs = Set(AccessibilityItems.readVisible(of: Set(apps.map(\.processIdentifier))).map(\.pid))
         let shown = Set(apps.filter { visiblePIDs.contains($0.processIdentifier) }.compactMap(\.bundleIdentifier))
         guard !shown.isEmpty else { return }
 
@@ -1945,20 +1947,21 @@ public final class AppState: ObservableObject {
         scanCurrentItems().filter { !$0.isCoveredByMenus }
     }
 
-    private func scanCurrentItems(hostedEntries: [HostedMenuBarReader.Entry]? = nil) -> [MenuBarItemSnapshot] {
+    private func scanCurrentItems(hostedEntries: [AccessibilityItems.Entry]? = nil) -> [MenuBarItemSnapshot] {
         let geometry = statusBar.currentGeometry()
-        let scanned = scanner.scan(
+        guard statusBar.isHostedMenuBar() else {
+            return windowScanner.scan(geometry: geometry, language: preferences.language, ownWindowIDs: statusBar.ownWindowIDs())
+        }
+        let scanned = hostedScanner.scan(
+            entries: hostedEntries ?? HostedMenuBarReader.readVisibleEntries(excluding: getpid()),
             geometry: geometry,
             language: preferences.language,
-            ownWindowIDs: statusBar.ownWindowIDs(),
-            hostedMenuBar: statusBar.isHostedMenuBar(),
-            hostedAnchors: statusBar.menuBarAgentAnchors(),
-            hostedGaps: preferences.gaps.compactMap { gap in
+            anchors: statusBar.menuBarAgentAnchors(),
+            gaps: preferences.gaps.compactMap { gap in
                 statusBar.menuBarAgentKey(of: gap).map {
-                    MenuBarScanner.HostedGap(gap: gap, agentKey: $0, frame: statusBar.screenFrameCG(of: gap) ?? .zero)
+                    HostedMenuBarScanner.Gap(gap: gap, agentKey: $0, frame: statusBar.screenFrameCG(of: gap) ?? .zero)
                 }
-            },
-            hostedEntries: hostedEntries
+            }
         )
         // Accessibility keeps listing this icon after it was removed.
         return preferences.hidesProtectionIndicator
@@ -2265,7 +2268,7 @@ public final class AppState: ObservableObject {
         guard !candidates.isEmpty else {
             return
         }
-        let visible = Dictionary(grouping: HostedMenuBarReader.readVisibleEntries(of: Set(candidates.map(\.pid))), by: \.pid)
+        let visible = Dictionary(grouping: AccessibilityItems.readVisible(of: Set(candidates.map(\.pid))), by: \.pid)
             .mapValues { $0.map(\.frame) }
         for stray in StrayTooltipSweeper.strays(in: candidates, statusItemOwners: owners, visibleItemFrames: visible, frontmostPID: frontmost, cursor: cursor, windowOwners: windowOwners) {
             StrayTooltipSweeper.dismiss(pid: stray.pid)

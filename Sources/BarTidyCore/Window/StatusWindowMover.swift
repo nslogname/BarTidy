@@ -47,7 +47,7 @@ public enum StatusWindowMover {
     public static func windows() -> [StatusWindow] {
         let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []
         return list.compactMap { info in
-            guard info[kCGWindowLayer as String] as? Int == MenuBarScanner.statusWindowLayer,
+            guard info[kCGWindowLayer as String] as? Int == WindowMenuBarScanner.statusWindowLayer,
                   let id = info[kCGWindowNumber as String] as? CGWindowID,
                   let pid = info[kCGWindowOwnerPID as String] as? pid_t,
                   let bounds = info[kCGWindowBounds as String] as? NSDictionary,

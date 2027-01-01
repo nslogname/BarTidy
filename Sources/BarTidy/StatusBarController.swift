@@ -279,7 +279,7 @@ public final class StatusBarController: NSObject {
             return nil
         }
         let notch = screen.auxiliaryTopRightArea.map { screen.frame.maxX - $0.width }
-        let menus = HostedMenuBarReader.appMenusTrailingEdge().flatMap { (screen.frame.minX...screen.frame.maxX).contains($0) ? $0 : nil }
+        let menus = AccessibilityItems.appMenusTrailingEdge().flatMap { (screen.frame.minX...screen.frame.maxX).contains($0) ? $0 : nil }
         let edge = [notch, menus].compactMap { $0 }.max() ?? screen.frame.midX
         return isHostedMenuBar() ? edge + Self.hostedOverflowMargin : edge
     }

@@ -11,20 +11,7 @@ PENDING=(
     BarTidy/IconRevealer.swift
     BarTidy/SettingsView.swift
     BarTidy/StatusBarController.swift
-    BarTidyCore/AgentKeyAliases.swift
-    BarTidyCore/AgentKeyMatcher.swift
-    BarTidyCore/ClickForwarder.swift
-    BarTidyCore/HostedMenuBarReader.swift
-    BarTidyCore/IconCaptureEngine.swift
-    BarTidyCore/IconMover.swift
     BarTidyCore/ManualMoves.swift
-    BarTidyCore/MenuBarAgentLayout.swift
-    BarTidyCore/MenuBarScanner.swift
-    BarTidyCore/NewItemPlacement.swift
-    BarTidyCore/OverflowTouchTracker.swift
-    BarTidyCore/ProtectionIndicator.swift
-    BarTidyCore/StatusWindowMover.swift
-    BarTidyCore/StatusWindowOwners.swift
 )
 # 可以判断系统版本的文件。
 VERSION_CHECKS='BarTidyCore/(MenuBarSystem|PermissionManager|UpdateChecker)\.swift|BarTidyCore/Window/WindowMenuBarTraits\.swift|BarTidyCore/Hosted/ProtectionIndicator\.swift'
