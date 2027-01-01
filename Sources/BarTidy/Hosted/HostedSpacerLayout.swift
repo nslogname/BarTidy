@@ -54,10 +54,44 @@ final class HostedSpacerLayout: SpacerLayout {
     // MARK: - 展开与收起
 
     func apply() {
-        guard guardHiddenIcons() else {
+        let isFilled = fillSpacers[ZoneItems.hiddenSpacerAutosaveName] != nil
+        guard hasScreenWithoutNotch, !items.isMovingAnchorActive, items.isHiddenExpanded == isFilled else {
             finish()
             return
         }
+        if items.isHiddenExpanded {
+            expandInSteps()
+        } else {
+            collapseInSteps()
+        }
+    }
+
+    /// 折叠的图标从 « 的位置滑出来，而 « 紧挨着最左边放得下的间隔器。所以先缩窄隐藏区的间隔器，只让补位间隔器折叠，
+    /// « 就离 ••• 最近；再移除补位间隔器，图标出现在旁边；最后移除隐藏区的间隔器，图标只滑一小段。
+    private func expandInSteps() {
+        guard let hiddenSpacer = items.hiddenSpacer, let widths = measureStepWidths() else {
+            finish()
+            return
+        }
+        hiddenSpacer.length = widths.shortSpacer
+        whenLaidOut(slotWidth: widths.shortSpacer + widths.padding) { [weak self] in
+            // 等待期间用户可能又收起了。
+            guard let self, self.items.isHiddenExpanded else { return }
+            self.setFillSpacer(besideSpacer: ZoneItems.hiddenSpacerAutosaveName, length: nil)
+            self.whenLaidOut(slotWidth: nil) { [weak self] in
+                self?.finish()
+            }
+        }
+    }
+
+    /// 隐藏区的间隔器放回来之前，补位间隔器只占它左边的空位，图标就在原位附近消失。
+    private func collapseInSteps() {
+        guard items.hiddenSpacer.map({ $0.length <= ZoneItems.expandedSpacerLength }) ?? true else {
+            finish()
+            return
+        }
+        onHiddenSpacerWillReturn?()
+        setFillSpacer(besideSpacer: ZoneItems.hiddenSpacerAutosaveName, length: fillGuardLength)
         whenLaidOut(slotWidth: fillGuardLength == nil ? nil : fillGuardWidth) { [weak self] in
             guard let self else { return }
             self.applyZoneSpacers()
@@ -122,34 +156,26 @@ final class HostedSpacerLayout: SpacerLayout {
         }
     }
 
-    /// 隐藏区的间隔器变化期间，补位间隔器只占它左边的空位，图标就在原位附近出现和消失。
-    /// 改用缩窄隐藏区间隔器的办法，« 会闪。
-    /// - Returns: 补位间隔器是否有变化；有则要等它排好，再动隐藏区的间隔器。
-    private func guardHiddenIcons() -> Bool {
-        let name = ZoneItems.hiddenSpacerAutosaveName
-        guard hasScreenWithoutNotch, !items.isMovingAnchorActive,
-              items.isHiddenExpanded == (fillSpacers[name] != nil), let toggle = items.toggleFrame,
-              let leadingEdge = items.leadingEdge else {
-            return false
+    /// 收起状态下量出分步展开要用的宽度，也记下之后收起时要用的。
+    /// - Returns: 隐藏区间隔器缩窄后的长度，和系统加的边距；••• 不可见时为 nil。
+    private func measureStepWidths() -> (shortSpacer: CGFloat, padding: CGFloat)? {
+        guard let toggle = items.toggleFrame, let leadingEdge = items.leadingEdge else {
+            (fillGuardLength, fillGuardWidth, alwaysHiddenSpareWidth) = (nil, 0, 0)
+            return nil
         }
-        if items.isHiddenExpanded {
-            // 最窄的图标也要占一份边距，所以空位小于它时什么也放不下。
-            let padding = itemPadding
-            let slotWidth = collapsedLength(for: items.toggle) + padding
-            let spacerEdge = HostedMenuBarReader.readBarLayout().slots.first { $0.width >= slotWidth - 1 }?.minX ?? toggle.minX - slotWidth
-            let room = spacerEdge - leadingEdge
-            fillGuardLength = room > padding ? max(0, room - 2 * padding + Self.widthLimitMargin) : nil
-            fillGuardWidth = fillGuardLength.map { $0 + padding } ?? 0
-            // 始终隐藏区的间隔器和它的补位间隔器，合起来超过屏幕左边缘就够了。
-            let screenEdge = items.toggle?.button?.window?.screen?.frame.minX ?? 0
-            let neededWidth = spacerEdge - screenEdge + Self.overflowMargin
-            alwaysHiddenSpareWidth = fillGuardLength == nil ? 0 : max(0, slotWidth - neededWidth)
-        } else {
-            guard items.hiddenSpacer.map({ $0.length <= ZoneItems.expandedSpacerLength }) ?? true else { return false }
-            onHiddenSpacerWillReturn?()
-        }
-        setFillSpacer(besideSpacer: name, length: fillGuardLength)
-        return true
+        let padding = itemPadding
+        let slotWidth = collapsedLength(for: items.toggle) + padding
+        let spacerEdge = HostedMenuBarReader.readBarLayout().slots.first { $0.width >= slotWidth - 1 }?.minX ?? toggle.minX - slotWidth
+        let room = spacerEdge - leadingEdge
+        // 最窄的图标也要占一份边距，所以空位小于它时什么也放不下。
+        fillGuardLength = room > padding ? max(0, room - 2 * padding + Self.widthLimitMargin) : nil
+        fillGuardWidth = fillGuardLength.map { $0 + padding } ?? 0
+        // 始终隐藏区的间隔器和它的补位间隔器，合起来超过屏幕左边缘就够了。
+        let screenEdge = items.toggle?.button?.window?.screen?.frame.minX ?? 0
+        let neededWidth = spacerEdge - screenEdge + Self.overflowMargin
+        alwaysHiddenSpareWidth = fillGuardLength == nil ? 0 : max(0, slotWidth - neededWidth)
+        // 比空位多出一点，补位间隔器就放不下了。
+        return (max(ZoneItems.expandedSpacerLength, room + Self.overflowMargin - padding), padding)
     }
 
     /// 等 MenuBarAgent 排好上一次改动后执行 `action`。
