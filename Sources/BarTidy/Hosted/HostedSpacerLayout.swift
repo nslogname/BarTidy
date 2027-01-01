@@ -61,8 +61,8 @@ final class HostedSpacerLayout: SpacerLayout {
         whenLaidOut(slotWidth: fillGuardLength == nil ? nil : fillGuardWidth) { [weak self] in
             guard let self else { return }
             self.applyZoneSpacers()
-            let hiddenSpacerWidth = self.collapsedLength(for: self.items.toggle) + self.itemPadding
-            self.whenLaidOut(slotWidth: self.items.isHiddenExpanded ? nil : hiddenSpacerWidth) { [weak self] in
+            let hiddenSpacerWidth = self.items.isHiddenExpanded ? nil : self.collapsedLength(for: self.items.toggle) + self.itemPadding
+            self.whenLaidOut(slotWidth: hiddenSpacerWidth) { [weak self] in
                 self?.finish()
             }
         }
@@ -194,9 +194,9 @@ final class HostedSpacerLayout: SpacerLayout {
 
     /// 隐藏区的间隔器展开后不在菜单栏里，除非要画分隔线；始终隐藏区的一直在。
     func openedSpacerWidth(includingAlwaysHidden: Bool) -> CGFloat {
-        let width = ZoneItems.expandedSpacerLength + itemPadding
         let staysInBar = items.showsZoneDividers || !Self.removesHiddenSpacerWhenExpanded
-        return (staysInBar ? width : 0) + (includingAlwaysHidden ? width : 0)
+        let count: CGFloat = (staysInBar ? 1 : 0) + (includingAlwaysHidden ? 1 : 0)
+        return count == 0 ? 0 : count * (ZoneItems.expandedSpacerLength + itemPadding)
     }
 
     private var hasScreenWithoutNotch: Bool {

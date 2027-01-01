@@ -80,10 +80,11 @@ final class ZoneItems {
     }
 
     /// 设置间隔器的宽度，展开时可以画一条分隔线。
-    func apply(to spacer: NSStatusItem?, isExpanded: Bool, collapsedLength: CGFloat, showsDivider: Bool) {
+    /// - Parameter collapsedLength: 只在收起时计算；macOS 27 上要读一次菜单栏，比较慢。
+    func apply(to spacer: NSStatusItem?, isExpanded: Bool, collapsedLength: @autoclosure () -> CGFloat, showsDivider: Bool) {
         guard let spacer, let button = spacer.button else { return }
         let openLength = isMovingAnchorActive ? Self.movingAnchorSpacerLength : Self.expandedSpacerLength
-        spacer.length = isExpanded ? openLength : collapsedLength
+        spacer.length = isExpanded ? openLength : collapsedLength()
         button.title = ""
         button.image = isExpanded && showsDivider ? GapImage.divider(width: openLength) : nil
         button.appearsDisabled = button.image == nil

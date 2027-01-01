@@ -20,11 +20,12 @@ public struct HostedIconCapturer: IconCapturing {
         var result = IconCaptureResult()
         do {
             guard let bar = try await ScreenCapture.windows().first(where: Self.isMenuBar) else { return result }
-            let image = try await Self.stillImage(of: bar)
+            let scale = ScreenCapture.scale
+            let image = try await Self.stillImage(of: bar, scale: scale)
             let layout = HostedMenuBarReader.readBarLayout()
             for item in items where !item.isOffscreen {
                 guard let area = Self.cropFrame(for: item, layout: layout) else { continue }
-                result.icons[item.identity.persistenceKey] = Self.crop(area, from: image, barFrame: bar.frame)
+                result.icons[item.identity.persistenceKey] = Self.crop(area, from: image, barFrame: bar.frame, scale: scale)
             }
         } catch {
             result.hasTimedOut = error is Deadline.Exceeded
@@ -59,11 +60,11 @@ public struct HostedIconCapturer: IconCapturing {
     }
 
     /// 图标滑动时已经报告最终位置，所以要等画面不再变化，位置和图像才对得上。
-    private static func stillImage(of bar: SCWindow) async throws -> CGImage {
-        var image = try await ScreenCapture.image(of: bar)
+    private static func stillImage(of bar: SCWindow, scale: CGFloat) async throws -> CGImage {
+        var image = try await ScreenCapture.image(of: bar, scale: scale)
         for _ in 0..<stillCheckCount {
             try? await Task.sleep(nanoseconds: stillCheckInterval)
-            let next = try await ScreenCapture.image(of: bar)
+            let next = try await ScreenCapture.image(of: bar, scale: scale)
             let isStill = next.dataProvider?.data == image.dataProvider?.data
             image = next
             if isStill { break }
@@ -73,8 +74,7 @@ public struct HostedIconCapturer: IconCapturing {
 
     /// 裁出整个菜单栏高度，和 14–26 的单窗口截图一样高，显示时大小一致。
     /// - Returns: 超出截图或是空白时为 nil；空白的图存进缓存会让图标到处都不显示。
-    private static func crop(_ itemFrame: CGRect, from image: CGImage, barFrame: CGRect) -> CapturedMenuItemIcon? {
-        let scale = ScreenCapture.scale
+    private static func crop(_ itemFrame: CGRect, from image: CGImage, barFrame: CGRect, scale: CGFloat) -> CapturedMenuItemIcon? {
         let pixelRect = CGRect(
             x: (itemFrame.minX - barFrame.minX) * scale,
             y: 0,

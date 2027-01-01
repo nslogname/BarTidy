@@ -24,8 +24,9 @@ public enum ScreenCapture {
         }.windows
     }
 
+    /// - Parameter scale: 一次截图只读一次 `scale`；主屏幕中途变化时，前后读到的可能不同。
     /// - Throws: 超时抛 `Deadline.Exceeded`。
-    static func image(of window: SCWindow, ignoresShadow: Bool = false) async throws -> CGImage {
+    static func image(of window: SCWindow, scale: CGFloat, ignoresShadow: Bool = false) async throws -> CGImage {
         let configuration = SCStreamConfiguration()
         configuration.width = max(1, Int((window.frame.width * scale).rounded()))
         configuration.height = max(1, Int((window.frame.height * scale).rounded()))

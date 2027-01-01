@@ -9,12 +9,13 @@ public struct WindowIconCapturer: IconCapturing {
         var result = IconCaptureResult()
         do {
             let windows = Dictionary(try await ScreenCapture.windows().map { ($0.windowID, $0) }, uniquingKeysWith: { first, _ in first })
+            let scale = ScreenCapture.scale
             for item in items {
                 guard let window = windows[item.windowID], window.frame.width > 1, window.frame.height > 1 else { continue }
                 let key = item.identity.persistenceKey
                 do {
                     let size = window.frame.size
-                    let image = NSImage(cgImage: try await ScreenCapture.image(of: window, ignoresShadow: true), size: size)
+                    let image = NSImage(cgImage: try await ScreenCapture.image(of: window, scale: scale, ignoresShadow: true), size: size)
                     result.icons[key] = CapturedMenuItemIcon(image: image, isLiveMenuBarCapture: true, logicalSize: size)
                 } catch let error where !(error is Deadline.Exceeded) {
                     ScreenCapture.logger.error("Failed to capture \(key, privacy: .public): \(error.localizedDescription, privacy: .public)")
