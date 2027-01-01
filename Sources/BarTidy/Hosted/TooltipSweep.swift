@@ -5,10 +5,12 @@ import BarTidyCore
 /// 怎样认出这种提示框见 `StrayTooltipSweeper`。
 @MainActor
 final class TooltipSweep {
-    /// 提示框在光标停下约 1 秒后弹出，光标在菜单栏附近时要检查得勤一些。
+    /// 提示框在光标停下约 1 秒后弹出，光标在菜单栏附近移动时要检查得勤一些。
     private static let fastInterval: TimeInterval = 0.15
+    /// 光标停在菜单栏附近不动时，只看它有没有再动，间隔要比提示框弹出得快。
+    private static let restingInterval: TimeInterval = 0.5
     private static let idleInterval: TimeInterval = 2
-    /// 光标离开后仍勤查这么久：提示框弹出得晚，与光标在哪里无关。
+    /// 光标停下或离开后仍勤查这么久：提示框弹出得晚，与光标在哪里无关。
     private static let followUp: TimeInterval = 4
     private static let stackMaxAge: TimeInterval = 1
 
@@ -29,17 +31,22 @@ final class TooltipSweep {
         task?.cancel()
         task = Task { [weak self] in
             var lastSweep = Date.distantPast
-            var lastNear = Date.distantPast
+            var lastNearMove = Date.distantPast
+            var lastCursor: CGPoint?
             while !Task.isCancelled {
                 guard let self else { return }
-                if self.context.isCursorNearMenuBar {
-                    lastNear = Date()
+                let isNear = self.context.isCursorNearMenuBar
+                let cursor = CursorGuard.currentCursorLocation()
+                if isNear, cursor != lastCursor {
+                    lastNearMove = Date()
                 }
-                let mayOpenTooltip = Date().timeIntervalSince(lastNear) < Self.followUp || self.touch.isPending(now: Date())
+                lastCursor = cursor
+                let mayOpenTooltip = Date().timeIntervalSince(lastNearMove) < Self.followUp || self.touch.isPending(now: Date())
                 let isFast = mayOpenTooltip || self.context.isHiddenExpanded || self.touch.isStackShown
-                try? await Task.sleep(for: .seconds(isFast ? Self.fastInterval : Self.idleInterval))
+                try? await Task.sleep(for: .seconds(isFast ? Self.fastInterval : isNear ? Self.restingInterval : Self.idleInterval))
                 if isFast {
-                    await self.cancelPending()
+                    // 分区展开着而光标在别处时，碰不到 «，等它过来再读。
+                    await self.cancelPending(readsStack: mayOpenTooltip || !self.context.isHiddenExpanded)
                 }
                 if mayOpenTooltip || Date().timeIntervalSince(lastSweep) >= Self.idleInterval {
                     lastSweep = Date()
@@ -54,11 +61,12 @@ final class TooltipSweep {
     }
 
     /// 光标碰过 « 下面的图标后，在提示框弹出之前取消它。
-    private func cancelPending() async {
+    /// - Parameter readsStack: 是否重新读 « 下面有哪些图标，要用辅助功能，比较慢。
+    private func cancelPending(readsStack: Bool) async {
         guard context.permissions.accessibilityGranted, let cursor = CursorGuard.currentCursorLocation() else {
             return
         }
-        if Date().timeIntervalSince(stackReadDate) >= Self.stackMaxAge {
+        if readsStack, Date().timeIntervalSince(stackReadDate) >= Self.stackMaxAge {
             stackReadDate = Date()
             let stack = await Task.detached(priority: .userInitiated) { HostedMenuBarReader.readOverflowStack() }.value
             touch.update(stack: stack)

@@ -4,7 +4,9 @@ import BarTidyCore
 
 public struct SettingsRootView: View {
     @ObservedObject var appState: AppState
-    @State private var selectedTab: Tab = .layout
+    @State private var selectedTab = lastTab
+    /// 窗口关闭后视图会释放，再次打开时回到上次的标签页。
+    private static var lastTab: Tab = .layout
 
     public enum Tab: String, CaseIterable, Identifiable {
         case layout
@@ -43,6 +45,7 @@ public struct SettingsRootView: View {
             }
         }
         .frame(minWidth: 740, minHeight: 520)
+        .onChange(of: selectedTab) { _, tab in Self.lastTab = tab }
     }
 
     private var tabs: some View {

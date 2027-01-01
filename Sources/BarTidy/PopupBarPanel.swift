@@ -8,13 +8,11 @@ import BarTidyCore
 @MainActor
 public final class PopupBarPanel: NSPanel {
     private weak var appState: AppState?
-    private let hosting: NSHostingView<PopupBarContentView>
     private var outsideClickMonitor: Any?
     private var localKeyMonitor: Any?
 
     public init(appState: AppState) {
         self.appState = appState
-        hosting = NSHostingView(rootView: PopupBarContentView(appState: appState))
         super.init(
             contentRect: NSRect(x: 0, y: 0, width: 320, height: 40),
             styleMask: [.nonactivatingPanel, .borderless, .fullSizeContentView],
@@ -30,17 +28,15 @@ public final class PopupBarPanel: NSPanel {
         isMovable = false
         hidesOnDeactivate = false
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
+    }
 
+    /// 每次显示都新建内容，隐藏时释放，否则看不见的图标也会跟着每次状态变化重新计算。
+    public func show(anchoredTo toggleRectAppKit: CGRect?) {
+        guard let appState else { return }
+        let hosting = NSHostingView(rootView: PopupBarContentView(appState: appState))
         hosting.wantsLayer = true
         hosting.layer?.backgroundColor = NSColor.clear.cgColor
         contentView = hosting
-    }
-
-    public func show(anchoredTo toggleRectAppKit: CGRect?) {
-        // SwiftUI picks up changed icons only later, so without this the size would be that of the old ones.
-        if let appState {
-            hosting.rootView = PopupBarContentView(appState: appState)
-        }
         hosting.layoutSubtreeIfNeeded()
         let fitting = hosting.fittingSize
         let width = max(180, min(fitting.width, 760))
@@ -72,6 +68,7 @@ public final class PopupBarPanel: NSPanel {
     public func hidePanel() {
         removeDismissMonitors()
         orderOut(nil)
+        contentView = nil
     }
 
     private func installDismissMonitors() {

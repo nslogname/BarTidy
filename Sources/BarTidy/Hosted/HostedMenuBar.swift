@@ -7,6 +7,8 @@ final class HostedMenuBar: MenuBarBackend {
     /// 从 Popup Bar 点击的图标，在分区展开时多久找一次、最多找几次。
     private nonisolated static let clickPollInterval: UInt64 = 40_000_000
     private nonisolated static let clickPollCount = 25
+    /// 没有变化时，最多连续跳过几次定时检查，约一分钟。
+    private static let maxSkippedChecks = 9
 
     private unowned let context: any MenuBarContext
     private let hostedSpacers: HostedSpacerLayout
@@ -17,6 +19,14 @@ final class HostedMenuBar: MenuBarBackend {
     private let gaps: HostedGapEditor
     private let tooltipSweep: TooltipSweep
     private let indicator: ProtectionIndicatorControl?
+    /// 上次定时检查时的情况；为 nil 时下次一定检查。
+    private var lastChecked: CheckedState?
+    private var skippedChecks = 0
+
+    private struct CheckedState: Equatable {
+        let positions = MenuBarAgentLayout.savedPositions()
+        let screens = NSScreen.screens.map(\.frame)
+    }
 
     let iconCapturer: any IconCapturing = HostedIconCapturer()
     let revealer: any IconRevealing
@@ -66,6 +76,7 @@ final class HostedMenuBar: MenuBarBackend {
 
     /// 先撤掉退出的应用的预留，再为新启动的预留，最后才扫描。
     func appsChanged(_ change: RunningAppsChange) async {
+        lastChecked = nil
         newItems.release(ofApps: change.quit)
         for bundleID in change.launched where bundleID != Bundle.main.bundleIdentifier {
             await newItems.reserve(for: bundleID)
@@ -73,8 +84,20 @@ final class HostedMenuBar: MenuBarBackend {
         await itemList.rescan()
     }
 
+    /// 完整检查要逐个查询应用，比较慢，所以没有变化时跳过。
     func periodicCheck() async {
-        await newItems.placeIfNeeded()
+        let state = CheckedState()
+        if state == lastChecked, skippedChecks < Self.maxSkippedChecks {
+            skippedChecks += 1
+            return
+        }
+        skippedChecks = 0
+        // 等待期间应用列表变化时会清掉它，所以先记下。
+        lastChecked = state
+        AgentKeyAliases.setOutdated()
+        if await !newItems.placeIfNeeded() {
+            lastChecked = nil
+        }
         // 可能接上或拔掉了显示器。
         hostedSpacers.syncFillSpacers()
     }

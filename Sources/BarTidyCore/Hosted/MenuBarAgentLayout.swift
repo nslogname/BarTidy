@@ -82,7 +82,8 @@ public enum MenuBarAgentLayout {
         save(positions)
     }
 
-    private static func savedPositions() -> [String: Int] {
+    /// 系统保存的原样，键里可能是可执行文件名。只用来判断有没有变化，平时用 `readPositions()`。
+    public static func savedPositions() -> [String: Int] {
         _ = CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         let raw = CFPreferencesCopyValue(positionsKey as CFString, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost)
         guard let dict = raw as? [String: Any] else {

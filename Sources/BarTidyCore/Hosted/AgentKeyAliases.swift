@@ -80,14 +80,31 @@ public struct AgentKeyAliases: Equatable, Sendable {
 extension AgentKeyAliases {
     private static let lock = NSLock()
     private static var known = AgentKeyAliases()
+    /// 应用列表变化后才重新查。每个应用的信息都要跨进程查询，一百多个应用约需 25 毫秒，而这里调用得很频繁。
+    /// 列表每变一次加一；`known` 对应的是 `knownVersion` 那时的列表。
+    private static var version = 0
+    private static var knownVersion = -1
+    private static let observation = NSWorkspace.shared.observe(\.runningApplications) { _, _ in setOutdated() }
 
     /// Names of the apps that ran since BarTidy started.
     public static func current() -> AgentKeyAliases {
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.compactMap(App.init) + [App.current].compactMap { $0 }
+        _ = observation
+        let (latest, cached) = lock.withLock { (version, knownVersion == version ? known : nil) }
+        if let cached { return cached }
+        // 查询时不能占着锁：系统可能在这期间通知列表变化。
+        // BarTidy 自己排最后：别处可能还有一份同标识的在运行，不能让它盖掉自己的名称，否则认不出自己的间隔器。
+        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy != .prohibited }.compactMap(App.init)
+            + [App.current].compactMap { $0 }
         return lock.withLock {
             known = known.updated(with: apps)
+            knownVersion = latest
             return known
         }
+    }
+
+    /// 让下次 `current()` 重新查。应用启动后才变成菜单栏应用时，系统不通知，要定时调用。
+    public static func setOutdated() {
+        lock.withLock { version += 1 }
     }
 }
 

@@ -38,20 +38,21 @@ final class NewItemPlacer {
     // MARK: - 放置已经出现的新图标
 
     /// 定时调用。只在菜单栏出现的应用启动时系统不发通知，所以每次都比较一遍。
-    func placeIfNeeded() async {
+    /// - Returns: 全部查过、没有要处理的，为 true；否则下次还要再查。
+    func placeIfNeeded() async -> Bool {
         guard !context.isReconciling, itemList.hasSeenAll, context.permissions.accessibilityGranted,
               NSEvent.pressedMouseButtons == 0, let anchors = spacers.anchors else {
-            return
+            return false
         }
         var saved = MenuBarAgentLayout.readPositions()
-        guard !saved.isEmpty else { return }
+        guard !saved.isEmpty else { return false }
         let apps = NSWorkspace.shared.runningApplications.filter {
             $0.activationPolicy != .prohibited && $0.bundleIdentifier != Bundle.main.bundleIdentifier
         }
         let running = Set(apps.compactMap(\.bundleIdentifier))
         guard let knownKeys = context.preferences.knownMenuBarAgentKeys else {
             rememberExisting(saved, running: running)
-            return
+            return false
         }
 
         // 这个值会触发界面刷新，而这里每次定时检查都会运行，所以有事可做时才设置。
@@ -70,12 +71,14 @@ final class NewItemPlacer {
             if !positions.undoSpacerDrift() {
                 positions.baseline = saved
             }
-            return
+            let checked = Set(context.preferences.appsCheckedForNewItems)
+            return settled.count == apps.count && checked.isSuperset(of: running)
         }
         context.isReconciling = true
         context.preferences.knownMenuBarAgentKeys = Set(context.preferences.knownMenuBarAgentKeys ?? [])
             .union(saved.keys).subtracting(reservedKeys).sorted()
         await place(newKeys, saved: saved, previous: previous, anchors: anchors)
+        return false
     }
 
     private func place(

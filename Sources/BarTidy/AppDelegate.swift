@@ -8,6 +8,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     private static let toggleVisibilityCheckDelay: UInt64 = 2_000_000_000
     private let appState = AppState()
     private var settingsWindow: NSWindow?
+    /// 窗口关闭后就释放，再次打开时放回原来的位置。
+    private var settingsFrame: NSRect?
 
     public func applicationDidFinishLaunching(_ notification: Notification) {
         // Pure menu bar utility by default (no Dock icon unless settings window is open).
@@ -54,13 +56,23 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         window.title = appState.t(.windowTitle)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
         window.setContentSize(NSSize(width: 780, height: 560))
-        window.center()
+        if let settingsFrame {
+            window.setFrame(settingsFrame, display: false)
+        } else {
+            window.center()
+        }
         window.isReleasedWhenClosed = false
         window.delegate = self
         self.settingsWindow = window
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    public func windowWillClose(_ notification: Notification) {
+        guard let window = notification.object as? NSWindow, window === settingsWindow else { return }
+        settingsFrame = window.frame
+        settingsWindow = nil
     }
 
     /// Shortcuts only work in BarTidy's windows through a main menu, which macOS does not create or show for an

@@ -258,7 +258,11 @@ public final class AppState: ObservableObject, MenuBarContext {
     }
 
     public func refreshPermissions() {
-        permissions = PermissionManager.currentStatus()
+        // 赋值就会刷新界面，而定时检查每次都会走到这里。
+        let current = PermissionManager.currentStatus()
+        if current != permissions {
+            permissions = current
+        }
     }
 
     // MARK: - Rock-Solid Expand / Collapse & Zero-Flicker Popup Bar

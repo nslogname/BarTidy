@@ -75,6 +75,8 @@ public final class WatchdogCoordinator {
                 self?.onPeriodicTick?()
             }
         }
+        // 允许推迟一点，系统可以把它和别的唤醒合在一起，更省电。
+        periodicTimer?.tolerance = 1
     }
 
     public func stop() {
