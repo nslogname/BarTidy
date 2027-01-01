@@ -36,8 +36,8 @@ public enum AccessibilityItems {
     }
 
     public static func readVisible(of pids: Set<pid_t>) -> [Entry] {
-        NSWorkspace.shared.runningApplications
-            .filter { pids.contains($0.processIdentifier) }
+        pids.sorted()
+            .compactMap(NSRunningApplication.init(processIdentifier:))
             .flatMap(readVisible(of:))
     }
 

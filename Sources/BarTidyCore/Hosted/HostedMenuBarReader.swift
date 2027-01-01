@@ -82,7 +82,7 @@ public enum HostedMenuBarReader {
 
     /// MenuBarAgent 现在是否画着某个应用的图标。图标被移除后应用仍会上报，所以要看格子。
     public static func isIconDrawn(bundleID: String) -> Bool {
-        guard let owner = NSWorkspace.shared.runningApplications.first(where: { $0.bundleIdentifier == bundleID }) else { return false }
+        guard let owner = runningApp(bundleID) else { return false }
         return barElements().flatMap(\.children).contains { $0.pid == owner.processIdentifier }
     }
 
@@ -135,8 +135,11 @@ public enum HostedMenuBarReader {
         return false
     }
 
-    private static func agent() -> NSRunningApplication? {
-        NSWorkspace.shared.runningApplications.first { $0.bundleIdentifier == menuBarAgentBundleID }
+    private static func agent() -> NSRunningApplication? { runningApp(menuBarAgentBundleID) }
+
+    /// 直接按标识查。遍历运行列表时每个应用都要跨进程查询，慢好几倍。
+    private static func runningApp(_ bundleID: String) -> NSRunningApplication? {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first { !$0.isTerminated }
     }
 
     /// 菜单栏窗口的直接子元素：图标的格子和实时活动。
