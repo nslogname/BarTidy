@@ -30,6 +30,9 @@ jobs:
           swift build --product BarTidySelfTest
           swift run --skip-build BarTidySelfTest
 
+      - name: Check that menu bar code stays split by macOS version
+        run: ./scripts/check-version-split.sh
+
       - name: Run XCTest suite
         run: swift test
 
