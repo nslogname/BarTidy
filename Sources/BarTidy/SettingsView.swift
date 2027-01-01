@@ -170,7 +170,7 @@ private struct GeneralPreferencesView: View {
                     }
                 }
 
-                if ProtectionIndicator.isSupported {
+                if appState.hasProtectionIndicator {
                     Picker(selection: Binding(
                         get: { appState.protectionIndicatorStyle },
                         set: { style in Task { await appState.setProtectionIndicatorStyle(style) } }
@@ -290,7 +290,7 @@ private struct GeneralPreferencesView: View {
                     .tag(MenuBarSpacingPreset?.none)
                 }
             }
-            if #available(macOS 27, *) {
+            if appState.spacingSkipsSystemIcons {
                 Text(appState.t(.spacingSystemItemsHint))
                     .font(.caption)
                     .foregroundStyle(.secondary)

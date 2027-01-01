@@ -5,13 +5,6 @@ set -euo pipefail
 
 cd "${1:-"$(dirname "$0")/../Sources"}"
 
-# 尚未拆完的文件，拆完一个删一行；清空后不得再加。
-PENDING=(
-    BarTidy/AppState.swift
-    BarTidy/IconRevealer.swift
-    BarTidy/SettingsView.swift
-    BarTidyCore/ManualMoves.swift
-)
 # 可以判断系统版本的文件。
 VERSION_CHECKS='BarTidyCore/(MenuBarSystem|PermissionManager|UpdateChecker)\.swift|BarTidyCore/Window/WindowMenuBarTraits\.swift|BarTidyCore/Hosted/ProtectionIndicator\.swift'
 # 共享代码不得直接使用的类型。
@@ -21,12 +14,11 @@ PRIVATE_TYPES_ALLOWED='BarTidyCore/PermissionManager\.swift'
 
 failed=0
 
-# report <说明> <正则> <文件…>：列出违规的行，跳过注释和未拆完的文件。
+# report <说明> <正则> <文件…>：列出违规的行，跳过注释。
 report() {
     local message=$1 pattern=$2 file hits
     shift 2
     for file in "$@"; do
-        [[ " ${PENDING[*]-} " == *" $file "* ]] && continue
         hits=$(grep -nE "$pattern" "$file" | grep -vE '^[0-9]+:[[:space:]]*//' || true)
         [[ -z $hits ]] && continue
         failed=1
@@ -55,5 +47,5 @@ window=$(declared_types Window)
 [[ -n $hosted ]] && report "14–26 的代码用到了 27 的类型" "\\b($hosted)\\b" $(list '/Window/')
 [[ -n $window ]] && report "27 的代码用到了 14–26 的类型" "\\b($window)\\b" $(list '/Hosted/')
 
-[[ $failed -eq 0 ]] && echo "✓ 菜单栏代码的版本边界完好（未拆完：${#PENDING[@]} 个文件）"
+[[ $failed -eq 0 ]] && echo "✓ 菜单栏代码的版本边界完好"
 exit "$failed"

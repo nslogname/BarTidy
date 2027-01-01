@@ -12,7 +12,7 @@ struct GapSettingsView: View {
             HStack(spacing: 10) {
                 Button {
                     withAnimation(.spring(response: 0.24, dampingFraction: 0.84)) {
-                        appState.addGap()
+                        appState.gapEditor?.addGap()
                     }
                 } label: {
                     Label(appState.t(.gapAdd), systemImage: "plus")
@@ -76,7 +76,7 @@ struct GapSettingsView: View {
             Spacer()
 
             Button(role: .destructive) {
-                appState.removeGap(gap.wrappedValue)
+                appState.gapEditor?.removeGap(gap.wrappedValue)
             } label: {
                 Image(systemName: "trash")
             }

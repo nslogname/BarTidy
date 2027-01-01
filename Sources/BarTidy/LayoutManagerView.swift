@@ -79,7 +79,7 @@ public struct LayoutManagerView: View {
         let prevSR = appState.permissions.screenRecordingGranted
         appState.refreshPermissions()
         appState.refreshMenuBarSpacing()
-        if appState.needsOverflowPeek || (appState.permissions.screenRecordingGranted && (!prevSR || appState.itemIcons.values.allSatisfy { !$0.isLiveMenuBarCapture })) {
+        if appState.needsFullScan || (appState.permissions.screenRecordingGranted && (!prevSR || appState.itemIcons.values.allSatisfy { !$0.isLiveMenuBarCapture })) {
             Task {
                 isRefreshingPreviews = true
                 await appState.refreshWithPreviews()
@@ -228,7 +228,7 @@ public struct LayoutManagerView: View {
 
     @ViewBuilder
     private var settingsSection: some View {
-        if appState.supportsGaps {
+        if appState.gapEditor != nil {
             Picker("", selection: $settingsTab) {
                 Text(appState.t(.layoutOptionsTitle)).tag(SettingsTab.options)
                 Text(appState.t(.gapsTitle)).tag(SettingsTab.gaps)
@@ -240,7 +240,7 @@ public struct LayoutManagerView: View {
             Text(appState.t(.layoutOptionsTitle))
                 .font(.system(size: 14, weight: .semibold))
         }
-        if appState.supportsGaps && settingsTab == .gaps {
+        if appState.gapEditor != nil && settingsTab == .gaps {
             GapSettingsView(appState: appState)
         } else {
             optionsSection
@@ -470,7 +470,7 @@ private struct MenuBarStripZone: View {
                     isDragging: draggingItemKey == entry.id,
                     alwaysHiddenEnabled: appState.preferences.alwaysHiddenEnabled,
                     onMoveTo: { move(entry.id, to: $0) },
-                    onRemove: { appState.removeGap(gap) }
+                    onRemove: { appState.gapEditor?.removeGap(gap) }
                 )
             }
         case .item(let item):
