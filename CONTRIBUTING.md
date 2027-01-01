@@ -10,8 +10,14 @@ Thank you for your interest in contributing to **BarTidy**!
 ## Useful Commands
 
 ```bash
-# Run the fast zero-dependency self-test suite (23 checks)
+# Run the fast zero-dependency self-test suite
 swift run BarTidySelfTest
+
+# Check that code for macOS 14–26 and macOS 27 stays apart
+./scripts/check-version-split.sh
+
+# List the macOS versions to test for your changes
+./scripts/test-scope.sh
 
 # Run XCTest suite (requires Xcode)
 swift test
@@ -30,6 +36,7 @@ swift test
 3. **Complete translations**: Any new UI string should be added to `L10nKey` and translated for all 5 supported languages (`zh-Hans`, `zh-Hant`, `en`, `ja`, `ko`). `BarTidySelfTest` enforces 100% translation completeness automatically.
 4. **Never block `@MainActor`**: Synthetic mouse/keyboard event sequences (`IconMover`, `ClickForwarder`) must run off the main actor.
 5. **Add regression tests**: Every bug fix to classification, reconciliation, or diff planning should include a corresponding test in both `Sources/BarTidySelfTest/main.swift` and `Tests/BarTidyCoreTests/BarTidyCoreTests.swift`.
+6. **Keep menu bar systems apart**: Code for macOS 14–26 lives in `Window/`, code for macOS 27 in `Hosted/`, and neither uses the other. Shared code goes through `MenuBarBackend` and never checks the macOS version. Before fixing a bug on one system, check whether the others have it too: fix it in shared code only when they do.
 
 ## Pull Requests
 
