@@ -233,7 +233,7 @@ public enum MenuBarAgentLayout {
     }
 
     /// Right-to-left order for a Layout Manager draft. The toggle keeps the number of Shown items on its right,
-    /// not counting icons that join or leave the zone.
+    /// not counting icons that join or leave the zone. Apps that are not running stay in their zone, beside the same icon.
     /// - Parameters:
     ///   - draft: Persistence keys per zone, left to right.
     ///   - agentKeys: MenuBarAgent key by persistence key; items without one are skipped.
@@ -259,14 +259,32 @@ public enum MenuBarAgentLayout {
             let rightNeighbor = staying.prefix(onItsRight).last.flatMap(shown.firstIndex(of:))
             shown.insert(toggleKey, at: rightNeighbor.map { $0 + 1 } ?? 0)
         }
-        var order = shown + [anchors.hiddenSpacerKey] + rightToLeft(.hidden)
-        if let alwaysHiddenKey = anchors.alwaysHiddenSpacerKey {
-            order += [alwaysHiddenKey] + rightToLeft(.alwaysHidden)
-        } else {
-            order += rightToLeft(.alwaysHidden)
-        }
+        var zones: [MenuBarSection: [String]] = [.shown: shown, .hidden: rightToLeft(.hidden), .alwaysHidden: rightToLeft(.alwaysHidden)]
+        let listed = Set(zones.values.joined()).union([anchors.hiddenSpacerKey, anchors.alwaysHiddenSpacerKey].compactMap { $0 })
+        insertAbsent(into: &zones, listed: listed, anchors: anchors, positions: positions)
+        let order = (zones[.shown] ?? []) + [anchors.hiddenSpacerKey] + (zones[.hidden] ?? [])
+            + [anchors.alwaysHiddenSpacerKey].compactMap { $0 } + (zones[.alwaysHidden] ?? [])
         var seen: Set<String> = []
         return order.filter { seen.insert($0).inserted }
+    }
+
+    /// 没在场的键（应用没在运行）留在原分区，跟在原来右边最近的、仍在该分区的图标后面。
+    /// - Parameters:
+    ///   - zones: 各分区在场的键，从右到左。
+    ///   - listed: 在场的键和间隔器。
+    private static func insertAbsent(
+        into zones: inout [MenuBarSection: [String]], listed: Set<String>, anchors: ZoneAnchors, positions: [String: Int]
+    ) {
+        var passed: [MenuBarSection: [String]] = [:]
+        for key in currentOrder(of: Set(positions.keys), positions: positions) {
+            guard let position = positions[key], let section = section(ofPosition: position, positions: positions, anchors: anchors) else { continue }
+            if !listed.contains(key) {
+                let zone = zones[section] ?? []
+                let neighbor = passed[section]?.last(where: zone.contains).flatMap(zone.firstIndex(of:))
+                zones[section, default: []].insert(key, at: neighbor.map { $0 + 1 } ?? 0)
+            }
+            passed[section, default: []].append(key)
+        }
     }
 
     /// Puts the keys an icon may be using instead right next to its assumed key, so the icon moves whichever it uses.

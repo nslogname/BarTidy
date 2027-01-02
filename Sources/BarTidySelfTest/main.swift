@@ -1003,6 +1003,17 @@ do {
         draft: [.shown: ["s", "a"], .hidden: ["x"]], agentKeys: toggleKeys, anchors: agentAnchors, toggleKey: "T",
         positions: ["X": 5, "A": 10, "T": 20, "S": 30, "HS": 40, "AHS": 60]
     ) == ["A", "T", "S", "HS", "X", "AHS"], "MenuBarAgent: the toggle stays in place when that icon goes back to Hidden")
+    // 回归：应用布局时只给在场的图标编号，没在运行的应用因此换了位置甚至分区。
+    let withAbsent = ["A": 10, "T": 20, "gone1": 25, "S": 30, "HS": 40, "gone2": 45, "X": 50, "gone3": 55, "gone4": 56, "Y": 58, "AHS": 60, "gone5": 70]
+    func orderWithAbsent(_ draft: [MenuBarSection: [String]]) -> [String] {
+        MenuBarAgentLayout.order(draft: draft, agentKeys: ["a": "A", "s": "S", "x": "X", "y": "Y"], anchors: agentAnchors, toggleKey: "T", positions: withAbsent)
+    }
+    check(orderWithAbsent([.shown: ["s", "a"], .hidden: ["y", "x"]]) == withAbsent.sorted { $0.value < $1.value }.map(\.key),
+          "MenuBarAgent: an unchanged draft moves nothing")
+    check(orderWithAbsent([.shown: ["s", "a"], .hidden: ["x", "y"]]) == ["A", "T", "gone1", "S", "HS", "gone2", "Y", "X", "gone3", "gone4", "AHS", "gone5"],
+          "MenuBarAgent: apps that are not running follow the icon on their right")
+    check(orderWithAbsent([.shown: ["s", "a"], .hidden: ["y"], .alwaysHidden: ["x"]]) == ["A", "T", "gone1", "S", "HS", "gone2", "gone3", "gone4", "Y", "AHS", "gone5", "X"],
+          "MenuBarAgent: apps that are not running stay in their zone when that icon leaves it")
 }
 
 // Menu bar drags, strip sorting and room in the Shown zone

@@ -978,6 +978,24 @@ final class BarTidyCoreTests: XCTestCase {
         ), ["A", "T", "S", "HS", "X", "AHS"])
     }
 
+    // 回归：应用布局时只给在场的图标编号，没在运行的应用因此换了位置甚至分区。
+    func testAppsThatAreNotRunningKeepTheirPlaceWhenADraftIsApplied() {
+        let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")
+        let positions = ["A": 10, "T": 20, "gone1": 25, "S": 30, "HS": 40, "gone2": 45, "X": 50, "gone3": 55, "gone4": 56, "Y": 58, "AHS": 60, "gone5": 70]
+        func order(_ draft: [MenuBarSection: [String]]) -> [String] {
+            MenuBarAgentLayout.order(draft: draft, agentKeys: ["a": "A", "s": "S", "x": "X", "y": "Y"], anchors: anchors, toggleKey: "T", positions: positions)
+        }
+        XCTAssertEqual(order([.shown: ["s", "a"], .hidden: ["y", "x"]]), positions.sorted { $0.value < $1.value }.map(\.key), "An unchanged draft moves nothing")
+        XCTAssertEqual(
+            order([.shown: ["s", "a"], .hidden: ["x", "y"]]),
+            ["A", "T", "gone1", "S", "HS", "gone2", "Y", "X", "gone3", "gone4", "AHS", "gone5"], "They follow the icon on their right"
+        )
+        XCTAssertEqual(
+            order([.shown: ["s", "a"], .hidden: ["y"], .alwaysHidden: ["x"]]),
+            ["A", "T", "gone1", "S", "HS", "gone2", "gone3", "gone4", "Y", "AHS", "gone5", "X"], "They stay in their zone when that icon leaves it"
+        )
+    }
+
     private func layoutItem(_ name: String, x: CGFloat, width: CGFloat = 24, section: MenuBarSection, isOffscreen: Bool = false, isFixed: Bool = false, isCovered: Bool = false) -> MenuBarItemSnapshot {
         MenuBarItemSnapshot(
             windowID: 1, pid: 1, bundleIdentifier: name, ownerName: name, windowTitle: "",
