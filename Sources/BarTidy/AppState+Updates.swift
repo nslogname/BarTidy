@@ -72,8 +72,13 @@ extension AppState {
         updateCard = nil
     }
 
+    /// 要提示用户的新版本，用户跳过的不算。
+    var hintedRelease: ReleaseInfo? {
+        newRelease.flatMap { UpdateReminder.showsBadge(for: $0.version, preferences: preferences) ? $0 : nil }
+    }
+
     private func refreshUpdateBadge() {
-        statusBar.setUpdateBadge(shown: newRelease.map { UpdateReminder.showsBadge(for: $0.version, preferences: preferences) } ?? false)
+        statusBar.setUpdateBadge(shown: hintedRelease != nil)
     }
 
     /// 看不到 ••• 时（全屏、锁屏）先等着，也不打断正在进行的操作。

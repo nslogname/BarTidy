@@ -66,7 +66,7 @@ struct SettingsRootView: View {
         .listStyle(.sidebar)
         .safeAreaInset(edge: .top, spacing: 6) { brand }
         .safeAreaInset(edge: .bottom) {
-            if let release = appState.newRelease {
+            if let release = appState.hintedRelease {
                 SidebarUpdateCard(release: release, appState: appState)
             }
         }
