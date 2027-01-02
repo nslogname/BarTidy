@@ -6,6 +6,7 @@ import BarTidyCore
 @MainActor
 public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private static let toggleVisibilityCheckDelay: UInt64 = 2_000_000_000
+    private static let settingsSize = NSSize(width: 900, height: 640)
     private let appState = AppState()
     private var settingsWindow: NSWindow?
     /// 窗口关闭后就释放，再次打开时放回原来的位置。
@@ -16,9 +17,6 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         NSApp.setActivationPolicy(.accessory)
         installKeyboardShortcuts()
 
-        appState.onLanguageChanged = { [weak self] lang in
-            self?.settingsWindow?.title = L10n.text(.windowTitle, lang: lang)
-        }
         appState.bootstrap { [weak self] in
             self?.openSettingsWindow()
         }
@@ -52,10 +50,13 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         }
 
         let hosting = NSHostingController(rootView: SettingsRootView(appState: appState))
+        // 标题、搜索框和按钮由各个页面提供，显示在窗口的工具栏里。
+        hosting.sceneBridgingOptions = .all
+        hosting.sizingOptions = .minSize
         let window = NSWindow(contentViewController: hosting)
-        window.title = appState.t(.windowTitle)
-        window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
-        window.setContentSize(NSSize(width: 780, height: 560))
+        window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        window.toolbarStyle = .unified
+        window.setContentSize(Self.settingsSize)
         if let settingsFrame {
             window.setFrame(settingsFrame, display: false)
         } else {

@@ -147,9 +147,9 @@ private struct PermissionGuideRow: View {
         }
         .padding(14)
         .background(
-            RoundedRectangle(cornerRadius: 10)
-                .fill(Color(nsColor: .controlBackgroundColor))
-                .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.secondary.opacity(0.18), lineWidth: 1))
+            RoundedRectangle(cornerRadius: 12, style: .continuous)
+                .fill(.quinary)
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.06), lineWidth: 1))
         )
     }
 }

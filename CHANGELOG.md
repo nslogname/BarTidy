@@ -7,6 +7,9 @@ All notable changes to **BarTidy** will be documented in this file.
 ### Added
 - **New version hints**: BarTidy now looks for a new version once a day, not only at startup. When there is one, ••• gets a small red dot and a card opens below it once, with View Update, Later and Skip This Version. The card does not take the focus and closes by itself.
 
+### Changed
+- **New Settings window**: a sidebar with Layout, Opening & Look, General, Permissions & Log and About replaces the three tabs. The reveal mode is picked from small pictures, the Layout Manager strips have a neutral dark look, Revert and Apply float at the bottom while there are unapplied changes, and search and refresh are in the title bar.
+
 ### Fixed
 - **Apps that were not running changed places after Apply (macOS 27)**: Apply only numbered the icons in the menu bar, so an app you started later could come back in another place or even another zone. It now keeps its zone and its place beside the same icon.
 

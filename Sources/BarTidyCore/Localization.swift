@@ -69,11 +69,12 @@ public enum ResolvedLanguage: String, CaseIterable, Sendable {
 /// Compile-time checked localization keys covering the entire BarTidy UI.
 public enum L10nKey: String, CaseIterable, Sendable {
     // App chrome
-    case windowTitle
     case appSubtitle
     case tabLayout
+    case tabExpansion
     case tabGeneral
     case tabDiagnostics
+    case tabAbout
 
     // Sections
     case sectionShownTitle
@@ -85,9 +86,11 @@ public enum L10nKey: String, CaseIterable, Sendable {
 
     // Expand modes
     case expandAutomatic
-    case expandModeHint
+    case expandAutomaticDetail
     case expandInline
+    case expandInlineDetail
     case expandPopupBar
+    case expandPopupBarDetail
 
     // Icon style
     case labelIconStyle
@@ -96,8 +99,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case spacingPreviewBleedHint
 
     // Layout manager
-    case layoutHeaderTitle
-    case layoutHeaderSubtitle
     case filterPlaceholder
     case refreshIcons
     case capturingIcons
@@ -145,7 +146,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case toggleExpandWhileDragging
     case toggleExpandWhileDraggingHint
     case footerDraftPending
-    case footerSystemFixed
     case footerTotalCountFormat
     case buttonRevert
     case buttonApply
@@ -165,7 +165,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case menuMoveToAlwaysHidden
 
     // General settings
-    case sectionDisplayHeading
     case labelLanguage
     case languageSystem
     case labelExpandMode
@@ -185,7 +184,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case labelDefaultNewItemSection
     case defaultShownRecommended
     case defaultHiddenOption
-    case sectionSystemHeading
     case toggleLaunchAtLogin
     case labelMenuBarSpacing
     case spacingPresetSystem
@@ -222,6 +220,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case updatePhaseInstalling
     case updateInstallFailed
     case btnViewReleaseNotes
+    case linkProject
+    case linkFeedback
     case btnCopyBrewUpgrade
     case btnCopy
     case btnCopied
@@ -242,7 +242,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case permScreenRecordingTitle
     case permScreenRecordingDetail
     case permGranted
-    case permNotGranted
     case btnOpenSystemSettings
     case permGuideTitle
     case permGuideSubtitle
@@ -262,7 +261,6 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case btnAllowAccess
     case logsHeading
     case btnRefreshPermissions
-    case btnRunSelfHeal
 
     // Context menu & tooltips
     case statusTooltip
@@ -317,13 +315,6 @@ public enum L10n {
 
     public static let table: [L10nKey: [ResolvedLanguage: String]] = [
         // App chrome
-        .windowTitle: [
-            .zhHans: "BarTidy — 菜单栏布局与设置",
-            .zhHant: "BarTidy — 選單列佈局與設定",
-            .en: "BarTidy — Menu Bar Layout & Settings",
-            .ja: "BarTidy — メニューバー設定",
-            .ko: "BarTidy — 메뉴 막대 레이아웃 및 설정"
-        ],
         .appSubtitle: [
             .zhHans: "开源轻量 macOS 菜单栏管理器 · 防丢图标自愈引擎",
             .zhHant: "開源輕量 macOS 選單列管理器 · 防遺失圖示自癒引擎",
@@ -332,25 +323,39 @@ public enum L10n {
             .ko: "가벼운 오픈소스 macOS 메뉴 막대 관리자 · 아이콘 자동 복구 엔진"
         ],
         .tabLayout: [
-            .zhHans: "布局管理",
-            .zhHant: "佈局管理",
+            .zhHans: "布局",
+            .zhHant: "佈局",
             .en: "Layout",
             .ja: "レイアウト",
             .ko: "레이아웃"
         ],
+        .tabExpansion: [
+            .zhHans: "展开与外观",
+            .zhHant: "展開與外觀",
+            .en: "Opening & Look",
+            .ja: "展開と表示",
+            .ko: "펼치기 및 모양"
+        ],
         .tabGeneral: [
-            .zhHans: "通用设置",
-            .zhHant: "一般設定",
+            .zhHans: "通用",
+            .zhHant: "一般",
             .en: "General",
             .ja: "一般",
             .ko: "일반"
         ],
         .tabDiagnostics: [
-            .zhHans: "权限与自愈",
-            .zhHant: "權限與自癒",
-            .en: "Permissions",
-            .ja: "権限と診断",
-            .ko: "권한 및 진단"
+            .zhHans: "权限与日志",
+            .zhHant: "權限與記錄",
+            .en: "Permissions & Log",
+            .ja: "権限とログ",
+            .ko: "권한 및 로그"
+        ],
+        .tabAbout: [
+            .zhHans: "关于",
+            .zhHant: "關於",
+            .en: "About",
+            .ja: "情報",
+            .ko: "정보"
         ],
 
         // Sections
@@ -405,12 +410,12 @@ public enum L10n {
             .ja: "自動",
             .ko: "자동"
         ],
-        .expandModeHint: [
-            .zhHans: "自动：在菜单栏展开，图标放不下时改用悬浮条。",
-            .zhHant: "自動：在選單列展開，圖示放不下時改用懸浮列。",
-            .en: "Automatic uses the menu bar, or the Popup Bar when the icons don't fit.",
-            .ja: "自動：メニューバーで展開し、収まらないときはポップアップバーに表示します。",
-            .ko: "자동: 메뉴 막대에서 펼치고, 아이콘이 다 들어가지 않으면 팝업 막대를 사용합니다."
+        .expandAutomaticDetail: [
+            .zhHans: "在菜单栏里展开，放不下时改用悬浮条",
+            .zhHant: "在選單列裡展開，放不下時改用懸浮列",
+            .en: "In the menu bar, or in the Popup Bar when it is full",
+            .ja: "メニューバーに展開し、収まらない場合はポップアップバーを使用",
+            .ko: "메뉴 막대에 펼치고, 자리가 없으면 팝업 막대 사용"
         ],
         .expandInline: [
             .zhHans: "菜单栏",
@@ -419,12 +424,26 @@ public enum L10n {
             .ja: "メニューバー",
             .ko: "메뉴 막대"
         ],
+        .expandInlineDetail: [
+            .zhHans: "始终在菜单栏里展开",
+            .zhHant: "一律在選單列裡展開",
+            .en: "Always in the menu bar",
+            .ja: "常にメニューバーに展開",
+            .ko: "항상 메뉴 막대에 펼치기"
+        ],
         .expandPopupBar: [
             .zhHans: "悬浮条",
             .zhHant: "懸浮列",
             .en: "Popup Bar",
             .ja: "ポップアップバー",
             .ko: "팝업 막대"
+        ],
+        .expandPopupBarDetail: [
+            .zhHans: "始终显示在菜单栏下方的悬浮条里",
+            .zhHant: "一律顯示在選單列下方的懸浮列裡",
+            .en: "Always in a bar below the menu bar",
+            .ja: "常にメニューバーの下のバーに表示",
+            .ko: "항상 메뉴 막대 아래의 팝업 막대에 표시"
         ],
 
         // Icon style
@@ -458,20 +477,6 @@ public enum L10n {
         ],
 
         // Layout manager
-        .layoutHeaderTitle: [
-            .zhHans: "菜单栏项目布局",
-            .zhHant: "選單列項目佈局",
-            .en: "Menu Bar Layout",
-            .ja: "メニューバー項目の配置",
-            .ko: "메뉴 막대 항목 배치"
-        ],
-        .layoutHeaderSubtitle: [
-            .zhHans: "自由拖动调整顺序与分区（编辑期间不闪烁），排好后点击右下角「确定应用」。",
-            .zhHant: "自由拖曳調整順序與分區（編輯期間不閃爍），排好後點擊右下角「確定套用」。",
-            .en: "Drag icons freely without flicker, then click Apply to commit changes.",
-            .ja: "ドラッグで自由に並び替え（編集中は点滅しません）。完了後に「適用」をクリック。",
-            .ko: "깜빡임 없이 자유롭게 드래그하여 정렬한 뒤 오른쪽 아래 '적용'을 누르세요."
-        ],
         .filterPlaceholder: [
             .zhHans: "过滤…",
             .zhHant: "篩選…",
@@ -788,25 +793,18 @@ public enum L10n {
             .ko: "평소에 숨겨지는 아이콘을 구분하기 쉽습니다."
         ],
         .footerDefaultHint: [
-            .zhHans: "拖动图标经过其他图标即可实时让位排序，排完点击右下角「确定应用」。",
-            .zhHant: "拖曳圖示經過其他圖示即可即時讓位排序，排完點擊右下角「確定套用」。",
-            .en: "Drag across icons to reorder live, then click Apply to commit.",
-            .ja: "アイコンを重ねてリアルタイムに並び替え、「適用」で反映します。",
-            .ko: "다른 아이콘 위로 드래그하여 실시간 정렬한 뒤 '적용'을 클릭하세요."
+            .zhHans: "拖动图标调整顺序和分区，排好后点「确定应用」。",
+            .zhHant: "拖曳圖示調整順序和分區，排好後按「確定套用」。",
+            .en: "Drag icons to change their order and zone, then click Apply.",
+            .ja: "アイコンをドラッグして順序とゾーンを変更し、「適用」をクリックします。",
+            .ko: "아이콘을 드래그해 순서와 구역을 바꾼 뒤 ‘적용’을 클릭하세요."
         ],
         .footerDraftPending: [
-            .zhHans: "有未应用的布局改动，排好后点击右侧「确定应用」。",
-            .zhHant: "有未套用的佈局變更，排好後點擊右側「確定套用」。",
-            .en: "Unapplied layout changes — click Apply when ready.",
-            .ja: "未適用の変更があります。「適用」をクリックして反映してください。",
-            .ko: "적용되지 않은 변경 사항이 있습니다. 준비되면 '적용'을 누르세요."
-        ],
-        .footerSystemFixed: [
-            .zhHans: "（系统固定）",
-            .zhHant: "（系統固定）",
-            .en: "(System pinned)",
-            .ja: "（システム固定）",
-            .ko: "(시스템 고정)"
+            .zhHans: "布局有改动，尚未应用",
+            .zhHant: "佈局有更動，尚未套用",
+            .en: "Layout changes not applied yet",
+            .ja: "レイアウトの変更はまだ適用されていません",
+            .ko: "레이아웃 변경 사항이 아직 적용되지 않았습니다"
         ],
         .footerTotalCountFormat: [
             .zhHans: "共 %d 个菜单栏项目",
@@ -929,13 +927,6 @@ public enum L10n {
         ],
 
         // General settings
-        .sectionDisplayHeading: [
-            .zhHans: "展开与展示方式",
-            .zhHant: "展開與顯示方式",
-            .en: "Display & Expansion",
-            .ja: "表示と展開",
-            .ko: "표시 및 펼치기 방식"
-        ],
         .labelLanguage: [
             .zhHans: "界面语言",
             .zhHant: "介面語言",
@@ -951,8 +942,8 @@ public enum L10n {
             .ko: "시스템 설정 따르기"
         ],
         .labelExpandMode: [
-            .zhHans: "点击主图标时的展开模式",
-            .zhHant: "點擊主圖示時的展開模式",
+            .zhHans: "点击 ••• 时的展开方式",
+            .zhHant: "按一下 ••• 時的展開方式",
             .en: "Reveal Mode",
             .ja: "展開モード",
             .ko: "펼치기 모드"
@@ -965,8 +956,8 @@ public enum L10n {
             .ko: "'항상 숨김' 영역 사용"
         ],
         .toggleHoverExpand: [
-            .zhHans: "鼠标悬停在主图标上自动展开",
-            .zhHant: "滑鼠懸停在主圖示上自動展開",
+            .zhHans: "鼠标悬停在 ••• 上时自动展开",
+            .zhHant: "滑鼠停在 ••• 上時自動展開",
             .en: "Auto-expand on hover",
             .ja: "アイコンへのホバーで自動展開",
             .ko: "아이콘에 마우스를 올리면 자동 펼치기"
@@ -1007,15 +998,15 @@ public enum L10n {
             .ko: "macOS에서 이미 사용하는 키입니다. 다른 키를 선택하세요."
         ],
         .togglePopupAutoCollapse: [
-            .zhHans: "二级悬浮条点击图标后自动收起",
-            .zhHant: "二級懸浮列點擊圖示後自動收合",
+            .zhHans: "在悬浮条里点击图标后自动收起",
+            .zhHant: "在懸浮列裡按圖示後自動收起",
             .en: "Auto-collapse after clicking in Popup Bar",
             .ja: "ポップアップバーでクリック後に自動で閉じる",
             .ko: "팝업 막대에서 클릭 후 자동 접기"
         ],
         .labelAutoCollapseDelay: [
-            .zhHans: "原地展开后自动折叠时间",
-            .zhHant: "原地展開後自動折疊時間",
+            .zhHans: "在菜单栏展开后自动收起",
+            .zhHant: "在選單列展開後自動收起",
             .en: "Auto-collapse delay",
             .ja: "自動折りたたみの待機時間",
             .ko: "자동 접기 대기 시간"
@@ -1035,22 +1026,22 @@ public enum L10n {
             .ko: "%d초"
         ],
         .sectionHealingHeading: [
-            .zhHans: "防丢图标自愈策略",
-            .zhHant: "防遺失圖示自癒策略",
+            .zhHans: "图标归位",
+            .zhHant: "圖示歸位",
             .en: "Self-Healing Watchdog",
             .ja: "アイコン自動復旧ポリシー",
             .ko: "아이콘 자동 복구 정책"
         ],
         .toggleAutoHeal: [
-            .zhHans: "应用启动 / 重启时自动巡检并捞回错位图标",
-            .zhHant: "應用啟動 / 重啟時自動巡檢並撈回錯位圖示",
+            .zhHans: "应用启动或重启后，自动把错位的图标放回原处",
+            .zhHant: "App 啟動或重新啟動後，自動把錯位的圖示放回原處",
             .en: "Automatically rescue offscreen icons when apps relaunch",
             .ja: "アプリ再起動時に見失ったアイコンを自動で復旧",
             .ko: "앱 재실행 시 화면 밖으로 밀린 아이콘 자동 복구"
         ],
         .labelDefaultNewItemSection: [
-            .zhHans: "未配置规则的新应用默认放入",
-            .zhHant: "未設定規則的新應用預設放入",
+            .zhHans: "新应用的图标默认放在",
+            .zhHant: "新 App 的圖示預設放在",
             .en: "Default zone for new apps",
             .ja: "新規アプリの既定ゾーン",
             .ko: "새 앱의 기본 위치"
@@ -1068,13 +1059,6 @@ public enum L10n {
             .en: "Hidden",
             .ja: "折りたたみ",
             .ko: "접어서 숨김"
-        ],
-        .sectionSystemHeading: [
-            .zhHans: "系统集成",
-            .zhHant: "系統整合",
-            .en: "System Integration",
-            .ja: "システム連携",
-            .ko: "시스템 통합"
         ],
         .toggleLaunchAtLogin: [
             .zhHans: "登录 macOS 时自动启动 BarTidy",
@@ -1239,13 +1223,6 @@ public enum L10n {
             .ja: "許可済み",
             .ko: "허용됨"
         ],
-        .permNotGranted: [
-            .zhHans: "未授权",
-            .zhHant: "未授權",
-            .en: "Not Granted",
-            .ja: "未許可",
-            .ko: "미허용"
-        ],
         .permGuideTitle: [
             .zhHans: "完成授权，开始使用 BarTidy",
             .zhHant: "完成授權，開始使用 BarTidy",
@@ -1366,11 +1343,11 @@ public enum L10n {
             .ko: "시스템 설정 열기"
         ],
         .logsHeading: [
-            .zhHans: "自愈 Watchdog 实时日志",
-            .zhHant: "自癒 Watchdog 即時日誌",
-            .en: "Watchdog Activity Log",
-            .ja: "Watchdog アクティビティログ",
-            .ko: "Watchdog 실시간 로그"
+            .zhHans: "自愈日志",
+            .zhHant: "自癒記錄",
+            .en: "Self-Heal Log",
+            .ja: "自動復旧ログ",
+            .ko: "자동 복구 로그"
         ],
         .btnRefreshPermissions: [
             .zhHans: "刷新权限状态",
@@ -1378,13 +1355,6 @@ public enum L10n {
             .en: "Refresh Status",
             .ja: "状態を更新",
             .ko: "권한 상태 새로고침"
-        ],
-        .btnRunSelfHeal: [
-            .zhHans: "立即自愈巡检",
-            .zhHant: "立即自癒巡檢",
-            .en: "Run Self-Heal",
-            .ja: "今すぐ復旧チェック",
-            .ko: "지금 자동 복구 실행"
         ],
 
         // Context menu & tooltips
@@ -1536,11 +1506,11 @@ public enum L10n {
             .ko: "소프트웨어 업데이트"
         ],
         .toggleAutoCheckUpdates: [
-            .zhHans: "启动时自动检查更新",
-            .zhHant: "啟動時自動檢查更新",
-            .en: "Automatically check for updates on launch",
-            .ja: "起動時に自動でアップデートを確認",
-            .ko: "실행 시 자동으로 업데이트 확인"
+            .zhHans: "每天自动检查更新",
+            .zhHant: "每天自動檢查更新",
+            .en: "Check for updates every day",
+            .ja: "毎日自動でアップデートを確認",
+            .ko: "매일 자동으로 업데이트 확인"
         ],
         .labelCurrentVersion: [
             .zhHans: "当前版本",
@@ -1639,6 +1609,20 @@ public enum L10n {
             .en: "View Release",
             .ja: "リリースページを開く",
             .ko: "릴리스 보기"
+        ],
+        .linkProject: [
+            .zhHans: "项目主页",
+            .zhHant: "專案首頁",
+            .en: "Project Page",
+            .ja: "プロジェクトページ",
+            .ko: "프로젝트 페이지"
+        ],
+        .linkFeedback: [
+            .zhHans: "反馈问题",
+            .zhHant: "回報問題",
+            .en: "Report a Problem",
+            .ja: "問題を報告",
+            .ko: "문제 신고"
         ],
         .btnCopyBrewUpgrade: [
             .zhHans: "复制 brew 升级命令",

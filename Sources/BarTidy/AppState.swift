@@ -18,7 +18,6 @@ public final class AppState: ObservableObject, MenuBarContext {
             }
             if oldValue.language != preferences.language {
                 statusBar.updateTooltip(language: preferences.language)
-                onLanguageChanged?(preferences.language)
                 refreshItemsOnly()
             }
             if oldValue.newItemsSection != preferences.newItemsSection {
@@ -86,7 +85,6 @@ public final class AppState: ObservableObject, MenuBarContext {
     }
     private(set) lazy var statusBar = StatusBarController(items: zoneItems, layout: backend.spacers)
     public let watchdog = WatchdogCoordinator()
-    public var onLanguageChanged: ((AppLanguage) -> Void)?
 
     public func t(_ key: L10nKey) -> String {
         L10n.text(key, lang: preferences.language)

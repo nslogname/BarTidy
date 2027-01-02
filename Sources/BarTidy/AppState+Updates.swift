@@ -45,10 +45,14 @@ extension AppState {
 
     /// 随看门狗的定时器运行，睡眠唤醒后也会补查。
     func remindOfUpdates() {
-        if preferences.autoCheckForUpdates, Date() >= nextUpdateCheck {
-            Task { await checkForUpdates(from: .background) }
+        guard preferences.autoCheckForUpdates, Date() >= nextUpdateCheck else {
+            showUpdateCardIfNeeded()
+            return
         }
-        showUpdateCardIfNeeded()
+        Task {
+            await checkForUpdates(from: .background)
+            showUpdateCardIfNeeded()
+        }
     }
 
     public func skipNewRelease() {

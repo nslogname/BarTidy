@@ -140,6 +140,14 @@ public struct UpdateChecker: Sendable {
         URL(string: "https://api.github.com/repos/\(owner)/\(repo)/releases?per_page=100")!
     }
 
+    public var repositoryURL: URL {
+        URL(string: "https://github.com/\(owner)/\(repo)")!
+    }
+
+    public var issuesURL: URL {
+        repositoryURL.appending(path: "issues")
+    }
+
     public var releasesPageURL: URL {
         URL(string: "https://github.com/\(owner)/\(repo)/releases/latest")!
     }
