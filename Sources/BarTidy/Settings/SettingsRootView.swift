@@ -19,7 +19,7 @@ struct SettingsRootView: View {
                 splitView
             }
         }
-        .frame(minWidth: 820, minHeight: 560)
+        .frame(minWidth: 820, minHeight: 460)
         .onChange(of: selectedPane) { _, pane in Self.lastPane = pane }
     }
 

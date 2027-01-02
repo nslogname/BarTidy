@@ -191,10 +191,8 @@ struct LayoutPane: View {
     }
 }
 
-/// 有未应用的改动时浮在页面底部。
+/// 有未应用的改动时显示在页面底部。
 private struct ApplyBar: View {
-    private static let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
-
     @ObservedObject var appState: AppState
 
     var body: some View {
@@ -219,13 +217,9 @@ private struct ApplyBar: View {
             .disabled(appState.isReconciling)
         }
         .controlSize(.large)
-        .padding(.leading, 16)
-        .padding(.trailing, 10)
-        .padding(.vertical, 10)
-        .background(.regularMaterial, in: Self.shape)
-        .overlay(Self.shape.strokeBorder(Color.primary.opacity(0.1), lineWidth: 0.5))
-        .shadow(color: .black.opacity(0.18), radius: 14, y: 5)
         .padding(.horizontal, 20)
-        .padding(.bottom, 16)
+        .padding(.vertical, 12)
+        .background(.bar)
+        .overlay(alignment: .top) { Divider() }
     }
 }

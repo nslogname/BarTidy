@@ -61,6 +61,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
             window.setFrame(settingsFrame, display: false)
         } else {
             window.center()
+            fitToScreen(window)
         }
         window.isReleasedWhenClosed = false
         window.delegate = self
@@ -68,6 +69,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
 
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
+    }
+
+    /// 屏幕较矮时缩短窗口，底部的「确定应用」不会被程序坞挡住。
+    private func fitToScreen(_ window: NSWindow) {
+        guard let area = (window.screen ?? .main)?.visibleFrame, !area.contains(window.frame) else { return }
+        window.setFrame(window.frame.intersection(area), display: false)
     }
 
     public func windowWillClose(_ notification: Notification) {
