@@ -113,6 +113,11 @@ public enum UpdateCheckResult: Equatable, Sendable {
     case upToDate(current: SemVer)
     case updateAvailable(current: SemVer, release: ReleaseInfo)
     case failed(String)
+
+    public var isFailure: Bool {
+        if case .failed = self { return true }
+        return false
+    }
 }
 
 /// Update checker backed by the GitHub Releases API. It picks the release; `UpdateInstaller` installs it.

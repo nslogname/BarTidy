@@ -8,6 +8,7 @@ extension AppState {
     private static let contextMenuGap: CGFloat = 6
 
     func presentContextMenu(from button: NSStatusBarButton, onOpenSettings: @escaping () -> Void) {
+        hideUpdateCard()
         let menu = NSMenu()
 
         let rescueItem = NSMenuItem(
@@ -80,7 +81,7 @@ private final class ContextMenuProxy: NSObject {
     @objc func checkUpdates() {
         guard let state = appState else { return }
         Task { @MainActor in
-            await state.checkForUpdates(interactive: true)
+            await state.checkForUpdates(from: .menu)
         }
     }
 

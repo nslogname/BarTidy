@@ -978,6 +978,20 @@ final class BarTidyCoreTests: XCTestCase {
         ), ["A", "T", "S", "HS", "X", "AHS"])
     }
 
+    func testEachNewVersionIsAnnouncedOnceAndCanBeSkipped() {
+        var prefs = BarTidyPreferences()
+        let (old, new) = (SemVer("1.2.0")!, SemVer("1.3.0")!)
+        XCTAssertTrue(UpdateReminder.showsCard(for: old, preferences: prefs))
+        prefs.announcedUpdateVersion = "1.2.0"
+        XCTAssertFalse(UpdateReminder.showsCard(for: old, preferences: prefs))
+        XCTAssertTrue(UpdateReminder.showsBadge(for: old, preferences: prefs), "The badge stays after the card")
+        prefs.skippedUpdateVersion = "1.2.0"
+        XCTAssertFalse(UpdateReminder.showsBadge(for: old, preferences: prefs))
+        XCTAssertTrue(UpdateReminder.showsCard(for: new, preferences: prefs), "Skipping a version does not skip the next one")
+        let now = Date(timeIntervalSince1970: 0)
+        XCTAssertLessThan(UpdateReminder.nextCheck(after: now, succeeded: false), UpdateReminder.nextCheck(after: now, succeeded: true))
+    }
+
     // 回归：应用布局时只给在场的图标编号，没在运行的应用因此换了位置甚至分区。
     func testAppsThatAreNotRunningKeepTheirPlaceWhenADraftIsApplied() {
         let anchors = MenuBarAgentLayout.ZoneAnchors(hiddenSpacerKey: "HS", alwaysHiddenSpacerKey: "AHS")

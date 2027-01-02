@@ -244,7 +244,7 @@ private struct GeneralPreferencesView: View {
                         .font(.body.monospacedDigit())
                         .foregroundStyle(.secondary)
                     Button {
-                        Task { await appState.checkForUpdates(interactive: false) }
+                        Task { await appState.checkForUpdates(from: .settings) }
                     } label: {
                         if case .checking = appState.updateState {
                             HStack(spacing: 6) {

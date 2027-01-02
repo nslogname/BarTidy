@@ -226,6 +226,8 @@ public enum L10nKey: String, CaseIterable, Sendable {
     case btnCopy
     case btnCopied
     case btnLater
+    case btnViewUpdate
+    case btnSkipVersion
     case btnOK
     case ctxCheckForUpdates
     case ctxUpdateAvailableFormat
@@ -1665,6 +1667,20 @@ public enum L10n {
             .en: "Later",
             .ja: "後で",
             .ko: "나중에"
+        ],
+        .btnViewUpdate: [
+            .zhHans: "查看更新",
+            .zhHant: "檢視更新",
+            .en: "View Update",
+            .ja: "詳細を見る",
+            .ko: "업데이트 보기"
+        ],
+        .btnSkipVersion: [
+            .zhHans: "跳过此版本",
+            .zhHant: "略過此版本",
+            .en: "Skip This Version",
+            .ja: "このバージョンをスキップ",
+            .ko: "이 버전 건너뛰기"
         ],
         .btnOK: [
             .zhHans: "好",

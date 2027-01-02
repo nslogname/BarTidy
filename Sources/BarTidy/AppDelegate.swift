@@ -98,7 +98,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     }
 
     @objc private func checkForUpdates() {
-        Task { await appState.checkForUpdates(interactive: true) }
+        Task { await appState.checkForUpdates(from: .menu) }
     }
 
     @objc private func showSettings() {

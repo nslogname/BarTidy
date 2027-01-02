@@ -110,6 +110,11 @@ public final class AppState: ObservableObject, MenuBarContext {
     let updateChecker = UpdateChecker()
     public let updateInstaller = UpdateInstaller()
     let updateWindowController = UpdateWindowController()
+    /// 最近一次检查到的新版本，再次检查期间也保留。
+    @Published public internal(set) var newRelease: ReleaseInfo?
+    /// 启动后第一次定时检查就查一次更新。
+    var nextUpdateCheck: Date = .distantPast
+    var updateCard: UpdateCardPanel?
 
     private var isLoadingPreferences = false
 
@@ -215,6 +220,7 @@ public final class AppState: ObservableObject, MenuBarContext {
             Task { @MainActor [weak self] in
                 self?.refreshPermissions()
                 await self?.backend.periodicCheck()
+                self?.remindOfUpdates()
             }
         }
 
@@ -234,13 +240,6 @@ public final class AppState: ObservableObject, MenuBarContext {
             try? await Task.sleep(nanoseconds: 600_000_000)
             await self.reconcileAndRefresh(trigger: "启动对齐", quietIfClean: true, forceCapturePreviews: true, rescueOnly: false)
         }
-
-        if preferences.autoCheckForUpdates {
-            Task { @MainActor [weak self] in
-                try? await Task.sleep(nanoseconds: 5_000_000_000)
-                await self?.checkForUpdates(interactive: false)
-            }
-        }
     }
 
     public func shutdown() {
@@ -254,6 +253,7 @@ public final class AppState: ObservableObject, MenuBarContext {
         returnIconTask?.cancel()
         backend.revealer.putBackBeforeQuitting()
         updateWindowController.close()
+        updateCard?.close()
         statusBar.resetAllSpacersForTermination()
     }
 
@@ -270,6 +270,7 @@ public final class AppState: ObservableObject, MenuBarContext {
     public func handleToggleAction(includeAlwaysHidden: Bool) async {
         // Reconcile / apply / preview refresh restore their own saved expansion state when they finish,
         // which would silently undo a toggle made mid-operation.
+        hideUpdateCard()
         await putBackTask?.value
         guard !isReconciling else { return }
         let now = Date()

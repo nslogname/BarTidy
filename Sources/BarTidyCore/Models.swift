@@ -247,8 +247,12 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
     public var hidesProtectionIndicator: Bool = false
     /// The user went on without Screen Recording, so the permission guide no longer opens for it.
     public var skipsScreenRecording: Bool = false
-    /// Automatically check GitHub Releases for newer versions on startup (non-intrusive).
+    /// Check GitHub Releases for newer versions at startup and once a day.
     public var autoCheckForUpdates: Bool = true
+    /// 已经弹过卡片的新版本。
+    public var announcedUpdateVersion: String?
+    /// 用户选择跳过的版本。
+    public var skippedUpdateVersion: String?
 
     public init() {}
 
@@ -275,6 +279,8 @@ public struct BarTidyPreferences: Codable, Equatable, Sendable {
         self.hidesProtectionIndicator = try c.decodeIfPresent(Bool.self, forKey: .hidesProtectionIndicator) ?? false
         self.skipsScreenRecording = try c.decodeIfPresent(Bool.self, forKey: .skipsScreenRecording) ?? false
         self.autoCheckForUpdates = try c.decodeIfPresent(Bool.self, forKey: .autoCheckForUpdates) ?? true
+        self.announcedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .announcedUpdateVersion)
+        self.skippedUpdateVersion = try c.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)
     }
 
     /// Section new apps' icons go to, taking a disabled Always Hidden zone into account.

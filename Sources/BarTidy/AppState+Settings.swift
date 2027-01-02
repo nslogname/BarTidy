@@ -122,53 +122,8 @@ extension AppState {
         }
     }
 
-    // MARK: - Software Updates
-
-    public func checkForUpdates(interactive: Bool) async {
-        if case .checking = updateState { return }
-        updateState = .checking
-        let checker = self.updateChecker
-        let current = currentVersionString
-        let result = await checker.checkLatest(currentVersion: current)
-
-        switch result {
-        case .upToDate(let current):
-            updateState = .upToDate(current: current.description)
-            log(.info, "检查更新：已是最新版本 v\(current.description)")
-            if interactive {
-                presentUpdateAlert(result: result)
-            }
-        case .updateAvailable(_, let release):
-            updateState = .available(release)
-            log(.info, "发现新版本：v\(release.version.description)（当前 v\(current)）")
-            if interactive {
-                presentUpdateAlert(result: result)
-            }
-        case .failed(let message):
-            updateState = .error(message)
-            log(.warning, "检查更新失败：\(message)")
-            if interactive {
-                presentUpdateAlert(result: result)
-            }
-        }
-    }
-
-    public func copyBrewUpgradeCommand() {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(UpdateChecker.homebrewUpgradeCommand, forType: .string)
-        copiedBrewCommand = true
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            self?.copiedBrewCommand = false
-        }
-    }
-
     public func openURL(_ url: URL) {
         NSWorkspace.shared.open(url)
-    }
-
-    private func presentUpdateAlert(result: UpdateCheckResult) {
-        updateWindowController.present(result: result, appState: self)
     }
 
     // MARK: - System & App Protection Override Indicator (macOS 27.3+)

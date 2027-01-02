@@ -14,6 +14,7 @@ final class StatusBarController: NSObject {
     private var hoverTimer: Timer?
     /// Popup Bar 打开时 ••• 也显示为展开，间隔器则保持收起。
     private var isPopupBarShown = false
+    private var showsUpdateBadge = false
 
     var onToggleClick: ((_ includeAlwaysHidden: Bool) -> Void)?
     var onRightClickMenu: ((_ sender: NSStatusBarButton) -> Void)?
@@ -70,6 +71,12 @@ final class StatusBarController: NSObject {
         updateToggleIcon()
     }
 
+    func setUpdateBadge(shown: Bool) {
+        guard shown != showsUpdateBadge else { return }
+        showsUpdateBadge = shown
+        updateToggleIcon()
+    }
+
     /// 退出前放出所有图标，免得它们留在屏幕外。
     func resetAllSpacersForTermination() {
         updateHoverTracking(enabled: false)
@@ -108,6 +115,12 @@ final class StatusBarController: NSObject {
         }
         let notch = (screen.frame.minX + left.width)...(screen.frame.maxX - right.width)
         return !notch.contains(frame.minX) && !notch.contains(frame.maxX)
+    }
+
+    /// ••• 此刻确实看得见时的位置（AppKit 坐标）；全屏、锁屏或菜单栏自动隐藏时为 nil。
+    var visibleToggleFrame: CGRect? {
+        guard let window = items.toggle?.button?.window, window.occlusionState.contains(.visible), isToggleVisibleToUser() else { return nil }
+        return window.frame
     }
 
     /// 主屏上留给图标的空间从哪里开始：刘海右边，没有刘海时取屏幕中间，因为每个应用的菜单宽度不同。
@@ -155,15 +168,16 @@ final class StatusBarController: NSObject {
 
     // MARK: - ••• 图标
 
-    /// 收起时是实心圆点，展开时是空心圆圈。
+    /// 收起时是实心圆点，展开时是空心圆圈；有新版本时右上角加一个红点。
     private func updateToggleIcon() {
         guard let button = items.toggle?.button else { return }
-        button.image = Self.threeDots(hollow: isHiddenExpanded || isAlwaysHiddenExpanded || isPopupBarShown)
+        button.image = Self.threeDots(hollow: isHiddenExpanded || isAlwaysHiddenExpanded || isPopupBarShown, hasBadge: showsUpdateBadge)
         button.title = ""
     }
 
-    private static func threeDots(hollow: Bool) -> NSImage {
+    private static func threeDots(hollow: Bool, hasBadge: Bool) -> NSImage {
         let size = NSSize(width: 20, height: 18)
+        let badgeDiameter: CGFloat = 5
         let image = NSImage(size: size, flipped: false) { _ in
             let diameter: CGFloat = hollow ? 4.2 : 4.0
             let spacing: CGFloat = 2.6
@@ -183,9 +197,14 @@ final class StatusBarController: NSObject {
                     path.fill()
                 }
             }
+            if hasBadge {
+                NSColor.systemRed.setFill()
+                NSBezierPath(ovalIn: NSRect(x: size.width - badgeDiameter, y: size.height - badgeDiameter - 1, width: badgeDiameter, height: badgeDiameter)).fill()
+            }
             return true
         }
-        image.isTemplate = true
+        // 模板图只有一种颜色，画不出红点；这时靠 labelColor 跟随菜单栏的深浅。
+        image.isTemplate = !hasBadge
         return image
     }
 }

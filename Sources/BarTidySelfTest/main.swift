@@ -492,6 +492,19 @@ do {
     check(NewItemPlacement.isApplied(items: [item("a", x: 900, section: .shown), item("h", x: 700, section: .hidden)], positions: positions, isCollapsed: true) == false, "NewItemPlacement: a Hidden icon still visible while collapsed needs a restart")
 }
 
+// 新版本提示
+do {
+    var prefs = BarTidyPreferences()
+    let (old, new) = (SemVer("1.2.0")!, SemVer("1.3.0")!)
+    check(UpdateReminder.showsCard(for: old, preferences: prefs) && UpdateReminder.showsBadge(for: old, preferences: prefs), "Update hint: a new version gets a card and a badge")
+    prefs.announcedUpdateVersion = "1.2.0"
+    check(!UpdateReminder.showsCard(for: old, preferences: prefs) && UpdateReminder.showsBadge(for: old, preferences: prefs), "Update hint: the card shows once, the badge stays")
+    prefs.skippedUpdateVersion = "1.2.0"
+    check(!UpdateReminder.showsBadge(for: old, preferences: prefs) && UpdateReminder.showsCard(for: new, preferences: prefs), "Update hint: skipping a version does not skip the next one")
+    let now = Date(timeIntervalSince1970: 0)
+    check(UpdateReminder.nextCheck(after: now, succeeded: false) < UpdateReminder.nextCheck(after: now, succeeded: true), "Update hint: a failed check is retried sooner")
+}
+
 // 11. UpdateChecker SemVer & GitHub Releases JSON parsing tests
 do {
     check(SemVer("v0.1.1")! > SemVer("0.1.0")!, "SemVer detects patch bump (v0.1.1 > 0.1.0)")
