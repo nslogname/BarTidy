@@ -16,20 +16,18 @@ func drawCentered(_ text: String, font: NSFont, color: NSColor, baselineY: CGFlo
 }
 
 func draw() {
-    NSGradient(starting: color(0xF3F7FD), ending: color(0xD3E0F3))!.draw(in: NSRect(origin: .zero, size: size), angle: -90)
+    NSGradient(starting: color(0xFAFAFB), ending: color(0xE1E3E7))!.draw(in: NSRect(origin: .zero, size: size), angle: -90)
 
-    // A faint menu bar with the three dots, like the app icon.
-    color(0x171C26).setFill()
+    // A small menu bar with the three dots.
+    color(0x17191C).setFill()
     NSBezierPath(roundedRect: NSRect(x: 263, y: 344, width: 114, height: 22), xRadius: 11, yRadius: 11).fill()
-    color(0x0A7BFF).setFill()
-    NSBezierPath(roundedRect: NSRect(x: 271, y: 351, width: 26, height: 8), xRadius: 4, yRadius: 4).fill()
     NSColor.white.setFill()
     for x in [338, 349, 360] as [CGFloat] {
         NSBezierPath(ovalIn: NSRect(x: x, y: 352, width: 6, height: 6)).fill()
     }
 
-    drawCentered("将 BarTidy 拖到「应用程序」文件夹", font: .systemFont(ofSize: 17, weight: .semibold), color: color(0x1B2433), baselineY: 306)
-    drawCentered("Drag BarTidy into the Applications folder", font: .systemFont(ofSize: 12.5), color: color(0x5A6880), baselineY: 286)
+    drawCentered("将 BarTidy 拖到「应用程序」文件夹", font: .systemFont(ofSize: 17, weight: .semibold), color: color(0x1D1F23), baselineY: 306)
+    drawCentered("Drag BarTidy into the Applications folder", font: .systemFont(ofSize: 12.5), color: color(0x686C74), baselineY: 286)
 
     // Arrow between the two icons.
     let y = iconCenters.app.y, middle = (iconCenters.app.x + iconCenters.applications.x) / 2
@@ -42,7 +40,7 @@ func draw() {
     arrow.lineWidth = 6
     arrow.lineCapStyle = .round
     arrow.lineJoinStyle = .round
-    color(0x0A7BFF).setStroke()
+    color(0x2E3137).setStroke()
     arrow.stroke()
 }
 

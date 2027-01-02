@@ -8,6 +8,7 @@ All notable changes to **BarTidy** will be documented in this file.
 - **New version hints**: BarTidy now looks for a new version once a day, not only at startup. When there is one, ••• gets a small red dot and a card opens below it once, with View Update, Later and Skip This Version. The card does not take the focus and closes by itself.
 
 ### Changed
+- **New app icon**: three dots sliding behind a panel, in black and white. It replaces the small drawing of a menu bar, which was hard to make out at small sizes. The installer window has matching colors.
 - **New Settings window**: a sidebar with Layout, Reveal & Appearance, General, Permissions & Log and About replaces the three tabs. The reveal mode is picked from small pictures, the Layout Manager strips have a neutral dark look, Revert and Apply appear at the bottom while there are unapplied changes, and search and refresh are in the title bar.
 
 ### Fixed

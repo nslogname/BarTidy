@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- ••• 滑到挡板后面，最后一个点露出一半。改完运行 scripts/make-app-icon.sh -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFFFFF"/><stop offset="1" stop-color="#ECEDEF"/></linearGradient>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2E3137"/><stop offset="1" stop-color="#17191C"/></linearGradient>
+    <linearGradient id="shade" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000" stop-opacity="0"/><stop offset="0.6" stop-color="#000" stop-opacity="0.06"/><stop offset="1" stop-color="#000" stop-opacity="0.28"/></linearGradient>
+    <clipPath id="shape"><rect x="100" y="100" width="824" height="824" rx="185"/></clipPath>
+  </defs>
+  <g clip-path="url(#shape)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#tile)"/>
+    <circle cx="262" cy="512" r="66" fill="url(#ink)"/>
+    <circle cx="436" cy="512" r="66" fill="url(#ink)"/>
+    <circle cx="610" cy="512" r="66" fill="url(#ink)"/>
+    <rect x="540" y="100" width="70" height="824" fill="url(#shade)"/>
+    <rect x="610" y="100" width="314" height="824" fill="url(#ink)"/>
+    <rect x="610" y="100" width="8" height="824" fill="#FFFFFF" fill-opacity="0.55"/>
+    <rect x="103" y="103" width="818" height="818" rx="182" fill="none" stroke="#FFFFFF" stroke-opacity="0.3" stroke-width="6"/>
+  </g>
+</svg>
