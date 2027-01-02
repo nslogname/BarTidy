@@ -4,17 +4,23 @@ import BarTidyCore
 /// 设置窗口：左边选页面，右边是内容；缺少权限时先显示授权引导。
 struct SettingsRootView: View {
     private static let sidebarWidth: CGFloat = 216
+    private static let guideTitle = "BarTidy"
 
     @ObservedObject var appState: AppState
     @State private var selectedPane = lastPane
     /// 窗口关闭后视图会释放，再次打开时回到上次的页面。
     private static var lastPane: SettingsPane = .layout
 
+    /// 窗口刚打开时的标题，和第一个显示的页面一致。
+    static func initialTitle(for appState: AppState) -> String {
+        appState.isShowingPermissionGuide ? guideTitle : lastPane.title(lang: appState.preferences.language)
+    }
+
     var body: some View {
         Group {
             if appState.isShowingPermissionGuide {
                 PermissionGuideView(appState: appState)
-                    .navigationTitle("BarTidy")
+                    .navigationTitle(Self.guideTitle)
             } else {
                 splitView
             }

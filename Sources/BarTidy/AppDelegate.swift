@@ -53,6 +53,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
         // 标题、搜索框和按钮由各个页面提供，显示在窗口的工具栏里。
         hosting.sceneBridgingOptions = .all
         hosting.sizingOptions = .minSize
+        // 窗口创建时会取控制器的标题，偶尔晚于页面写入的标题；不设就会显示「Untitled」。
+        hosting.title = SettingsRootView.initialTitle(for: appState)
         let window = NSWindow(contentViewController: hosting)
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
