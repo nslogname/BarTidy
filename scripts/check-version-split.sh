@@ -37,7 +37,7 @@ declared_types() {
 list() { find BarTidy BarTidyCore -name '*.swift' | sort | grep -E "$1" || true; }
 list_except() { find BarTidy BarTidyCore -name '*.swift' | sort | grep -vE "$1" || true; }
 
-report "不能在这里判断系统版本" '#available\(macOS|isOperatingSystemAtLeast|operatingSystemVersion' \
+report "不能在这里判断系统版本" '#(un)?available\(macOS|isOperatingSystemAtLeast|operatingSystemVersion' \
     $(list_except "^($VERSION_CHECKS)$")
 report "共享代码只能通过协议使用它" "\\b($PRIVATE_TYPES)\\b" \
     $(list_except "/(Window|Hosted)/|^($PRIVATE_TYPES_ALLOWED)$")
