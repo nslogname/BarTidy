@@ -119,7 +119,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegat
     /// if the ••• toggle cannot be seen, so the app never looks unresponsive.
     private func scheduleToggleVisibilityCheck() {
         Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: Self.toggleVisibilityCheckDelay)
+            // 锁屏时启动，••• 一定看不见，等解锁后再检查。
+            await ScreenSession.waitUntilInUse(settleDelay: Self.toggleVisibilityCheckDelay)
             guard let guideStates = self?.appState.$isShowingPermissionGuide.values else { return }
             // An alert would cover the permission guide.
             for await isShowingGuide in guideStates where !isShowingGuide { break }

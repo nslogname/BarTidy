@@ -2,6 +2,11 @@
 
 All notable changes to **BarTidy** will be documented in this file.
 
+## [Unreleased]
+
+### Fixed
+- **False "icon not visible" message after unlocking (macOS 26 and earlier)**: when BarTidy started while the screen was locked or asleep, it reported that its icon could not be seen in the menu bar. It now checks only once the screen is in use.
+
 ## [1.2.0] - 2027-01-02
 
 ### Added
