@@ -99,7 +99,7 @@ flowchart LR
 |---|---|
 | **左键点击 `•••`** | 展开或收起「隐藏」区（在菜单栏展开，放不下时用 Popup Bar，可在展开方式中修改）。展开时按钮变为 `○○○`。 |
 | **`Option` + 左键点击 `•••`** | 同时展开 **始终隐藏** 区。在 Popup Bar 中，它的图标排在左侧，用一条细线隔开。 |
-| **全局快捷键** | 在任何应用里都等同于左键点击 `•••`。默认未设置，可在 **设置 → 通用设置** 中录制。 |
+| **全局快捷键** | 在任何应用里都等同于左键点击 `•••`。默认未设置，可在 **设置 → 展开与外观** 中录制。 |
 | **右键点击 `•••`** | 菜单：**自动修复**（`⌘R`）、**检查更新**（`⌘U`）、**设置**（`⌘,`）、**退出**（`⌘Q`）。这些快捷键在 BarTidy 的窗口里也能用。 |
 | **`⌘` + 拖动 `•••`** | 把 BarTidy 自己的图标拖到常显区的任意位置，由 macOS 完成拖动。 |
 | **`⌘` + 拖动任意图标** | 拖动时自动展开所有区域，可直接放进任意一区，BarTidy 会记住。 |
@@ -111,20 +111,19 @@ flowchart LR
 
 ## 设置
 
-| 标签页 | 分区 | 选项 |
-|---|---|---|
-| **布局管理** | — | 实时预览下编辑各区图标，然后点击 **应用**。按名称排序某一区（↑↓）· 常显区剩余空间 · 选项：启用第三区（始终隐藏）、⌘ 拖动时展开所有分区、分区分隔线 · 间隔：在图标之间加空白、竖线、圆点或符号（macOS 27 及以上）。间距过紧时会出现提示。 |
-| **通用设置** | 展开与展示方式 | 语言 · 展开方式（自动 / 菜单栏 / 悬浮条）· 图标显示方式（菜单栏截图 / 始终使用 App 图标）· 鼠标悬停自动展开 · 全局快捷键 · 「系统与App保护覆盖」提示：隐藏 / 胶囊 / 图标（macOS 27.3 及以上）· 自动收起延迟 · Popup Bar 点击后自动收起 |
-| | 防丢图标自愈策略 | 应用重新启动后修复屏幕外的图标 · 新应用的默认区域 |
-| | 系统集成 | 登录时启动 · 菜单栏图标间距（系统默认 / 适中 / 紧凑 / 极紧凑） |
-| | 软件更新 | 启动时检查更新 |
-| **权限与自愈** | — | 辅助功能与屏幕录制的授权状态，以及事件日志（信息、已修复、警告、错误） |
+| 页面 | 选项 |
+|---|---|
+| **布局** | 实时预览下编辑各区图标，然后点击 **应用**。按名称排序某一区（↑↓）· 常显区剩余空间 · 选项：启用第三区（始终隐藏）、⌘ 拖动时展开所有分区、分区分隔线 · 间隔：在图标之间加空白、竖线、圆点或符号（macOS 27 及以上）。间距过紧时会出现提示。 |
+| **展开与外观** | 展开方式（自动 / 菜单栏 / 悬浮条）· 鼠标悬停自动展开 · 全局快捷键 · 自动收起延迟 · Popup Bar 点击后自动收起 · 图标显示方式（菜单栏截图 / 始终使用 App 图标）· 「系统与App保护覆盖」提示：隐藏 / 胶囊 / 图标（macOS 27.3 及以上） |
+| **通用** | 语言 · 登录时启动 · 应用重新启动后修复屏幕外的图标 · 新应用的默认区域 · 菜单栏图标间距（系统默认 / 适中 / 紧凑 / 极紧凑） |
+| **权限与日志** | 辅助功能与屏幕录制的授权状态，以及事件日志（信息、已修复、警告、错误） |
+| **关于** | 版本 · 每天检查更新 · 项目主页、发布页和反馈入口 |
 
 ---
 
 ## 支持的语言
 
-在 **通用设置 → 展开与展示方式 → 语言** 中切换，立即生效。
+在 **设置 → 通用 → 界面语言** 中切换，立即生效。
 
 - **跟随系统**
 - **English**
@@ -204,7 +203,7 @@ BarTidy 运行时根据 macOS 版本选择处理路径。下表列出各路径�
 ### 已知问题（macOS 27）
 
 - **错位的提示框。** 放不下的图标会叠在 `«` 下面，仍能感应到鼠标。所以鼠标碰到 `«` 约 1 秒后，可能在鼠标当时的位置弹出某个折叠应用的提示框（实测是 JetBrains Toolbox）。BarTidy 会尽量在弹出前取消；仍有少数会弹出来，一般一两秒内自动关闭。
-- **「系统与App保护覆盖」提示。** 有应用使用辅助功能权限时，macOS 会一直显示它，BarTidy 无法折叠它。macOS 27.3 及以上可以在**通用设置**中选择隐藏、显示胶囊或显示图标。选择隐藏后，macOS 重新放回图标时（例如 MenuBarAgent 重启后），可能会先显示一两秒再被移除。选择「显示胶囊」时，还会清空「不显示胶囊的应用」名单（例如 Disbar 写入的名单）。
+- **「系统与App保护覆盖」提示。** 有应用使用辅助功能权限时，macOS 会一直显示它，BarTidy 无法折叠它。macOS 27.3 及以上可以在**设置 → 展开与外观**中选择隐藏、显示胶囊或显示图标。选择隐藏后，macOS 重新放回图标时（例如 MenuBarAgent 重启后），可能会先显示一两秒再被移除。选择「显示胶囊」时，还会清空「不显示胶囊的应用」名单（例如 Disbar 写入的名单）。
 - **Popup Bar 点击有时会展开整个分区。** 无法单独移动某个图标时（例如 macOS 27 上同一应用有多个未命名的图标），BarTidy 会展开整个分区（放不下时还会打开 `«`）再点击。尚未对每个应用都做过验证。
 - **刘海屏图标拥挤。** 图标很多时，部分图标会被折叠到 `«` 后面，Popup Bar 不会列出常显区里被折叠的图标。
 - **间距过紧**（低于 8pt）时，截取的预览会带上相邻图标的边缘。
@@ -217,7 +216,7 @@ BarTidy 运行时根据 macOS 版本选择处理路径。下表列出各路径�
 ### 临时补救措施
 
 - **错位的提示框：** 把鼠标移开，等几秒。不要点击它。
-- **预览空白或被裁切：** 先把菜单栏展开一次（点击 `«` 或 Popup Bar）。或者在 **设置 → 通用设置 → 图标显示方式 → 始终使用 App 图标**。
+- **预览空白或被裁切：** 先把菜单栏展开一次（点击 `«` 或 Popup Bar）。或者在 **设置 → 展开与外观 → 图标显示方式 → 始终使用 App 图标**。
 - **间距不对：** 选择 **系统默认**，然后重启相关应用，或注销后重新登录。
 - **Popup Bar 点击没有反应：** 先用 `«` 展开，再直接点击菜单栏里的图标。
 - **刘海屏拥挤：** 在布局管理器中把不常用的图标移到「隐藏」区，或退出部分菜单栏应用。
@@ -229,49 +228,25 @@ BarTidy 运行时根据 macOS 版本选择处理路径。下表列出各路径�
 
 ```
 BarTidy
-├── Sources/BarTidyCore/                 # 纯逻辑与系统接口封装（可测试）
+├── Sources/BarTidyCore/                 # 纯逻辑与系统封装（可测试）
 │   ├── Models.swift                     # 分区、图标身份、向后兼容的偏好设置
-│   ├── Localization.swift               # 五种语言的译文表
-│   ├── SectionClassifier.swift          # 根据隔板位置判断分区；Cmd+拖动的目标位置
-│   ├── LayoutDiffPlanner.swift          # LCS 差异算法：批量应用时移动次数最少
-│   ├── ReconcilerEngine.swift           # 守护进程状态机、退避与熔断
-│   ├── MenuBarScanner.swift             # 读取 macOS 14/15、26、27 的状态栏图标
-│   ├── HostedMenuBarReader.swift        # macOS 27：通过辅助功能读取托管菜单栏
-│   ├── MenuBarAgentLayout.swift         # macOS 27：保存位置的规划与分区锚点
-│   ├── MenuBarSpacing.swift             # 图标间距预设及其全局键
-│   ├── OverflowTouchTracker.swift       # 记录鼠标碰到 «，提前取消提示框（macOS 27）
-│   ├── ProtectionIndicator.swift        # 「系统与App保护覆盖」：隐藏 / 胶囊 / 图标（macOS 27.3 及以上）
-│   ├── StatusItemPopups.swift           # 识别图标打开的菜单和弹窗，自动收起会等它们关闭
-│   ├── StrayTooltipSweeper.swift        # 关闭错位的提示框（macOS 27）
-│   ├── IconMover.swift                  # Cmd+拖动移动（macOS 14/15/26）
-│   ├── StatusWindowMover.swift          # 不展开分区，单独移动一个隐藏图标（macOS 14/15/26）
-│   ├── StatusWindowOwners.swift         # 记录每个图标窗口属于哪个应用（macOS 26）
-│   ├── GlobalShortcut.swift             # 全局快捷键的按键组合
-│   ├── IconCaptureEngine.swift          # 图标预览、磁盘缓存、App 图标回退
-│   ├── ClickForwarder.swift             # Popup Bar 点击转发
-│   ├── CursorGuard.swift                # 模拟输入前后隐藏并恢复光标
-│   ├── CGSBridge.swift                  # CoreGraphics Services 的 dlsym 封装
-│   ├── PermissionManager.swift          # 辅助功能与屏幕录制的授权状态
-│   ├── PreferencesStore.swift           # 读写 preferences.json
-│   ├── UpdateChecker.swift              # 通过 GitHub Releases 检查更新
-│   └── ReleaseNotesParser.swift         # 为更新窗口渲染发行说明
+│   ├── MenuBarSystem.swift              # 判断这台 Mac 用的是哪一种菜单栏
+│   ├── ReconcilerEngine.swift           # 守护状态机、退避与熔断
+│   ├── IconCaptureEngine.swift          # 图标预览、磁盘缓存、App 图标兜底
+│   ├── UpdateChecker.swift              # 检查 GitHub Releases；UpdateReminder 决定何时提示
+│   ├── Localization.swift               # 5 种语言的翻译表
+│   ├── Window/                          # macOS 14–26：每个图标一个窗口，用 ⌘ 拖动来移动
+│   └── Hosted/                          # macOS 27：共用一个菜单栏窗口，改写 MenuBarAgent 保存的位置来移动
 ├── Sources/BarTidy/                     # AppKit 与 SwiftUI 外壳
-│   ├── AppDelegate.swift                # 启动、重新打开与退出
-│   ├── SingleInstance.swift             # 把第二次启动转交给已运行的副本
-│   ├── StatusBarController.swift        # 切换按钮与隔板状态项
-│   ├── WatchdogCoordinator.swift        # 应用启动、退出与显示器变化的监听
-│   ├── AppState.swift                   # 唯一的数据源，以及「应用」流程
-│   ├── LayoutManagerView.swift          # 带实时预览的布局编辑器
-│   ├── PermissionGuideView.swift        # 缺少权限时显示的授权引导页
-│   ├── PopupBarPanel.swift              # Popup Bar 面板
-│   ├── IconRevealer.swift               # 点击 Popup Bar 时单独移出一个图标，用完放回
-│   ├── GlobalHotKey.swift               # 向 macOS 注册全局快捷键
-│   ├── ShortcutRecorder.swift           # 设置里的快捷键录制框
-│   ├── SettingsView.swift               # 设置窗口
-│   ├── MenuBarAppRelauncher.swift       # 间距改动后重新启动菜单栏应用
-│   ├── UpdateInstaller.swift            # 通过 Sparkle 直接安装更新
-│   ├── UpdateInstallViews.swift         # 更新进度和按钮
-│   └── UpdateWindow.swift               # 更新窗口
+│   ├── AppState.swift                   # 唯一的状态来源，按职责拆成 AppState+*.swift
+│   ├── MenuBarBackend.swift             # 两种菜单栏各自要实现的接口
+│   ├── StatusBarController.swift        # ••• 与分区
+│   ├── WatchdogCoordinator.swift        # 监听应用启动、退出和显示器变化
+│   ├── PopupBarPanel.swift              # Popup Bar
+│   ├── UpdateCard.swift                 # ••• 下方的新版本卡片
+│   ├── Settings/                        # 设置窗口，每页一个文件
+│   ├── Window/                          # macOS 14–26 的实现
+│   └── Hosted/                          # macOS 27 的实现
 ├── Sources/BarTidySelfTest/main.swift   # 自测程序（仅需 Command Line Tools）
 └── Tests/BarTidyCoreTests/              # XCTest 测试套件
 ```
@@ -282,7 +257,7 @@ BarTidy
 
 ## 权限与隐私
 
-BarTidy **不收集任何遥测数据**。它只连接 GitHub：启动时检查更新（可以在 **设置 → 通用设置 → 软件更新** 中关闭），以及在你选择安装时下载更新。
+BarTidy **不收集任何遥测数据**。它只连接 GitHub：启动时和之后每天检查一次更新（可以在 **设置 → 关于** 中关闭），以及在你选择安装时下载更新。
 
 缺少权限时，BarTidy 启动后会直接打开授权引导页。
 

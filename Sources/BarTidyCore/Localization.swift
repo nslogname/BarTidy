@@ -332,7 +332,7 @@ public enum L10n {
         .tabExpansion: [
             .zhHans: "展开与外观",
             .zhHant: "展開與外觀",
-            .en: "Opening & Look",
+            .en: "Reveal & Appearance",
             .ja: "展開と表示",
             .ko: "펼치기 및 모양"
         ],

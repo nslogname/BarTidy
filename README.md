@@ -99,7 +99,7 @@ flowchart LR
 |---|---|
 | **Left-click `•••`** | Show or hide the Hidden zone (in the menu bar, or in the Popup Bar when the icons do not fit; see Reveal Mode). The icon becomes `○○○` while it is open. |
 | **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. In the Popup Bar its icons are on the left, before a thin divider. |
-| **Global shortcut** | Does the same as a left-click on `•••`, from any app. Not set by default; record one under **Settings → General**. |
+| **Global shortcut** | Does the same as a left-click on `•••`, from any app. Not set by default; record one under **Settings → Reveal & Appearance**. |
 | **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). The shortcuts also work in BarTidy's windows. |
 | **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
 | **`⌘` + drag any icon** | Every zone opens while you drag, so you can drop the icon into any of them. BarTidy remembers the zone. |
@@ -111,20 +111,19 @@ flowchart LR
 
 ## Settings
 
-| Tab | Section | Options |
-|---|---|---|
-| **Layout** | — | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging, dividers between zones · Gaps: empty space, lines, dots or symbols between icons (macOS 27+). A notice appears when spacing is tight. |
-| **General** | Display & Expansion | Language · Reveal Mode (Automatic / Menu bar / Popup Bar) · Icon Style (Captured / App icon) · Auto-expand on hover · Global shortcut · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) · Auto-collapse delay · Auto-collapse after a Popup Bar click |
-| | Self-Healing Watchdog | Rescue offscreen icons when apps relaunch · Default zone for new apps |
-| | System Integration | Launch at login · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
-| | Software Updates | Check for updates on launch |
-| **Permissions** | — | Accessibility and Screen Recording status, plus the event log (info, healed, warning, error) |
+| Page | Options |
+|---|---|
+| **Layout** | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging, dividers between zones · Gaps: empty space, lines, dots or symbols between icons (macOS 27+). A notice appears when spacing is tight. |
+| **Reveal & Appearance** | Reveal Mode (Automatic / Menu bar / Popup Bar) · Auto-expand on hover · Global shortcut · Auto-collapse delay · Auto-collapse after a Popup Bar click · Icon Style (Captured / App icon) · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) |
+| **General** | Language · Launch at login · Rescue offscreen icons when apps relaunch · Default zone for new apps · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
+| **Permissions & Log** | Accessibility and Screen Recording status, plus the event log (info, healed, warning, error) |
+| **About** | Version · Check for updates every day · Project page, releases and feedback |
 
 ---
 
 ## Supported Languages
 
-Switch under **General → Display & Expansion → Language**. The change takes effect immediately.
+Switch under **Settings → General → Language**. The change takes effect immediately.
 
 - **Follow System**
 - **English**
@@ -204,7 +203,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 ### Known issues (macOS 27)
 
 - **Misrouted tooltips.** Icons that do not fit are stacked under `«` and still react to the cursor there, so touching `«` could open the tooltip of a folded app (seen with JetBrains Toolbox) about a second later, wherever the cursor was by then. BarTidy tries to cancel these tooltips before they open. Some still appear; BarTidy closes them, usually within a second or two.
-- **“System & App Protection Override” indicator.** macOS shows it while any app uses Accessibility access, and BarTidy cannot fold it. On macOS 27.3+ choose under **General** whether to hide it, show it as a pill, or show it as an icon. When it is hidden and macOS brings the icon back, for example after a MenuBarAgent restart, it can show for a second or two before it is removed again. “Show pill” also clears the list of apps for which the pill was hidden, for example by Disbar.
+- **“System & App Protection Override” indicator.** macOS shows it while any app uses Accessibility access, and BarTidy cannot fold it. On macOS 27.3+ choose under **Settings → Reveal & Appearance** whether to hide it, show it as a pill, or show it as an icon. When it is hidden and macOS brings the icon back, for example after a MenuBarAgent restart, it can show for a second or two before it is removed again. “Show pill” also clears the list of apps for which the pill was hidden, for example by Disbar.
 - **Popup Bar clicks that open the whole zone.** If BarTidy cannot move the single icon, for example when an app has several unnamed icons on macOS 27, it opens the whole zone (and `«` if the icon does not fit) and clicks the icon there. This has not been checked for every app.
 - **Crowded notch screens.** With many icons, some are folded behind `«`. The Popup Bar does not list folded icons of the Shown zone.
 - **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
@@ -217,7 +216,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 ### Temporary workarounds
 
 - **Misrouted tooltip:** move the cursor away and wait a few seconds. Do not click it.
-- **Blank or cropped previews:** expand the menu bar once (`«` or the Popup Bar). Or set **Settings → General → Icon Style → App icon**.
+- **Blank or cropped previews:** expand the menu bar once (`«` or the Popup Bar). Or set **Settings → Reveal & Appearance → Icon Style → App icon**.
 - **Spacing looks wrong:** choose **System default**, then relaunch the affected apps, or log out and back in.
 - **Popup Bar click does nothing:** expand the zone with `«` and click the icon in the menu bar.
 - **Crowded notch:** move rarely used icons into the Hidden zone in the Layout Manager, or quit some menu bar apps.
@@ -231,47 +230,23 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 BarTidy
 ├── Sources/BarTidyCore/                 # Pure logic and system wrappers (testable)
 │   ├── Models.swift                     # Zones, item identity, backward-compatible preferences
-│   ├── Localization.swift               # Translation table for 5 languages
-│   ├── SectionClassifier.swift          # Zone classification from spacer geometry; Cmd+Drag targets
-│   ├── LayoutDiffPlanner.swift          # LCS diff: the fewest moves for a batch Apply
+│   ├── MenuBarSystem.swift              # Which of the two menu bar systems this Mac has
 │   ├── ReconcilerEngine.swift           # Watchdog state machine, backoff and circuit breakers
-│   ├── MenuBarScanner.swift             # Reads status items for macOS 14/15, 26 and 27
-│   ├── HostedMenuBarReader.swift        # macOS 27: Accessibility reader for the hosted bar
-│   ├── MenuBarAgentLayout.swift         # macOS 27: saved-position planner and zone anchors
-│   ├── MenuBarSpacing.swift             # Icon spacing presets and their global keys
-│   ├── OverflowTouchTracker.swift       # Tracks touches of « to cancel tooltips early (macOS 27)
-│   ├── ProtectionIndicator.swift        # System & App Protection Override: hide / pill / icon (macOS 27.3+)
-│   ├── StatusItemPopups.swift           # Finds open icon menus and popovers; auto-collapse waits for them
-│   ├── StrayTooltipSweeper.swift        # Closes misrouted tooltips (macOS 27)
-│   ├── IconMover.swift                  # Cmd+Drag moves (macOS 14/15/26)
-│   ├── StatusWindowMover.swift          # Moves a single hidden icon without opening its zone (macOS 14/15/26)
-│   ├── StatusWindowOwners.swift         # Which app drew each icon window (macOS 26)
-│   ├── GlobalShortcut.swift             # Key combination of the global shortcut
 │   ├── IconCaptureEngine.swift          # Icon previews, disk cache, app-icon fallback
-│   ├── ClickForwarder.swift             # Popup Bar click forwarding
-│   ├── CursorGuard.swift                # Hides and restores the cursor around synthetic input
-│   ├── CGSBridge.swift                  # dlsym wrappers for CoreGraphics Services
-│   ├── PermissionManager.swift          # Accessibility and Screen Recording status
-│   ├── PreferencesStore.swift           # Loads and saves preferences.json
-│   ├── UpdateChecker.swift              # GitHub Releases update check
-│   └── ReleaseNotesParser.swift         # Renders release notes for the update window
+│   ├── UpdateChecker.swift              # GitHub Releases update check; UpdateReminder decides when to hint
+│   ├── Localization.swift               # Translation table for 5 languages
+│   ├── Window/                          # macOS 14-26: one window per icon, moved by Cmd+Drag
+│   └── Hosted/                          # macOS 27: one shared bar, moved through MenuBarAgent's saved positions
 ├── Sources/BarTidy/                     # AppKit and SwiftUI shell
-│   ├── AppDelegate.swift                # Launch, reopen and termination
-│   ├── SingleInstance.swift             # Hands a second launch off to the running copy
-│   ├── StatusBarController.swift        # Toggle and spacer status items
+│   ├── AppState.swift                   # Single source of truth, split into AppState+*.swift
+│   ├── MenuBarBackend.swift             # What each menu bar system has to provide
+│   ├── StatusBarController.swift        # Toggle and zones
 │   ├── WatchdogCoordinator.swift        # Launch, terminate and display-change observers
-│   ├── AppState.swift                   # Single source of truth and the Apply pipeline
-│   ├── LayoutManagerView.swift          # Layout editor with live previews
-│   ├── PermissionGuideView.swift        # Guide shown while a permission is missing
-│   ├── PopupBarPanel.swift              # Popup Bar panel
-│   ├── IconRevealer.swift               # Brings one hidden icon out for a Popup Bar click and puts it back
-│   ├── GlobalHotKey.swift               # Registers the global shortcut with macOS
-│   ├── ShortcutRecorder.swift           # Records the global shortcut in Settings
-│   ├── SettingsView.swift               # Settings window
-│   ├── MenuBarAppRelauncher.swift       # Relaunches menu bar apps after a spacing change
-│   ├── UpdateInstaller.swift            # Installs updates in place through Sparkle
-│   ├── UpdateInstallViews.swift         # Update progress and buttons
-│   └── UpdateWindow.swift               # Update window
+│   ├── PopupBarPanel.swift              # Popup Bar
+│   ├── UpdateCard.swift                 # New version card below the toggle
+│   ├── Settings/                        # Settings window, one file per page
+│   ├── Window/                          # Backend for macOS 14-26
+│   └── Hosted/                          # Backend for macOS 27
 ├── Sources/BarTidySelfTest/main.swift   # Self-test runner (Command Line Tools only)
 └── Tests/BarTidyCoreTests/              # XCTest suite
 ```
@@ -282,7 +257,7 @@ Bug fixes in classification, reconciliation or move planning add a regression ch
 
 ## Permissions & Privacy
 
-BarTidy has **no telemetry**. It only connects to GitHub: to check for updates on launch, which can be turned off under **Settings → General → Software Updates**, and to download an update when you choose to install it.
+BarTidy has **no telemetry**. It only connects to GitHub: to check for updates on launch and once a day, which can be turned off under **Settings → About**, and to download an update when you choose to install it.
 
 While a permission is missing, BarTidy opens a guide on launch that shows how to grant it.
 
