@@ -53,10 +53,10 @@
   <sub><b>Top:</b> collapsed menu bar with the <code>•••</code> toggle. <b>Middle:</b> inline expansion, shown as <code>○○○</code>. <b>Bottom:</b> the Popup Bar, a floating panel for icons that do not fit in the menu bar.</sub>
 </p>
 
-### Layout Manager (Live Menu Bar Icon Capture)
+### Settings: Layout Manager with Live Previews
 
 <p align="center">
-  <img src="docs/images/layout-manager.png" alt="BarTidy Layout Manager with captured menu bar icons" width="100%" />
+  <img src="docs/images/settings-layout.png" alt="The Layout page of the BarTidy settings, with captured menu bar icons in three zones" width="100%" />
   <br />
   <sub>Previews are captured from the real menu bar. Rearranging happens in the editor only, until you click <b>Apply</b>.</sub>
 </p>
@@ -75,7 +75,7 @@ BarTidy watches for this and corrects it:
 flowchart LR
     A["App quits"] --> B["Watchdog forgets the old window ID<br/>and resets its retry backoff"]
     B --> C["App relaunches<br/>(new window ID)"]
-    C --> D["MenuBarScanner reads all items, including offscreen ones"]
+    C --> D["BarTidy reads all items, including offscreen ones"]
     D --> E{"Should be Shown,<br/>but trapped offscreen?"}
     E -- "Yes" --> F["Briefly expand the spacer and move the icon back"]
     E -- "No (Hidden / Always Hidden)" --> G["Nothing is touched"]
@@ -100,11 +100,12 @@ flowchart LR
 | **Left-click `•••`** | Show or hide the Hidden zone (in the menu bar, or in the Popup Bar when the icons do not fit; see Reveal Mode). The icon becomes `○○○` while it is open. |
 | **`Option` + left-click `•••`** | Also reveal the **Always Hidden** zone. In the Popup Bar its icons are on the left, before a thin divider. |
 | **Global shortcut** | Does the same as a left-click on `•••`, from any app. Not set by default; record one under **Settings → Reveal & Appearance**. |
+| **Red dot on `•••`** | A new version is available. A card below `•••` offers **View Update**, **Later** and **Skip This Version** once per version; the dot stays until you update or skip. |
 | **Right-click `•••`** | Menu: **Self-Heal** (`⌘R`), **Check for Updates** (`⌘U`), **Settings** (`⌘,`), **Quit** (`⌘Q`). The shortcuts also work in BarTidy's windows. |
 | **`⌘` + drag `•••`** | Move BarTidy's own icon anywhere in the Shown zone. macOS performs the drag. |
 | **`⌘` + drag any icon** | Every zone opens while you drag, so you can drop the icon into any of them. BarTidy remembers the zone. |
-| **Drag in Layout Manager** | Reorder icons. Nothing changes in the menu bar until you click **Apply**. |
-| **Right-click an icon in Layout Manager** | Nudge it left or right, or send it to Shown / Hidden / Always Hidden. System items such as Clock and Control Center are fixed. |
+| **Drag in the Layout Manager** | Reorder icons or move them to another zone. Nothing changes in the menu bar until you click **Apply**. |
+| **Right-click an icon in the Layout Manager** | Move it left or right, or send it to Shown / Hidden / Always Hidden. System items such as Clock and Control Center are fixed. |
 | **Click an icon in the Popup Bar** | Bring just this icon into the menu bar, click it there and put it back afterwards. The other icons stay hidden. The right-click menu offers left, right and `Option`-click. |
 
 ---
@@ -114,9 +115,9 @@ flowchart LR
 | Page | Options |
 |---|---|
 | **Layout** | Edit the zones with live previews, then **Apply**. Sort a zone by name (↑↓) · Room left in the Shown zone · Options: Enable Always Hidden Zone, show every section while ⌘-dragging, dividers between zones · Gaps: empty space, lines, dots or symbols between icons (macOS 27+). A notice appears when spacing is tight. |
-| **Reveal & Appearance** | Reveal Mode (Automatic / Menu bar / Popup Bar) · Auto-expand on hover · Global shortcut · Auto-collapse delay · Auto-collapse after a Popup Bar click · Icon Style (Captured / App icon) · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) |
+| **Reveal & Appearance** | Reveal Mode (Automatic / Menu bar / Popup Bar) · Auto-expand on hover · Global shortcut · Auto-collapse delay · Auto-collapse after a Popup Bar click · Icon Style (Menu Bar Glyphs / App Icons) · “System & App Protection Override” indicator: hide / pill / icon (macOS 27.3+) |
 | **General** | Language · Launch at login · Rescue offscreen icons when apps relaunch · Default zone for new apps · Menu bar icon spacing (System default / Comfortable / Compact / Tight) |
-| **Permissions & Log** | Accessibility and Screen Recording status, plus the event log (info, healed, warning, error) |
+| **Permissions & Log** | Status of the permissions BarTidy uses, plus the event log (info, healed, warning, error) |
 | **About** | Version · Check for updates every day · Project page, releases and feedback |
 
 ---
@@ -158,7 +159,7 @@ brew uninstall --cask bartidy
 3. Launch **BarTidy**.
    - The release DMG is signed with a Developer ID certificate and notarized by Apple, so it opens without extra steps.
 
-Later versions install from within BarTidy: right-click `•••` → **Check for Updates** → **Update & Relaunch**. Version 0.2.6 and earlier need one manual install first.
+Later versions install from within BarTidy. It looks for one every day and puts a red dot on `•••`; to check yourself, right-click `•••` → **Check for Updates** → **Update & Relaunch**. Version 0.2.6 and earlier need one manual install first.
 
 ### Option 3: Build from Source
 
@@ -205,6 +206,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 - **Misrouted tooltips.** Icons that do not fit are stacked under `«` and still react to the cursor there, so touching `«` could open the tooltip of a folded app (seen with JetBrains Toolbox) about a second later, wherever the cursor was by then. BarTidy tries to cancel these tooltips before they open. Some still appear; BarTidy closes them, usually within a second or two.
 - **“System & App Protection Override” indicator.** macOS shows it while any app uses Accessibility access, and BarTidy cannot fold it. On macOS 27.3+ choose under **Settings → Reveal & Appearance** whether to hide it, show it as a pill, or show it as an icon. When it is hidden and macOS brings the icon back, for example after a MenuBarAgent restart, it can show for a second or two before it is removed again. “Show pill” also clears the list of apps for which the pill was hidden, for example by Disbar.
 - **Popup Bar clicks that open the whole zone.** If BarTidy cannot move the single icon, for example when an app has several unnamed icons on macOS 27, it opens the whole zone (and `«` if the icon does not fit) and clicks the icon there. This has not been checked for every app.
+- **No Live Activities on screens without a notch while icons are hidden.** The folded zones fill the menu bar, so macOS leaves out the Live Activity pill. It comes back while the zone is open in the menu bar and the Always Hidden zone is turned off, or when you quit BarTidy. On screens with a notch the pill stays visible.
 - **Crowded notch screens.** With many icons, some are folded behind `«`. The Popup Bar does not list folded icons of the Shown zone.
 - **Tight spacing** (below 8 pt) makes captured previews pick up the edges of neighboring icons.
 - **System item spacing is fixed.** Wi-Fi, Clock, Battery and Control Center keep their spacing on macOS 27. Neither BarTidy nor the global spacing keys change it, and no public API controls it.
@@ -216,7 +218,7 @@ BarTidy chooses its code path at runtime from the macOS version. Each path is li
 ### Temporary workarounds
 
 - **Misrouted tooltip:** move the cursor away and wait a few seconds. Do not click it.
-- **Blank or cropped previews:** expand the menu bar once (`«` or the Popup Bar). Or set **Settings → Reveal & Appearance → Icon Style → App icon**.
+- **Blank or cropped previews:** expand the menu bar once (`«` or the Popup Bar). Or set **Settings → Reveal & Appearance → Icon Style → Always Use App Icons**.
 - **Spacing looks wrong:** choose **System default**, then relaunch the affected apps, or log out and back in.
 - **Popup Bar click does nothing:** expand the zone with `«` and click the icon in the menu bar.
 - **Crowded notch:** move rarely used icons into the Hidden zone in the Layout Manager, or quit some menu bar apps.
@@ -294,6 +296,9 @@ Apps read the spacing at launch. Relaunch them from Settings, or log out and bac
 **Why do my icons show app icons instead of their menu bar glyphs?**
 Screen Recording is not granted, or the item has not been shown since the last scan. Grant Screen Recording, or expand the menu bar once.
 
+**What is the red dot on `•••`?**
+A new version is available. Open **Settings → About** to install it, or choose **Skip This Version** on the card. To stop the checks, turn off **Check for updates every day** there.
+
 **Why does a second launch just open Settings?**
 BarTidy allows one running copy. A second launch hands off to the first and brings up its Settings window.
 
@@ -309,6 +314,7 @@ BarTidy allows one running copy. A second launch hands off to the first and brin
 - [ ] Global keyboard shortcut to open Quick Search
 - [x] Homebrew Cask tap (`brew install --cask nslogname/tap/bartidy`)
 - [x] Icon spacing presets
+- [x] Daily update check with a hint on `•••`
 
 ---
 

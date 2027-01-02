@@ -11,6 +11,9 @@ All notable changes to **BarTidy** will be documented in this file.
 - **New app icon**: three dots sliding behind a panel, in black and white. It replaces the small drawing of a menu bar, which was hard to make out at small sizes. The installer window has matching colors.
 - **New Settings window**: a sidebar with Layout, Reveal & Appearance, General, Permissions & Log and About replaces the three tabs. The reveal mode is picked from small pictures, the Layout Manager strips have a neutral dark look, Revert and Apply appear at the bottom while there are unapplied changes, and search and refresh are in the title bar.
 
+- **Less work in the background**: while the menu bar stays the same, BarTidy no longer scans it again and again, and it closes the Settings window and the Popup Bar completely instead of keeping them around.
+- **Shorter slide on macOS 27**: on screens without a notch, icons that open in the menu bar slide in from nearby, no longer from the far left.
+
 ### Fixed
 - **Apps that were not running changed places after Apply (macOS 27)**: Apply only numbered the icons in the menu bar, so an app you started later could come back in another place or even another zone. It now keeps its zone and its place beside the same icon.
 
