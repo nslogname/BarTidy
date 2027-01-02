@@ -126,7 +126,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var color: Color {
         switch self {
         case .layout: return .blue
-        case .expansion: return .indigo
+        case .expansion: return .orange
         case .general: return .gray
         case .permissions: return .green
         case .about: return .teal

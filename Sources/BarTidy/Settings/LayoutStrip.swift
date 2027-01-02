@@ -196,7 +196,7 @@ private struct NewItemsMarkerTile: View {
             .fixedSize()
             .padding(.horizontal, 7)
             .padding(.vertical, 4)
-            .background(Capsule().fill(Color.indigo.gradient))
+            .background(Capsule().fill(Color.accentColor))
             .opacity(isDragging ? 0.35 : 1)
             .help(hint)
             .contextMenu {

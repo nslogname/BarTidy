@@ -151,15 +151,13 @@ private struct ExpandModeArt: View {
     private static let revealedCount = 3
     private static let shownCount = 2
     private static let dotSize: CGFloat = 6
+    private static let barColor = Color(white: 0.13)
 
     let mode: ExpandPresentationMode
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
-            LinearGradient(
-                colors: [Color(red: 0.42, green: 0.55, blue: 0.92), Color(red: 0.55, green: 0.40, blue: 0.80)],
-                startPoint: .topLeading, endPoint: .bottomTrailing
-            )
+            Color.primary.opacity(0.07)
             VStack(alignment: .trailing, spacing: 7) {
                 HStack(spacing: 5) {
                     Spacer()
@@ -169,21 +167,19 @@ private struct ExpandModeArt: View {
                     Image(systemName: "ellipsis")
                         .font(.system(size: 9, weight: .bold))
                     ForEach(0..<Self.shownCount, id: \.self) { _ in
-                        Circle().fill(.white.opacity(0.55)).frame(width: Self.dotSize, height: Self.dotSize)
+                        Circle().fill(.white.opacity(0.45)).frame(width: Self.dotSize, height: Self.dotSize)
                     }
                 }
                 .foregroundStyle(.white)
                 .padding(.horizontal, 8)
                 .frame(height: 16)
-                .background(Color.black.opacity(0.32))
+                .background(Self.barColor)
 
                 if mode != .inline {
                     revealedDots
                         .padding(.horizontal, 8)
                         .frame(height: 17)
-                        .background(Capsule().fill(Color.black.opacity(0.42)))
-                        // 自动模式只在放不下时才用悬浮条。
-                        .opacity(mode == .automatic ? 0.55 : 1)
+                        .background { popupCapsule }
                         .padding(.trailing, 14)
                 }
             }
@@ -192,10 +188,20 @@ private struct ExpandModeArt: View {
         .accessibilityHidden(true)
     }
 
+    /// 自动模式只在放不下时才用悬浮条，所以画成虚线。
+    @ViewBuilder
+    private var popupCapsule: some View {
+        if mode == .automatic {
+            Capsule().strokeBorder(Color.primary.opacity(0.4), style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+        } else {
+            Capsule().fill(Self.barColor)
+        }
+    }
+
     private var revealedDots: some View {
         HStack(spacing: 5) {
             ForEach(0..<Self.revealedCount, id: \.self) { _ in
-                Circle().fill(Color.yellow).frame(width: Self.dotSize, height: Self.dotSize)
+                Circle().fill(Color.accentColor).frame(width: Self.dotSize, height: Self.dotSize)
             }
         }
     }
