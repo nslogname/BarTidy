@@ -44,10 +44,11 @@ public struct HostedIconCapturer: IconCapturing {
         }
         let fullWidth = area.width
         for pill in layout.liveActivities where pill.maxX > area.minX && pill.minX < area.maxX {
+            // 胶囊可能比图标宽得多，两侧都超出去。宽度不能为负，否则 `CGRect.width` 会返回它的绝对值。
             if pill.midX < area.midX {
-                area = CGRect(x: pill.maxX, y: area.minY, width: area.maxX - pill.maxX, height: area.height)
+                area = CGRect(x: pill.maxX, y: area.minY, width: max(0, area.maxX - pill.maxX), height: area.height)
             } else {
-                area = CGRect(x: area.minX, y: area.minY, width: pill.minX - area.minX, height: area.height)
+                area = CGRect(x: area.minX, y: area.minY, width: max(0, pill.minX - area.minX), height: area.height)
             }
         }
         guard fullWidth - area.width <= iconMargin else { return nil }

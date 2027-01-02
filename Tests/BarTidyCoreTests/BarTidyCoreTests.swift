@@ -988,13 +988,16 @@ final class BarTidyCoreTests: XCTestCase {
 
     func testPreviewOfAnIconCoveredByAPillIsRejected() {
         let item = layoutItem("p", x: 352, width: 55, section: .hidden)
-        func crop(pillX: CGFloat) -> CGRect? {
+        func crop(pillX: CGFloat, width: CGFloat = 47.5) -> CGRect? {
             HostedIconCapturer.cropFrame(for: item, layout: HostedMenuBarReader.BarLayout(
                 slots: [CGRect(x: 352, y: 0, width: 55, height: 30), CGRect(x: 407, y: 0, width: 38, height: 30)],
-                liveActivities: [CGRect(x: pillX, y: 1.5, width: 47.5, height: 27)]
+                liveActivities: [CGRect(x: pillX, y: 1.5, width: width, height: 27)]
             ))
         }
         XCTAssertNil(crop(pillX: 390))
+        // Far wider than the icon, reaching past it on both sides.
+        XCTAssertNil(crop(pillX: 270, width: 200))
+        XCTAssertNil(crop(pillX: 300, width: 200))
         XCTAssertEqual(crop(pillX: 405), CGRect(x: 352, y: 0, width: 53, height: 30))
     }
 

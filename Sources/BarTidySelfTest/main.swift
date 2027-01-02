@@ -1016,13 +1016,14 @@ do {
     }
     // Regression: on a full bar a pill covered half an icon, and the cut-off picture replaced the good one.
     let pillItem = layoutItem("p", x: 352, width: 55, section: .hidden)
-    func pillCrop(_ pillX: CGFloat) -> CGRect? {
+    func pillCrop(_ pillX: CGFloat, width: CGFloat = 47.5) -> CGRect? {
         HostedIconCapturer.cropFrame(for: pillItem, layout: HostedMenuBarReader.BarLayout(
             slots: [CGRect(x: 352, y: 0, width: 55, height: 30), CGRect(x: 407, y: 0, width: 38, height: 30)],
-            liveActivities: [CGRect(x: pillX, y: 1.5, width: 47.5, height: 27)]
+            liveActivities: [CGRect(x: pillX, y: 1.5, width: width, height: 27)]
         ))
     }
     check(pillCrop(390) == nil, "Previews: an icon covered by a pill keeps its old picture")
+    check(pillCrop(270, width: 200) == nil && pillCrop(300, width: 200) == nil, "Previews: an icon under a pill much wider than itself keeps its old picture")
     check(pillCrop(405) == CGRect(x: 352, y: 0, width: 53, height: 30), "Previews: a pill in an icon's margin is cut off")
     let toHidden = layoutItem("a", x: 1100, section: .hidden)
     let toAlways = layoutItem("b", x: 940, section: .alwaysHidden, isOffscreen: true)
